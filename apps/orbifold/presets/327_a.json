@@ -1,0 +1,96 @@
+{
+  "name": "327_a",
+  "params": {
+    "className": "GroupRenderer",
+    "params": {
+      "view": {
+        "className": "InversiveNavigator",
+        "params": {
+          "hasGrid": false,
+          "projection": "band",
+          "offsetZ": 0,
+          "zoom": 0.7062372120593774,
+          "position": [
+            0.027315000098471404,
+            0.0027150847716056054
+          ],
+          "transforms": [],
+          "expScale": {
+            "enabled": false,
+            "a1x": 1,
+            "a1y": 0,
+            "a2x": 0,
+            "a2y": 1,
+            "n1": 1,
+            "n2": 0
+          }
+        }
+      },
+      "group": {
+        "className": "WallPaperGroup_General",
+        "params": {
+          "name": "237"
+        }
+      },
+      "config": {
+        "className": "GroupRendererConfig",
+        "params": {
+          "background": "#200f0f",
+          "glBackground": "#00000000",
+          "lineColor": "#000000FF",
+          "errorColor": "#FF00AAFF",
+          "domainColor": "#FF000077",
+          "lineWidth": 1,
+          "tileColors": [
+            "#800000FF",
+            "#FF0000FF"
+          ],
+          "symmetry": true,
+          "fill": false,
+          "texture": true,
+          "texCrown": true,
+          "texCrownFactor": 1,
+          "lines": false,
+          "domain": false,
+          "iterations": 50
+        }
+      },
+      "pattern": {
+        "className": "PatternTextures",
+        "params": {
+          "showUI": false,
+          "textures": [
+            {
+              "active": true,
+              "name": "haeckel 13",
+              "alpha": 1,
+              "scale": -1.1628058763,
+              "angle": -112.3183149957,
+              "center": [
+                -0.018872787000000002,
+                -0.0084613432
+              ]
+            },
+            {
+              "active": true,
+              "name": "leaf",
+              "alpha": 1,
+              "scale": -1.7700096807,
+              "angle": -20.5983347182,
+              "center": [
+                0.1294729738,
+                0.0850092201
+              ]
+            }
+          ]
+        }
+      },
+      "domain": {
+        "className": "DefaultDomainBuilder",
+        "params": {
+          "showBaseGens": false
+        }
+      }
+    }
+  }
+}

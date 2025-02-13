@@ -8,12 +8,22 @@
         "params": {
           "hasGrid": false,
           "projection": "circle",
+          "offsetZ": 0,
           "zoom": 0.7163650080623111,
           "position": [
-            0.18454982209075113,
-            0.013560098779561408
+            0.17733101710900845,
+            0.011755397534125793
           ],
-          "transforms": []
+          "transforms": [],
+          "expScale": {
+            "enabled": false,
+            "a1x": 1,
+            "a1y": 0,
+            "a2x": 0,
+            "a2y": 1,
+            "n1": 1,
+            "n2": 0
+          }
         }
       },
       "group": {
@@ -26,6 +36,15 @@
         "className": "GroupRendererConfig",
         "params": {
           "background": "#200f0f",
+          "glBackground": "#00000000",
+          "lineColor": "#000000FF",
+          "errorColor": "#FF00AAFF",
+          "domainColor": "#FF000077",
+          "lineWidth": 1,
+          "tileColors": [
+            "#800000FF",
+            "#FF0000FF"
+          ],
           "symmetry": true,
           "fill": false,
           "texture": true,
@@ -33,24 +52,34 @@
           "texCrownFactor": 1,
           "lines": false,
           "domain": true,
-          "iterations": 50,
-          "antialias": 1
+          "iterations": 50
         }
       },
       "pattern": {
         "className": "PatternTextures",
         "params": {
-          "showUI": false,
+          "showUI": true,
           "textures": [
             {
               "active": true,
               "name": "haeckel 11",
               "alpha": 1,
-              "scale": -1.4709179401104975,
-              "angle": -16.20737046706922,
+              "scale": -1.4709179401,
+              "angle": -16.207370467100002,
               "center": [
-                0.0749716777795201,
-                -0.017484849400135893
+                0.0749716778,
+                -0.017484849400000002
+              ]
+            },
+            {
+              "active": false,
+              "name": "leaf",
+              "alpha": 1,
+              "scale": -1.5143700075738395,
+              "angle": -36.03114216084239,
+              "center": [
+                0.10240245513000931,
+                0.04891519515042567
               ]
             }
           ]
