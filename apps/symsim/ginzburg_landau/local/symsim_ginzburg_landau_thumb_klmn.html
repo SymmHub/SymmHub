@@ -4,7 +4,7 @@
         <meta charset="utf-8">
         <meta http-equiv="Cache-Control" content="no-cache">
         <link rel="icon" type="image/x-icon" href="../images/icon_gs.svg">
-        <title>Ginzburg-Landau WP (local)</title>
+        <title>Ginzburg-Landau KLMN (local)</title>
         <meta name="description" content="Gray-Scott Simulation with KLM symmetry">
         <link rel="stylesheet" href="../css/thumbnails.css"/>
     </head>
@@ -27,7 +27,7 @@
     function init(){
         let pFolder = new URL('presets',import.meta.url).pathname;        
         const thumbDiv = document.getElementById('thumbnails');
-        const appPage = '../symsim_ginzburg_landau_klm.html';
+        const appPage = '../symsim_ginzburg_landau_klmn.html';
         const presetsFolder = pFolder + '/klmn/';   
         appendThumbnails(thumbDiv, appPage, presetsFolder, presets);    
    } 
