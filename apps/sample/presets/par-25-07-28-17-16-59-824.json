@@ -7,7 +7,7 @@
     "params": {
         "files": {},
         "display": {
-            "frameTime": 16.3,
+            "frameTime": 16.9,
             "customWidth": 1000,
             "customHeight": 1000,
             "sizeMultiplier": 1,
@@ -27,20 +27,20 @@
         "visualization": {
             "colormap": {
                 "enabled": true,
-                "opacity": 0.7000000000000001,
-                "dataSource": "u",
+                "opacity": 0.6900000000000001,
+                "dataSource": "mod(uv)",
                 "colormap": "rainbow",
                 "minValue": -1,
                 "maxValue": 1,
                 "cmBanding": 0.5,
-                "cmWrap": "clamp",
+                "cmWrap": "repeat",
                 "useMipmap": false
             },
             "colormap2": {
                 "enabled": true,
-                "opacity": 0.4,
-                "dataSource": "v",
-                "colormap": "rainbow",
+                "opacity": 0.199,
+                "dataSource": "arg(uv)",
+                "colormap": "violet-orange 2",
                 "minValue": 0,
                 "maxValue": 0.4,
                 "cmBanding": 0.5,
@@ -309,10 +309,10 @@
                         "enabled": false
                     },
                     "euclidean": {
-                        "centerX": -0.17942853520025465,
-                        "centerY": 0.06374838934675893,
+                        "centerX": -0.047205559372167756,
+                        "centerY": 0.4607418531260877,
                         "zoom": [
-                            1.1796131067148776
+                            0.729330451516863
                         ]
                     },
                     "options": {
