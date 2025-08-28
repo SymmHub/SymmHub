@@ -3,7 +3,7 @@ import {
     Group_WP, 
     InversiveNavigator,
     VisualizationManager,
-    VisualizationColormap,
+    VisualizationImage,
     VisualizationOverlay,
     SymRenderer,
     makeSamplesArray,
@@ -17,8 +17,8 @@ import {
 const visManager = VisualizationManager({
       visLayers: [
         {
-            name: 'colormap',
-            visLayer: VisualizationColormap(),
+            name: 'image',
+            visLayer: VisualizationImage(),
         },
         {
             name: 'overlay',

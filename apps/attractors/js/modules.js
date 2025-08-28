@@ -10,6 +10,7 @@ export {
     VisualizationManager,
     VisualizationOverlay,
     VisualizationColormap,
+    VisualizationImage,     
     createDoubleFBO, 
     buildProgramsCached,
     makeSamplesArray,    

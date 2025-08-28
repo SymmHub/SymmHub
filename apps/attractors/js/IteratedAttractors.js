@@ -31,7 +31,7 @@ function IteratedAttractor(options){
     
       const gl = glContext.gl;
         
-      const bufWidth = 512;
+      const bufWidth = 2048;
       const bufHeight = bufWidth;
       //const filtering = gl.NEAREST;
       const filtering = gl.LINEAR;
@@ -39,10 +39,10 @@ function IteratedAttractor(options){
       // compatible formats see twgl / textures.js getTextureInternalFormatInfo()
       // or https://webgl2fundamentals.org/webgl/lessons/webgl-data-textures.html
       // 2 components data 
-      const format = gl.RG, intFormat = gl.RG32F, texType = gl.FLOAT;
+      //const format = gl.RG, intFormat = gl.RG32F, texType = gl.FLOAT;
       //const format = gl.RG, intFormat = gl.RG16F, texType = gl.FLOAT;
       // 4 components data  4 byters per channel 
-      //const format = gl.RGBA, intFormat = gl.RGBA32F, texType = gl.FLOAT;        
+      const format = gl.RGBA, intFormat = gl.RGBA32F, texType = gl.FLOAT;        
       // 4 components data, 1 byte per channel 
       //const format = gl.RGBA, intFormat = gl.RGBA, texType = gl.UNSIGNED_BYTE;
       
