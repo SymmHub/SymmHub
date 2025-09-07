@@ -12,7 +12,7 @@
             "customHeight": 1000,
             "sizeMultiplier": 1,
             "backgroundColor": "#FFFFFF00",
-            "frameTime": 22.9
+            "frameTime": 24.7
         },
         "recording": {
             "animTime": 84.26599999999976,
@@ -24,10 +24,10 @@
             "attractor": {
                 "className": "CliffordAttractor-class",
                 "params": {
-                    "a": -1.67,
-                    "b": -2.49,
-                    "c": -1.05,
-                    "d": 0.585
+                    "a": 1.7,
+                    "b": 1.7,
+                    "c": 0.6,
+                    "d": 1.2
                 }
             },
             "running": true,
@@ -41,13 +41,16 @@
             "colorPhase": 3.141592653589793,
             "pointSize": 1,
             "colorSign": 1,
-            "jitter": 1.25
+            "jitter": 1.25,
+            "histWidth": 2.5,
+            "histCenterX": 0,
+            "histCenterY": 0
         },
         "simTransform": {
-            "simCenterX": 0.066,
-            "simCenterY": 0.1,
-            "simScale": 0.38,
-            "simAngle": 57.00000000000001
+            "simCenterX": 0,
+            "simCenterY": 0.13,
+            "simScale": 0.2,
+            "simAngle": 0
         },
         "visualization": {
             "image": {
@@ -98,7 +101,7 @@
                     "width": 1
                 },
                 "generators": {
-                    "enabled": false,
+                    "enabled": true,
                     "width": 2,
                     "color": "#0000AAAA",
                     "shadow": {
@@ -120,7 +123,7 @@
                 },
                 "screenGrid": {
                     "enabled": false,
-                    "step": 0.02,
+                    "step": 0.005,
                     "stepAuto": true,
                     "color": "#000000ff",
                     "width": 1
@@ -277,10 +280,10 @@
                         "enabled": false
                     },
                     "euclidean": {
-                        "centerX": 0.08661125123926812,
-                        "centerY": 0.3546368317004758,
+                        "centerX": 0.030939376762830272,
+                        "centerY": 0.15087424770555902,
                         "zoom": [
-                            1.142417953891786
+                            2.384478068955649
                         ]
                     },
                     "options": {
