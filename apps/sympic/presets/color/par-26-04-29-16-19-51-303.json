@@ -37,13 +37,13 @@
                                     "className": "PatternImage",
                                     "params": {
                                         "id": "im1",
-                                        "transparency": 0.76,
+                                        "transparency": 0,
                                         "useCrown": false,
                                         "transform": {
-                                            "centerX": 0.06000000000000003,
+                                            "centerX": -0.009999999999999976,
                                             "centerY": 0,
-                                            "scale": 1.0400000000000005,
-                                            "angle": -30
+                                            "scale": 0.7500000000000002,
+                                            "angle": -57
                                         },
                                         "texture": {
                                             "className": "TextureFile",
@@ -86,14 +86,14 @@
                                         "transform": {
                                             "centerX": 0,
                                             "centerY": 0,
-                                            "scale": 1,
-                                            "angle": 0
+                                            "scale": 0.7000000000000001,
+                                            "angle": -28
                                         },
                                         "texture": {
                                             "className": "TextureFile",
                                             "params": {
                                                 "texName": "haeckel 08",
-                                                "showFrame": false,
+                                                "showFrame": true,
                                                 "texSize": 512
                                             }
                                         }
@@ -108,7 +108,7 @@
                 "centerX": 0,
                 "centerY": 0,
                 "scale": 0.5,
-                "angle": 33
+                "angle": 34
             }
         },
         "visualization": {
@@ -116,9 +116,8 @@
                 "enabled": true,
                 "opacity": 1,
                 "interpolation": "linear",
-                "dataSource": "u",
                 "useMipmap": false,
-                "imageId": "im1 im2"
+                "imageId": "im3 im1 im2"
             },
             "overlay": {
                 "enabled": true,
@@ -353,10 +352,12 @@
                         "enabled": false
                     },
                     "euclidean": {
-                        "centerX": 0.01852499606662184,
-                        "centerY": 0.011691711983846349,
+                        "centerX": -0.003712701731236575,
+                        "centerY": 0.005029741045696368,
                         "zoom": [
-                            1.699157601104899
+                            [
+                                1.699157601104899
+                            ]
                         ]
                     },
                     "options": {
