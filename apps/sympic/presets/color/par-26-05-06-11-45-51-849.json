@@ -12,7 +12,7 @@
             "customHeight": 1000,
             "sizeMultiplier": 1,
             "backgroundColor": "#FFFFFF00",
-            "frameTime": 16.8
+            "frameTime": 16.4
         },
         "recording": {
             "animTime": 0,
@@ -120,7 +120,27 @@
                 "texPermIndex": 0,
                 "useCrown": true,
                 "interpolation": "linear",
-                "useMipmap": false
+                "useMipmap": false,
+                "colorTiles": {
+                    "enabled": true,
+                    "count": 6,
+                    "palette": "pastel",
+                    "permIndex": 1,
+                    "alpha": 0.4,
+                    "colorMask": "",
+                    "aR": 0.5,
+                    "aG": 0.5,
+                    "aB": 0.5,
+                    "bR": 0.5,
+                    "bG": 0.5,
+                    "bB": 0.5,
+                    "cR": 1,
+                    "cG": 1,
+                    "cB": 1,
+                    "dR": 0,
+                    "dG": 0.33,
+                    "dB": 0.67
+                }
             },
             "overlay": {
                 "enabled": true,
@@ -164,7 +184,7 @@
                         "color": "#FFFF0055"
                     },
                     "outline": {
-                        "enabled": false,
+                        "enabled": true,
                         "width": 1,
                         "color": "#000000FF"
                     }
