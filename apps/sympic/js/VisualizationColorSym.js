@@ -14,7 +14,7 @@ import {
     getInterpolationId, 
 } from './modules.js';
 
-import { ColorTiles } from './ColorTiles.js';
+
 
 
 const DEBUG = true;
@@ -39,7 +39,7 @@ function VisualizationColorSym(par={}){
         useMipmap: false,
         imageId: '',
         permutations: '',
-        texPermIndex: 0,
+        permIndex: 0,
         useCrown: false,
         leftCoset: false,
         mask: '',
@@ -62,7 +62,7 @@ function VisualizationColorSym(par={}){
     let mArrayTexCache = { tex: null, count: 0, size: 0 };
 
     // Cell color generator (cosine palette → uCellColors uniform).
-    const mColorTiles = ColorTiles();
+
 
     // Parsed permutation data ready to upload as uPermData / uPermSize.
     // mPermData: flat Uint32Array(MAX_GEN_COUNT * 4) with packed uvec4 values.
@@ -156,7 +156,7 @@ function VisualizationColorSym(par={}){
             opacity:       ParamFloat({obj: cf, key: 'opacity', min: 0, max: 1, step: 0.001, onChange: oc}),
             imageId:       ParamString({obj: cf, key: 'imageId', onChange: oc}),
             permutations:  ParamString({obj: cf, key: 'permutations', onChange: onPermChanged}),
-            texPermIndex:  ParamInt({obj: cf, key: 'texPermIndex', min: 0, max: 23, step: 1, onChange: oc}),
+            permIndex:     ParamInt({obj: cf, key: 'permIndex', min: 0, max: 23, step: 1, onChange: oc}),
             useCrown:      ParamBool({obj: cf, key: 'useCrown', onChange: oc}),
             leftCoset:     ParamBool({obj: cf, key: 'leftCoset', onChange: oc}),
             mask:          ParamString({obj: cf, key: 'mask', onChange: onMaskChanged}),
@@ -164,7 +164,6 @@ function VisualizationColorSym(par={}){
 
             interpolation: ParamChoice({obj: cf, key: 'interpolation', choice: InterpolationNames, onChange: oc}),
             useMipmap:     ParamBool({obj: cf, key: 'useMipmap', onChange: oc}),
-            colorTiles:    ParamObj({name: 'cell colors', obj: mColorTiles}),
         }
 
     } // function makeParams()
@@ -236,17 +235,15 @@ function VisualizationColorSym(par={}){
             uInterpolation: getInterpolationId(cmCfg.interpolation),
             uPermData:      mPermData,
             uPermSize:      mPermSize,
-            uTexPermIndex:  cmCfg.texPermIndex,
+            uTexPermIndex:  cmCfg.permIndex,
             uUseCrown:      cmCfg.useCrown,
             uLeftCoset:     cmCfg.leftCoset,
             uTexAlpha:      mTexAlpha,
 
-            // cell color uniforms from ColorTiles
-            uFillCells:          mColorTiles.enabled,
-            uCellColors:         mColorTiles.getColors(),
-            uCellColorPermIndex: mColorTiles.getPermIndex(),
-
-
+            // cell color tiles disabled in this layer
+            uFillCells:          false,
+            uCellColors:         new Float32Array(24 * 4), // dummy array
+            uCellColorPermIndex: 0,
         };
 
 
@@ -275,7 +272,6 @@ function VisualizationColorSym(par={}){
         mGLCtx = par.glCtx;        
         mOnChange = par.onChange;        
         mPrograms = Sympix_programs;
-        mColorTiles.setOnChange(() => onChange(null));
 
         
 
