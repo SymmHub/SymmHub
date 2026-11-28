@@ -14,7 +14,11 @@
  *  - onSelect callback output (double click on a file)
  */
 
-import { createFileSelectionDialog } from '../../../lib/uilib/uilib.js';
+import {
+    createFileSelectionDialog,
+    hasOsFiles,
+    extractDroppedFiles,
+} from '../../../lib/uilib/uilib.js';
 
 // ── Log helper ────────────────────────────────────────────────────────────────
 
@@ -61,7 +65,7 @@ async function onFileSelected(item) {
     log(`✔ File selected: "${item.getName()}"`, 'ok');
 
     if (item.jsonHandle) {
-        log(`  jsonHandle.name : ${item.jsonHandle.name}`);
+        log(`  jsonHandle.name : ${item.jsonHandle.name}${item.isUploaded ? ' (uploaded)' : ''}`);
         log(`  binHandle       : ${item.binHandle ? item.binHandle.name : '(none)'}`);
 
         // Read and display first 200 chars of the JSON
@@ -75,16 +79,67 @@ async function onFileSelected(item) {
     }
 
     if (item.imageHandle) {
-        log(`  imageHandle.name: ${item.imageHandle.name}`);
+        log(`  imageHandle.name: ${item.imageHandle.name}${item.isUploaded ? ' (uploaded)' : ''}`);
     }
 }
 
 // ── Buttons ───────────────────────────────────────────────────────────────────
 
+const origShowDirectoryPicker = window.showDirectoryPicker;
+
+document.getElementById('chkNoDirPicker').addEventListener('change', (e) => {
+    if (e.target.checked) {
+        window.showDirectoryPicker = undefined;
+        log('Simulated Firefox mode ON (window.showDirectoryPicker disabled).', 'warn');
+    } else {
+        window.showDirectoryPicker = origShowDirectoryPicker;
+        log('Simulated Firefox mode OFF (native showDirectoryPicker restored).', 'ok');
+    }
+});
+
 document.getElementById('btnShow').addEventListener('click', () => {
     if (!mDialog) createDialog();
     mDialog.show();
-    log('Dialog shown (folder picker will open on first use).', 'ok');
+    log('Dialog show() called.', 'ok');
+});
+
+document.getElementById('btnAddFiles').addEventListener('click', () => {
+    if (!mDialog) createDialog();
+    mDialog.addFilesFromPicker({ show: true });
+    log('Native file picker opened (Add Files…).', 'ok');
+});
+
+document.getElementById('btnSimDrop').addEventListener('click', () => {
+    const dt = new DataTransfer();
+    if (getFilter() === 'image') {
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="24" fill="#0969da"/></svg>';
+        dt.items.add(new File([svg], 'dropped_circle.svg', { type: 'image/svg+xml' }));
+    } else {
+        dt.items.add(new File([JSON.stringify({ name: 'dropped_demo', params: {} })], 'dropped_demo.json', { type: 'application/json' }));
+    }
+    const overEvt = new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt });
+    document.body.dispatchEvent(overEvt);
+    const dropEvt = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt });
+    document.body.dispatchEvent(dropEvt);
+    log(`Simulated page drop: dragover.defaultPrevented=${overEvt.defaultPrevented}, drop.defaultPrevented=${dropEvt.defaultPrevented}`, 'ok');
+});
+
+// Page-wide drag-and-drop onto test page routes to the dialog's 'uploaded' group
+window.addEventListener('dragover', (e) => {
+    if (!hasOsFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+});
+window.addEventListener('drop', (e) => {
+    if (!hasOsFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    const filesPromise = extractDroppedFiles(e.dataTransfer);
+    filesPromise.then(async (files) => {
+        if (!files.length) return;
+        if (!mDialog) createDialog();
+        const res = await mDialog.addUploadedFiles(files, { show: true });
+        log(`Dropped ${files.length} file(s) onto page → added ${res.addedCount} item(s) to 'uploaded'.`, 'ok');
+    });
 });
 
 document.getElementById('btnReselect').addEventListener('click', () => {

@@ -143,3 +143,133 @@ img.thumbnail {
     background-color: #fff;
 }
 
+/* ── Named group sections inside ImageSelector / FileSelectionDialog ──────── */
+
+.thumbnail-group {
+    margin-bottom: 6px;
+}
+
+.thumbnail-group__header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    background: var(--bg-chip, #eef2f6);
+    border-top: 1px solid var(--border-subtle, rgba(24, 28, 34, 0.12));
+    border-bottom: 1px solid var(--border-subtle, rgba(24, 28, 34, 0.12));
+    color: var(--text-secondary, #4a525e);
+    font: 600 11.5px/1.3 var(--font-sans, system-ui, sans-serif);
+    user-select: none;
+    cursor: pointer;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+}
+
+.thumbnail-group__header:hover {
+    background: var(--bg-hover, #e8ecf1);
+    color: var(--text-primary, #181c22);
+}
+
+.thumbnail-group__chevron {
+    width: 10px;
+    text-align: center;
+    flex-shrink: 0;
+    font-size: 11px;
+}
+
+.thumbnail-group__title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.thumbnail-group__count {
+    color: var(--text-muted, #687280);
+    font-weight: 500;
+    flex-shrink: 0;
+}
+
+.thumbnail-group__actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.thumbnail-group__btn {
+    background: var(--bg-elevated, #ffffff);
+    color: var(--text-secondary, #4a525e);
+    border: 1px solid var(--border-subtle, rgba(24, 28, 34, 0.16));
+    border-radius: var(--radius-sm, 4px);
+    padding: 1px 7px;
+    font: 500 11px/1.4 var(--font-sans, system-ui, sans-serif);
+    cursor: pointer;
+}
+
+.thumbnail-group__btn:hover {
+    background: var(--bg-active-soft, #e4f3fd);
+    border-color: var(--accent, #0969da);
+    color: var(--text-primary, #181c22);
+}
+
+.thumbnail-group__grid {
+    padding: 2px;
+}
+
+/* Drag-over highlight inside ImageSelector / FileSelectionDialog */
+.thumbnail-drop-active {
+    background-color: var(--bg-active-soft, #e4f3fd) !important;
+    outline: 2px dashed var(--accent, #0969da);
+    outline-offset: -4px;
+}
+
+/* Empty-state placeholder when all items are cleared while window stays open */
+.thumbnail-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 36px 20px;
+    text-align: center;
+    color: var(--text-muted, #687280);
+    font: 13px/1.45 var(--font-sans, system-ui, sans-serif);
+}
+
+.thumbnail-empty__btn {
+    background: var(--accent, #0969da);
+    color: var(--text-inverse, #ffffff);
+    border: none;
+    border-radius: var(--radius-sm, 4px);
+    padding: 5px 14px;
+    font: 600 12.5px/1.4 var(--font-sans, system-ui, sans-serif);
+    cursor: pointer;
+}
+
+.thumbnail-empty__btn:hover {
+    background: var(--accent-hover, #0550ae);
+}
+
+/* Full-viewport OS file drop overlay (global SymDocumentManager drop handler) */
+.file-drop-overlay {
+    position: fixed;
+    inset: 12px;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    border: 2px dashed var(--accent, #0969da);
+    border-radius: var(--radius-lg, 12px);
+    background: var(--bg-nav, rgba(245, 246, 248, 0.88));
+    backdrop-filter: blur(4px);
+    color: var(--text-primary, #181c22);
+    font: 600 16px/1.4 var(--font-sans, system-ui, sans-serif);
+    pointer-events: none;
+    z-index: 110000;
+}
+
+.file-drop-overlay--active {
+    display: flex;
+}
+
