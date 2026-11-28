@@ -74,10 +74,10 @@ for (const [name, make, keys] of kinds) {
     check(same(Object.keys(layer.getParams()), keys), `${name}: the saved keys in their order`);
     check(JSON.stringify(getParamValues(layer.getParams())) === before, `${name}: the same saved values with the panel made`);
     check(Object.values(panel).every(p => p.serializable === false || p.getValue || p.createUI), `${name}: the panel holds params`);
-    // every control of the layer is in the panel, colorTiles by its own params
+    // every control of the layer is in the panel (colorTiles as a folder or by its own params)
     const inPanel = new Set(Object.values(panel).map(mark));
     for (const [key, p] of Object.entries(layer.getParams())) {
-        if (key === 'colorTiles') {
+        if (key === 'colorTiles' && !inPanel.has(mark(p))) {
             for (const [k, q] of Object.entries(p.getObj ? p.getObj().getParams() : {})) {
                 if (q.createUI) check(inPanel.has(mark(q)), `${name}: colours' ${k} in the panel`);
             }
