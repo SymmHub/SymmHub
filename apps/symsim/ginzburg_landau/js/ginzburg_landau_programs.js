@@ -101,4 +101,4 @@ const glPrograms = {
     symNoise:   progSymNoise,
 };
 
-export const GL_programs = programBuilder(glPrograms, true);
+export const GL_programs = programBuilder(glPrograms, /* compileAll = */ false);

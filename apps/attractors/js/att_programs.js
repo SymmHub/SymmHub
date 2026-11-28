@@ -131,5 +131,5 @@ export const AttPrograms = programBuilder({
     iteratorFieldIcons,
     gpuCopy,
     symmetrization,
-}, true);
+}, false);
 
