@@ -720,6 +720,15 @@
   box-sizing: border-box;
 }
 
+.studio-drawer__body .thumbnail-groups:empty {
+  display: none;
+}
+
+.studio-drawer__body .thumbnail-group--main,
+.studio-drawer__body .thumbnail-group__grid {
+  display: contents;
+}
+
 .studio-drawer__body .thumbnail-container {
   flex: 0 0 auto;
 }

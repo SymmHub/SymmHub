@@ -11,9 +11,17 @@ import {
     createParamUI,
 } from './modules.js';
 
-function hasFiles(dt) {
+function hasImageCandidate(dt) {
     if (!dt || !dt.types) return false;
-    return Array.from(dt.types).includes('Files');
+    const types = Array.from(dt.types);
+    if (!types.includes('Files') || types.includes('text/html')) return false;
+    // If MIME types are visible during drag and clearly indicate JSON documents,
+    // let the global drop handler show its "Drop files to add to Files" overlay.
+    if (dt.items && dt.items.length > 0) {
+        const items = Array.from(dt.items).filter(it => it.kind === 'file');
+        if (items.some(it => it.type === 'application/json')) return false;
+    }
+    return true;
 }
 
 function openFoldersByNames(root, names) {
@@ -99,29 +107,36 @@ export function createSymPixPatternPanel(host) {
         };
 
         stage.addEventListener('dragenter', (e) => {
-            if (!hasFiles(e.dataTransfer)) return;
+            if (!hasImageCandidate(e.dataTransfer)) return;
             dragDepth++;
             dropOverlay.classList.add('studio-drop-overlay--active');
             e.preventDefault();
+            e.stopPropagation();
         });
         stage.addEventListener('dragover', (e) => {
-            if (!hasFiles(e.dataTransfer)) return;
+            if (!hasImageCandidate(e.dataTransfer)) return;
             e.preventDefault();
+            e.stopPropagation();
             e.dataTransfer.dropEffect = 'copy';
         });
         stage.addEventListener('dragleave', (e) => {
-            if (!hasFiles(e.dataTransfer)) return;
+            if (!hasImageCandidate(e.dataTransfer)) return;
             dragDepth = Math.max(0, dragDepth - 1);
             if (dragDepth === 0) hideOverlay();
         });
         stage.addEventListener('drop', async (e) => {
-            if (!hasFiles(e.dataTransfer)) return;
-            e.preventDefault();
-            e.stopPropagation();
             hideOverlay();
+            if (!hasImageCandidate(e.dataTransfer)) return;
             const files = Array.from(e.dataTransfer.files || []);
+            // Preset documents (and their .json.png / .json.bin companions) belong
+            // to the global 'Files' panel — let them bubble to SymDocumentManager.
+            if (files.some(f => /\.json(\.png|\.bin)?$/i.test(f.name))) {
+                return;
+            }
             const imgFile = files.find(f => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(f.name));
             if (!imgFile) return;
+            e.preventDefault();
+            e.stopPropagation();
             try {
                 const buf = await imgFile.arrayBuffer();
                 pattern.loadImageBytes(new Uint8Array(buf), imgFile.name);

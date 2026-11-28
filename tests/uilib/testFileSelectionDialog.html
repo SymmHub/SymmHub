@@ -67,10 +67,20 @@
         </select>
     </div>
     <button id="btnShow">Show Dialog</button>
+    <button id="btnAddFiles">Add Files…</button>
+    <button id="btnSimDrop">Simulate Page Drop</button>
     <button id="btnReselect">Re-select Folder</button>
     <button id="btnReload">Reload Folder</button>
     <button id="btnHide">Hide Dialog</button>
+    <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+        <input type="checkbox" id="chkNoDirPicker" />
+        Simulate Firefox (no folder picker)
+    </label>
 </div>
+
+<p style="margin:0 0 12px;color:#555;font-size:0.9rem;">
+    Tip: Drag &amp; drop files anywhere on this page (or directly onto the dialog) to test the <strong>uploaded</strong> group.
+</p>
 
 <div id="log"><span class="warn">No file selected yet.</span></div>
 </body>
