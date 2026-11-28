@@ -672,5 +672,24 @@ realLog('9. band mode: step 1b through the whole band, the anchor walking the ba
     }
 }
 
+// 10. Euclidean groups stay symmetrically centred at every zoom level (large viewDisk)
+console.log('10. Euclidean centre anchoring with large viewDisk (default & zoomed-out pan)');
+{
+    for (const r of [2.5, 10.0]) {
+        const a = makeViewAnchor();
+        let outsideF = 0;
+        for (let k = -20; k <= 20; k++) {
+            const c = [k * 0.43, (k % 5) * 0.27];
+            a.update({ group: wp632.group, refPoint: c, viewDisk: { c, r }, enabled: true, maxSteps: 1e6, budgetMs: Infinity });
+            if (!inF(wp632, a.mapPoint(c))) outsideF++;
+        }
+        check(outsideF === 0, `wp632 with viewDisk r=${r}: centre always mapped into F (${outsideF} outside)`);
+    }
+    // Non-Euclidean hyperbolic group with large viewDisk spanning the origin keeps disk folding (identity)
+    const ha = makeViewAnchor();
+    ha.update({ group: h237.group, refPoint: [0.3, 0.2], viewDisk: { c: [0.3, 0.2], r: 0.9 }, enabled: true, maxSteps: 1e6, budgetMs: Infinity });
+    check(ha.getWord().length === 0, 'h237 with large viewDisk straddling F keeps disk folding (word stays empty)');
+}
+
 console.log(failed ? `${failed} FAILED` : 'all passed');
 process.exit(failed ? 1 : 0);
