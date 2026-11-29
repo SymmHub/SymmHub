@@ -20,7 +20,7 @@
 
 import { iPoint, iTransformU4, iReflectU4 } from '../../lib/invlib/invlib.js';
 import { inversiveDrag, inversiveDilation, inversiveTurn, invertPoint, invertSplane,
-         similarityMirrors, frameToModel, frameMirrors, frameReverses }
+         similarityMirrors, frameToModel, frameToModelTangent, frameMirrors, frameReverses }
     from '../../lib/symhublib/InversiveMoves.js';
 import { iPlane, iSphere, SPLANE_SPHERE } from '../../lib/invlib/invlib.js';
 
@@ -153,6 +153,23 @@ for (const O of [null, [0.9, -0.3]]) {
         check(onAbs.every(w => onA(apply(F, w))), 'frameMirrors: the move keeps the absolute in the view');
         const q = [0.2, -0.35];
         check(near(apply(F, apply(T, q)), apply(T, apply(mv, q)), 1e-9), 'frameMirrors: T S T^-1');
+    }
+
+    // frameToModelTangent: matches frameToModel and its finite-difference derivative
+    // for both orientation-preserving (T) and orientation-reversing (T + mirror) frames
+    const TRev = T.concat([iPlane([0.6, 0.8, 0, 0.15])]);
+    for (const [label, frame] of [['even', T], ['odd', TRev]]) {
+        const p = [0.25, -0.15];
+        const dir = [Math.cos(0.73), Math.sin(0.73)];
+        const eps = 1e-6;
+        const mt = frameToModelTangent(frame, p, dir);
+        const q0 = frameToModel(frame, p);
+        const q1 = frameToModel(frame, [p[0] + eps*dir[0], p[1] + eps*dir[1]]);
+        const fd = [(q1[0] - q0[0])/eps, (q1[1] - q0[1])/eps];
+        check(!!mt && near(mt.q, q0, 1e-12), `frameToModelTangent (${label}): q matches frameToModel`);
+        check(!!mt && Math.abs(Math.hypot(mt.dir[0], mt.dir[1]) - 1) < 1e-12, `frameToModelTangent (${label}): dir is unit`);
+        check(!!mt && near([mt.dir[0]*mt.scale, mt.dir[1]*mt.scale], fd, 1e-5),
+            `frameToModelTangent (${label}): scale*dir matches Jacobian`);
     }
 }
 
