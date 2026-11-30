@@ -68,7 +68,10 @@ export {
 } from "../../../lib/symhublib/symhublib.js";
 
 export { 
-    GroupMakerFactory, 
+    GroupMakerFactory,
+    FAST_MODE_NONE,
+    buildFastFoldPlan,
+    fastFoldPoint,
 } from "../../../lib/grouplib/grouplib.js";
 
    

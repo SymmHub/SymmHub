@@ -7,6 +7,9 @@ import {
     cDiv, 
     cMul, 
     iPoint,
+    FAST_MODE_NONE,
+    buildFastFoldPlan,
+    fastFoldPoint,
 } from './modules.js';
 
 const MYNAME = 'IteratorCPU';
@@ -230,13 +233,21 @@ export function IteratorCPU(){
         //
         let pb = cAdd(cMul(transScale, [pnt.x, pnt.y]), transCenter);
         
-        // transform to FD 
-        let ipnt = iPoint(pb);
-        let res = group.toFundDomain({pnt: ipnt, maxIterations: mIterParams.symmetry.maxIter});
+        // transform to FD (use cached FastFoldPlan when planar)
+        const plan = buildFastFoldPlan(group);
+        let folded;
+        if (plan && plan.mode !== FAST_MODE_NONE) {
+            const res = fastFoldPoint(group, pb, { plan, maxResidualSteps: mIterParams.symmetry.maxIter });
+            folded = res.p;
+        } else {
+            let ipnt = iPoint(pb);
+            let res = group.toFundDomain({pnt: ipnt, maxIterations: mIterParams.symmetry.maxIter});
+            folded = res.pnt.v;
+        }
         //
         // transform point back 
         //
-        let v = cDiv(cSub(res.pnt.v, transCenter), transScale);
+        let v = cDiv(cSub(folded, transCenter), transScale);
         pnt.x = v[0];
         pnt.y = v[1];
         
