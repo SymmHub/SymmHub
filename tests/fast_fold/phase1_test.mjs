@@ -26,6 +26,7 @@ import {
     FAST_MODE_SPHERICAL_ELLIPTIC,
     FAST_MODE_KLEINIAN_CYCLIC,
     FAST_MODE_HYPERBOLIC_RING,
+    FAST_MODE_KLEINIAN_HYBRID,
     buildFastFoldPlan,
     standardFoldPoint,
     fastFoldPoint,
@@ -419,7 +420,7 @@ console.log('4. Testing all 14 spherical groups (dihedral n=3..60 centered & off
     for (const type of ['*332', '332', '3*2', '*432', '432', '*532', '532']) {
         const g = new Group_Spherical({ type, subtype: 0 }).getGroup();
         const plan = buildFastFoldPlan(g);
-        assert(plan.mode === FAST_MODE_SPHERICAL_ELLIPTIC, `Polyhedral ${type}: expected SPHERICAL_ELLIPTIC, got ${plan.mode}`);
+        assert(plan.mode === FAST_MODE_KLEINIAN_HYBRID, `Polyhedral ${type}: expected KLEINIAN_HYBRID, got ${plan.mode}`);
         comparePoints(g, plan, ptsSph.slice(0, 30), { label: `Polyhedral ${type}` });
     }
 }
