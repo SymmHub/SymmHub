@@ -19,6 +19,7 @@ import {
     Group_Grandma,
     FAST_MODE_NONE,
     FAST_MODE_HYPERBOLIC_RING,
+    FAST_MODE_KLEINIAN_HYBRID,
     AXIS_ELLIPTIC,
     AXIS_PARABOLIC,
     buildFastFoldPlan,
@@ -375,7 +376,7 @@ console.log('3. Testing hyperbolic orbifolds (convex & bounded-wall fundDomainWa
 }
 
 // ── 4. Bent / Quasi-Fuchsian Kleinian groups MUST NOT misclassify as hyperbolic ──
-console.log('4. Testing non-Fuchsian bent Kleinian groups stay FAST_MODE_NONE in Phase 2...');
+console.log('4. Testing non-Fuchsian bent Kleinian groups route to KLEINIAN_HYBRID (not HYPERBOLIC_RING)...');
 {
     const nonFuchsian = [
         ['22222 bent',   () => { const m = new Group_22222(); m.setParamsMap({ uhp: false, A3: 20 }); return m.getGroup(); }],
@@ -385,7 +386,7 @@ console.log('4. Testing non-Fuchsian bent Kleinian groups stay FAST_MODE_NONE in
     for (const [name, fn] of nonFuchsian) {
         const g = quiet(fn);
         const plan = buildFastFoldPlan(g);
-        assert(plan.mode === FAST_MODE_NONE, `${name}: expected FAST_MODE_NONE, got ${plan.mode}`);
+        assert(plan.mode === FAST_MODE_KLEINIAN_HYBRID, `${name}: expected KLEINIAN_HYBRID, got ${plan.mode}`);
     }
 }
 
