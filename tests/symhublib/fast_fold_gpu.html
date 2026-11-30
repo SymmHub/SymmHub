@@ -1,0 +1,636 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Fast Folding — WebGL2 GPU Correctness & Speedup Benchmark</title>
+<!--
+  Benchmarks and differentially verifies Phase 1 Fast Folding on the real WebGL2 GPU
+  using the production shader fragments:
+    - inversiveSampler.glsl.mjs  (iToFundamentalDomainSampler, plain)
+    - permutations24.glsl.mjs    (iToFundamentalDomainSamplerPerm24, 6..24 colors, orbit & coset)
+    - overlay_subgroup.glsl.mjs  (subFold, subgroup coset class tracking)
+
+  Open from local server root: tests/symhublib/fast_fold_gpu.html
+  Automatically runs window.runAll() on load and sets window.__fastFoldBench when done.
+-->
+<style>
+body { font: 13px/1.45 ui-monospace, Consolas, monospace; background: #12141a; color: #e6edf3; padding: 16px; }
+pre  { white-space: pre-wrap; margin: 0; }
+</style>
+<pre id="out">initializing...</pre>
+<script type="module">
+import { isplane } from '../../lib/shaders/isplane.glsl.mjs';
+import { inversiveSampler } from '../../lib/shaders/inversiveSampler.glsl.mjs';
+import { permutations24 } from '../../lib/shaders/permutations24.glsl.mjs';
+import { OVERLAY_SUBGROUP } from '../../lib/shaders/overlay_subgroup.glsl.mjs';
+import {
+    Group_WP,
+    Group_Frieze,
+    Group_Spherical,
+    Group_Cyclic,
+    buildFastFoldPlan,
+    standardFoldPoint,
+    foldWordPerm,
+    strToPermutations,
+    sidePermutations,
+    buildSubgroupDomain,
+    packSubgroupDomainToSampler,
+    subgroupDomainTable,
+} from '../../lib/grouplib/grouplib.js';
+import { subgroupsData, getPreset } from '../../lib/sublib/src/sublib.js';
+import { DataPacking } from '../../lib/invlib/invlib.js';
+import { packSidePerms } from '../../lib/symhublib/PermutationPacking.js';
+import {
+    packFastFoldFloatData,
+    packFastFoldPerms,
+    packSubgroupFastPerms,
+    createFastPermTexture,
+    uploadFastPermTexture,
+} from '../../lib/symhublib/FastFoldPacking.js';
+
+const out = document.getElementById('out');
+const log = (s) => { out.textContent += s + '\n'; };
+out.textContent = '';
+
+const canvas = document.createElement('canvas');
+const gl = canvas.getContext('webgl2', { antialias: false, preserveDrawingBuffer: true });
+if (!gl) throw new Error('WebGL2 not available');
+const floatExt = gl.getExtension('EXT_color_buffer_float');
+const timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+const debugExt = gl.getExtension('WEBGL_debug_renderer_info');
+const gpuInfo = {
+    renderer: debugExt ? gl.getParameter(debugExt.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+    timerExt: !!timerExt,
+    floatExt: !!floatExt,
+};
+
+const HEADER = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp usampler2D;
+`;
+const VS = HEADER + `
+in vec2 aPos;
+out vec2 vUv;
+uniform vec2 uCenter;
+uniform vec2 uHalf;
+void main() {
+    vUv = uCenter + aPos * uHalf;
+    gl_Position = vec4(aPos, 0.0, 1.0);
+}`;
+
+function compileProgram(fsBody) {
+    const vs = gl.createShader(gl.VERTEX_SHADER);
+    gl.shaderSource(vs, VS);
+    gl.compileShader(vs);
+    if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) throw new Error('VS: ' + gl.getShaderInfoLog(vs));
+
+    const fs = gl.createShader(gl.FRAGMENT_SHADER);
+    gl.shaderSource(fs, HEADER + fsBody);
+    gl.compileShader(fs);
+    if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) throw new Error('FS: ' + gl.getShaderInfoLog(fs));
+
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.bindAttribLocation(prog, 0, 'aPos');
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error('LINK: ' + gl.getProgramInfoLog(prog));
+
+    const uniforms = {};
+    const n = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) {
+        const info = gl.getActiveUniform(prog, i);
+        uniforms[info.name.replace(/\[0\]$/, '')] = { loc: gl.getUniformLocation(prog, info.name), type: info.type };
+    }
+    return { prog, uniforms };
+}
+
+function setUniforms(P, vals) {
+    gl.useProgram(P.prog);
+    let unit = 0;
+    for (const [k, v] of Object.entries(vals)) {
+        const u = P.uniforms[k];
+        if (!u || v === undefined || v === null) continue;
+        if (v && v.tex) {
+            gl.activeTexture(gl.TEXTURE0 + unit);
+            gl.bindTexture(gl.TEXTURE_2D, v.tex);
+            gl.uniform1i(u.loc, unit++);
+            continue;
+        }
+        switch (u.type) {
+            case gl.FLOAT:        gl.uniform1f(u.loc, Number(v)); break;
+            case gl.FLOAT_VEC2:   gl.uniform2fv(u.loc, v); break;
+            case gl.FLOAT_VEC4:   gl.uniform4fv(u.loc, v); break;
+            case gl.INT:
+            case gl.BOOL:         gl.uniform1i(u.loc, Number(v)); break;
+            case gl.UNSIGNED_INT: gl.uniform1ui(u.loc, Number(v) >>> 0); break;
+            case gl.UNSIGNED_INT_VEC4: gl.uniform4uiv(u.loc, v); break;
+            default: throw new Error(`unsupported uniform type ${u.type} for ${k}`);
+        }
+    }
+}
+
+const quad = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+const targets = new Map();
+function getTarget(size) {
+    if (!targets.has(size)) {
+        const tex = gl.createTexture();
+        gl.activeTexture(gl.TEXTURE7);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, size, size, 0, gl.RGBA, gl.FLOAT, null);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        const fb = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        targets.set(size, fb);
+    }
+    return targets.get(size);
+}
+
+function drawPass(P, size, read = false) {
+    gl.useProgram(P.prog);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, getTarget(size));
+    gl.viewport(0, 0, size, size);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (!read) return null;
+    const buf = new Float32Array(size * size * 4);
+    gl.readPixels(0, 0, size, size, gl.RGBA, gl.FLOAT, buf);
+    return buf;
+}
+
+const onePx = new Float32Array(4);
+async function timeDraw(P, size, repeats = 7) {
+    const times = [];
+    // Warmup 2 draws
+    for (let w = 0; w < 2; w++) {
+        drawPass(P, size, false);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, onePx);
+    }
+    for (let r = 0; r < repeats; r++) {
+        let ms;
+        if (timerExt) {
+            const q = gl.createQuery();
+            gl.beginQuery(timerExt.TIME_ELAPSED_EXT, q);
+            drawPass(P, size, false);
+            gl.endQuery(timerExt.TIME_ELAPSED_EXT);
+            gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, onePx);
+            for (let k = 0; k < 200 && !gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE); k++) {
+                await new Promise(res => setTimeout(res, 2));
+            }
+            const disjoint = gl.getParameter(timerExt.GPU_DISJOINT_EXT);
+            ms = (!disjoint && gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE))
+                ? gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6
+                : NaN;
+            gl.deleteQuery(q);
+        } else {
+            const t0 = performance.now();
+            drawPass(P, size, false);
+            gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, onePx);
+            ms = performance.now() - t0;
+        }
+        if (Number.isFinite(ms)) times.push(ms);
+    }
+    times.sort((a, b) => a - b);
+    return times.length ? times[Math.floor(times.length / 2)] : NaN;
+}
+
+// ── Build production folding shader programs ─────────────────────────────────
+
+const PROG_PLAIN = compileProgram(isplane + inversiveSampler + `
+in vec2 vUv;
+out vec4 outColor;
+uniform sampler2D uGroupData;
+uniform int uIterations;
+void main() {
+    vec3 p = vec3(vUv, 0.0);
+    float scale = 1.0;
+    int inDomain = 0;
+    int refcount = 0;
+    iToFundamentalDomainSampler(p, uGroupData, 0, inDomain, refcount, scale, uIterations);
+    outColor = vec4(p.xy, scale, (inDomain == 1) ? float(refcount) : -1.0);
+}
+`);
+
+const PROG_PERM24 = compileProgram(`#define USE_GLOBAL_UPERM 1\n` + isplane + inversiveSampler + permutations24 + `
+in vec2 vUv;
+out vec4 outColor;
+uniform sampler2D uGroupData;
+uniform int uIterations;
+uniform uint uPermSize;
+uniform bool uUseOrbit;
+void main() {
+    vec3 p = vec3(vUv, 0.0);
+    float scale = 1.0;
+    int inDomain = 0;
+    int refcount = 0;
+    uvec4 cur = perm_identity(uPermSize);
+    iToFundamentalDomainSamplerPerm24(p, uGroupData, 0, uPermSize, cur, uUseOrbit, inDomain, refcount, scale, uIterations);
+    // Hash all 24 slots into a float fingerprint so any slot mismatch is caught
+    uint h = 0u;
+    for (uint i = 0u; i < uPermSize; i++) {
+        h = h * 31u + get_perm_val(cur, i) + 1u;
+    }
+    float permKey = float(h & 0xFFFFFFu);
+    outColor = vec4(p.xy, permKey, (inDomain == 1) ? float(refcount) : -1.0);
+}
+`);
+
+const PROG_SUBGROUP = compileProgram(isplane + inversiveSampler + `
+uniform sampler2D uGroupData;
+uniform sampler2D uSubData;
+uniform int uAnchorClass;
+` + OVERLAY_SUBGROUP + `
+in vec2 vUv;
+out vec4 outColor;
+uniform int uIterations;
+void main() {
+    vec3 p = vec3(vUv, 0.0);
+    float scale = 1.0;
+    int inDomain = 0;
+    int cls = 0;
+    subFold(p, scale, cls, inDomain, uIterations);
+    outColor = vec4(p.xy, float(cls), float(inDomain));
+}
+`);
+
+// ── Benchmark Scenarios ──────────────────────────────────────────────────────
+
+function buildScenarios() {
+    const scenarios = [];
+
+    // 1. Wallpaper *632 zoomed out (~100x100 tiles) with non-abelian 6-color subgroup
+    {
+        const g = new Group_WP({ type: '*632', a: 0.6 }).getGroup();
+        const preset = getPreset('wallpaper:*632');
+        const sub = subgroupsData({ ...preset, maxIndex: 6 }).subgroups.at(-1);
+        scenarios.push({
+            name: 'WP *632 (100x100 tiles, 6-color)',
+            group: g,
+            center: [0.13, -0.07],
+            half: [30.0, 30.0],
+            legacyIter: 600,
+            cosets: sub.cosets,
+            checkSubgroup: true,
+        });
+    }
+
+    // 2. Wallpaper 442 zoomed out (~100x100 tiles, 4-color)
+    {
+        const g = new Group_WP({ type: '442', a: 0.6 }).getGroup();
+        const preset = getPreset('wallpaper:442');
+        const sub = subgroupsData({ ...preset, maxIndex: 6 }).subgroups.at(-1);
+        scenarios.push({
+            name: 'WP 442 (100x100 tiles, 6-color)',
+            group: g,
+            center: [-0.21, 0.17],
+            half: [30.0, 30.0],
+            legacyIter: 600,
+            cosets: sub.cosets,
+            checkSubgroup: true,
+        });
+    }
+
+    // 3. Sheared Wallpaper 'O' (3 deg skew, 24-color!)
+    {
+        const g = new Group_WP({ type: 'O', a: 0.8, b: 0.85, angle_a: 0, angle_b: 3 }).getGroup();
+        const pA = Array.from({ length: 24 }, (_, i) => (i + 1) % 24);
+        const pB = Array.from({ length: 24 }, (_, i) => (i + 23) % 24);
+        const pC = Array.from({ length: 24 }, (_, i) => (i + 5) % 24);
+        const pD = Array.from({ length: 24 }, (_, i) => (i + 19) % 24);
+        scenarios.push({
+            name: 'WP sheared O (3 deg, 24-color)',
+            group: g,
+            center: [0.05, 0.03],
+            half: [12.0, 12.0],
+            legacyIter: 1200,
+            sidePermsDirect: [pA, pB, pC, pD],
+        });
+    }
+
+    // 4. Frieze ∞x (200 periods wide, 6-color)
+    {
+        const maker = new Group_Frieze({ type: '∞x', a: 0.5 });
+        const g = maker.getGroup();
+        const pres = maker.getPresentation();
+        const sub = subgroupsData({ gens: pres.gens, relators: pres.relators, maxIndex: 6 }).subgroups.at(-1);
+        scenarios.push({
+            name: 'Frieze ∞x (200 periods, 6-color)',
+            group: g,
+            center: [0.07, 0.11],
+            half: [100.0, 2.0],
+            legacyIter: 400,
+            cosets: sub.cosets,
+        });
+    }
+
+    // 5. Spherical *22n (n=60, centered, 6-color)
+    {
+        const maker = new Group_Spherical({ type: '*22n', n: 60, centered: true });
+        const g = maker.getGroup();
+        const pres = maker.getPresentation();
+        const sub = subgroupsData({ gens: pres.gens, relators: pres.relators, maxIndex: 6 }).subgroups.at(-1);
+        scenarios.push({
+            name: 'Spherical *22n (n=60 centered, 6-color)',
+            group: g,
+            center: [0.03, -0.02],
+            half: [1.5, 1.5],
+            legacyIter: 200,
+            cosets: sub.cosets,
+        });
+    }
+
+    // 6. Spherical 22n (n=60, off-center, non-abelian D_6 6-color: a*c=1, b^2=1, (c*b)^2=1, c^60=1)
+    {
+        const maker = new Group_Spherical({ type: '22n', n: 60, centered: false });
+        const g = maker.getGroup();
+        scenarios.push({
+            name: 'Spherical 22n (n=60 off-center, D6 6-col)',
+            group: g,
+            center: [0.03, -0.02],
+            half: [1.8, 1.8],
+            legacyIter: 200,
+            sidePermsDirect: [
+                [1, 2, 3, 4, 5, 0], // a: rotation +1 (order 6 | 60)
+                [0, 5, 4, 3, 2, 1], // b: involution flipping D6
+                [5, 0, 1, 2, 3, 4], // c = a^-1
+            ],
+        });
+    }
+
+    // 6b. Spherical nx (n=60, centered, rotoreflection, 12-color cyclic)
+    {
+        const maker = new Group_Spherical({ type: 'nx', n: 60, centered: true });
+        const g = maker.getGroup();
+        const pA = Array.from({ length: 12 }, (_, i) => (i + 1) % 12);
+        const pB = Array.from({ length: 12 }, (_, i) => (i + 11) % 12);
+        scenarios.push({
+            name: 'Spherical nx (n=60 centered, 12-color)',
+            group: g,
+            center: [0.03, -0.02],
+            half: [1.5, 1.5],
+            legacyIter: 200,
+            sidePermsDirect: [pA, pB],
+        });
+    }
+
+    // 7. Cyclic Loxodromic (AbsLambda=1.02, ArgLambda=23, finiteFP=false, 24-color)
+    {
+        const maker = new Group_Cyclic();
+        maker.setParamsMap({ AbsLambda: 1.02, ArgLambda: 23, finiteFP: false });
+        const g = maker.getGroup();
+        const pA = Array.from({ length: 24 }, (_, i) => (i + 1) % 24);
+        const pB = Array.from({ length: 24 }, (_, i) => (i + 23) % 24);
+        scenarios.push({
+            name: 'Cyclic lox (|λ|=1.02, 24-color)',
+            group: g,
+            center: [0.0, 0.0],
+            half: [0.25, 0.25], // near origin -> 40..300 steps!
+            legacyIter: 600,
+            sidePermsDirect: [pA, pB],
+        });
+    }
+
+    // 8. Cyclic Loxodromic finiteFP=true (AbsLambda=1.02, ArgLambda=23, 12-color)
+    {
+        const maker = new Group_Cyclic();
+        maker.setParamsMap({ AbsLambda: 1.02, ArgLambda: 23, finiteFP: true });
+        const g = maker.getGroup();
+        const pA = Array.from({ length: 12 }, (_, i) => (i + 1) % 12);
+        const pB = Array.from({ length: 12 }, (_, i) => (i + 11) % 12);
+        scenarios.push({
+            name: 'Cyclic lox finiteFP (|λ|=1.02, 12-color)',
+            group: g,
+            center: [1.0, 0.0],
+            half: [0.2, 0.2], // near finite fixed point (1, 0)
+            legacyIter: 600,
+            sidePermsDirect: [pA, pB],
+        });
+    }
+
+    return scenarios;
+}
+
+function minWallDist(group, x, y) {
+    let best = Infinity;
+    for (const sp of group.getFundDomain()) {
+        const v = sp.v;
+        const d = sp.type === 1
+            ? Math.abs(Math.hypot(x - v[0], y - v[1]) - Math.abs(v[3]))
+            : Math.abs(x * v[0] + y * v[1] - v[3]);
+        if (d < best) best = d;
+    }
+    return best;
+}
+
+function hashPerm(perm) {
+    let h = 0 >>> 0;
+    for (let i = 0; i < perm.length; i++) {
+        h = (Math.imul(h, 31) + (perm[i] >>> 0) + 1) >>> 0;
+    }
+    return h & 0xFFFFFF;
+}
+
+window.runAll = async function(benchSize = 1024, checkSize = 64) {
+    log(`GPU: ${gpuInfo.renderer} | timerExt=${gpuInfo.timerExt} | bench=${benchSize}x${benchSize} | truth=${checkSize}x${checkSize} (float64 standardFoldPoint)\n`);
+    const scenarios = buildScenarios();
+    const results = [];
+
+    const groupTex = DataPacking.createGroupDataSampler(gl);
+    const fastPermTex = createFastPermTexture(gl);
+    const subTex = DataPacking.createGroupDataSampler(gl);
+    const fastSubTex = createFastPermTexture(gl);
+
+    for (const sc of scenarios) {
+        const plan = buildFastFoldPlan(sc.group);
+        const fastFloat = packFastFoldFloatData(plan);
+        DataPacking.packGroupToSampler(gl, groupTex, sc.group, fastFloat);
+
+        // ── CPU double-precision ground truth per pixel ──
+        const truthList = new Array(checkSize * checkSize);
+        const truthMaxIter = Math.max(sc.legacyIter, 2000);
+        for (let iy = 0; iy < checkSize; iy++) {
+            const ay = -1 + 2 * (iy + 0.5) / checkSize;
+            const py = Math.fround(sc.center[1] + ay * sc.half[1]);
+            for (let ix = 0; ix < checkSize; ix++) {
+                const ax = -1 + 2 * (ix + 0.5) / checkSize;
+                const px = Math.fround(sc.center[0] + ax * sc.half[0]);
+                const k = iy * checkSize + ix;
+                const t = standardFoldPoint(sc.group, [px, py], truthMaxIter);
+                if (!t.inDomain) { truthList[k] = null; continue; }
+                // Unavoidable float32 input quantization floor amplified by conformal scale |f'(p)|
+                const inputFloor = 5e-7 * (1 + Math.hypot(px, py)) * Math.max(1, t.scale);
+                const wallMargin = Math.max(2e-3, 12 * inputFloor);
+                if (inputFloor > 5e-3 || minWallDist(sc.group, t.p[0], t.p[1]) < wallMargin) {
+                    truthList[k] = null;
+                    continue;
+                }
+                t.posTol = Math.max(2e-3 * (1 + Math.hypot(t.p[0], t.p[1])), 12 * inputFloor);
+                t.scaleTol = Math.max(2e-3, 12 * inputFloor);
+                truthList[k] = t;
+            }
+        }
+
+        // ── Plain shader verification vs double truth & timing ──
+        const baseUni = {
+            uCenter: sc.center,
+            uHalf: sc.half,
+            uGroupData: { tex: groupTex },
+            uIterations: sc.legacyIter,
+            uAnchorEnabled: 0,
+        };
+        setUniforms(PROG_PLAIN, { ...baseUni, uNoFastFold: 1 });
+        const refPlain = drawPass(PROG_PLAIN, checkSize, true);
+        setUniforms(PROG_PLAIN, { ...baseUni, uNoFastFold: 0 });
+        const fastPlain = drawPass(PROG_PLAIN, checkSize, true);
+
+        let plainChecked = 0, legPlainBad = 0, fastPlainBad = 0;
+        let legErrMax = 0, fastErrMax = 0;
+        let refStepsSum = 0, fastStepsSum = 0;
+        for (let k = 0; k < checkSize * checkSize; k++) {
+            const t = truthList[k];
+            if (!t) continue;
+            const o = 4 * k;
+            plainChecked++;
+            refStepsSum += (refPlain[o + 3] >= 0 ? refPlain[o + 3] : sc.legacyIter);
+            fastStepsSum += Math.max(0, fastPlain[o + 3]);
+
+            const legDp = Math.hypot(refPlain[o] - t.p[0], refPlain[o + 1] - t.p[1]);
+            const legDs = Math.abs(refPlain[o + 2] - t.scale) / Math.max(1e-6, Math.abs(t.scale));
+            if (legDp > legErrMax) legErrMax = legDp;
+            if (refPlain[o + 3] < 0 || legDp > t.posTol || legDs > t.scaleTol) legPlainBad++;
+
+            const fastDp = Math.hypot(fastPlain[o] - t.p[0], fastPlain[o + 1] - t.p[1]);
+            const fastDs = Math.abs(fastPlain[o + 2] - t.scale) / Math.max(1e-6, Math.abs(t.scale));
+            if (fastDp > fastErrMax) fastErrMax = fastDp;
+            if (fastPlain[o + 3] < 0 || fastDp > t.posTol || fastDs > t.scaleTol) fastPlainBad++;
+        }
+
+        setUniforms(PROG_PLAIN, { ...baseUni, uNoFastFold: 1 });
+        const plainLegacyMs = await timeDraw(PROG_PLAIN, benchSize);
+        setUniforms(PROG_PLAIN, { ...baseUni, uNoFastFold: 0 });
+        const plainFastMs = await timeDraw(PROG_PLAIN, benchSize);
+
+        // ── Perm24 shader verification (both orbit & coset) vs double truth & timing ──
+        let legPermBad = 0, fastPermBad = 0, permChecked = 0, permLegacyMs = NaN, permFastMs = NaN;
+        const genPerms = sc.sidePermsDirect || strToPermutations(sc.cosets);
+        const permSize = genPerms[0].length;
+        for (const useOrbit of [true, false]) {
+            const sidePerms = sc.sidePermsDirect || sidePermutations(sc.group, genPerms, useOrbit);
+            const permData = packSidePerms(sidePerms);
+            const packedFast = packFastFoldPerms(plan, sidePerms, useOrbit);
+            uploadFastPermTexture(gl, fastPermTex, packedFast);
+
+            const permUni = {
+                ...baseUni,
+                uPermData: permData,
+                uPermSize: permSize,
+                uUseOrbit: useOrbit ? 1 : 0,
+                uFastPermEnabled: packedFast.valid ? 1 : 0,
+                uFastPermData: { tex: fastPermTex },
+            };
+            setUniforms(PROG_PERM24, { ...permUni, uNoFastFold: 1 });
+            const refP = drawPass(PROG_PERM24, checkSize, true);
+            setUniforms(PROG_PERM24, { ...permUni, uNoFastFold: 0 });
+            const fastP = drawPass(PROG_PERM24, checkSize, true);
+
+            for (let k = 0; k < checkSize * checkSize; k++) {
+                const t = truthList[k];
+                if (!t) continue;
+                const o = 4 * k;
+                permChecked++;
+                const truthKey = hashPerm(foldWordPerm(t.word, sidePerms, useOrbit));
+
+                const legDp = Math.hypot(refP[o] - t.p[0], refP[o + 1] - t.p[1]);
+                if (refP[o + 3] < 0 || legDp > t.posTol || refP[o + 2] !== truthKey) legPermBad++;
+
+                const fastDp = Math.hypot(fastP[o] - t.p[0], fastP[o + 1] - t.p[1]);
+                if (fastP[o + 3] < 0 || fastDp > t.posTol || fastP[o + 2] !== truthKey) fastPermBad++;
+            }
+
+            if (useOrbit) {
+                setUniforms(PROG_PERM24, { ...permUni, uNoFastFold: 1 });
+                permLegacyMs = await timeDraw(PROG_PERM24, benchSize);
+                setUniforms(PROG_PERM24, { ...permUni, uNoFastFold: 0 });
+                permFastMs = await timeDraw(PROG_PERM24, benchSize);
+            }
+        }
+
+        // ── Subgroup overlay shader verification vs double truth ──
+        let legSubBad = 0, fastSubBad = 0, subChecked = 0;
+        if (sc.checkSubgroup && sc.cosets) {
+            const subDom = buildSubgroupDomain({ group: sc.group, cosets: sc.cosets });
+            packSubgroupDomainToSampler(gl, subTex, subDom);
+            const next = subgroupDomainTable(subDom).next;
+            const packedSub = packSubgroupFastPerms(plan, next);
+            uploadFastPermTexture(gl, fastSubTex, packedSub);
+
+            const subUni = {
+                ...baseUni,
+                uSubData: { tex: subTex },
+                uAnchorClass: 0,
+                uFastSubEnabled: packedSub.valid ? 1 : 0,
+                uFastSubPermData: { tex: fastSubTex },
+            };
+            setUniforms(PROG_SUBGROUP, { ...subUni, uNoFastFold: 1 });
+            const refS = drawPass(PROG_SUBGROUP, checkSize, true);
+            setUniforms(PROG_SUBGROUP, { ...subUni, uNoFastFold: 0 });
+            const fastS = drawPass(PROG_SUBGROUP, checkSize, true);
+            for (let k = 0; k < checkSize * checkSize; k++) {
+                const t = truthList[k];
+                if (!t) continue;
+                const o = 4 * k;
+                subChecked++;
+                let truthCls = 0;
+                for (let j = 0; j < t.word.length; j++) truthCls = next[truthCls][t.word[j]];
+                if (refS[o + 3] < 0.5 || refS[o + 2] !== truthCls) legSubBad++;
+                if (fastS[o + 3] < 0.5 || fastS[o + 2] !== truthCls) fastSubBad++;
+            }
+        }
+
+        const avgRefSteps = refStepsSum / Math.max(1, plainChecked);
+        const avgFastSteps = fastStepsSum / Math.max(1, plainChecked);
+        const row = {
+            name: sc.name,
+            mode: plan.mode,
+            avgRefSteps: Number(avgRefSteps.toFixed(1)),
+            avgFastSteps: Number(avgFastSteps.toFixed(2)),
+            stepRatio: Number((avgRefSteps / Math.max(0.01, avgFastSteps)).toFixed(1)),
+            plainLegacyMs: Number(plainLegacyMs.toFixed(2)),
+            plainFastMs: Number(plainFastMs.toFixed(2)),
+            plainSpeedup: Number((plainLegacyMs / Math.max(0.001, plainFastMs)).toFixed(2)),
+            permLegacyMs: Number(permLegacyMs.toFixed(2)),
+            permFastMs: Number(permFastMs.toFixed(2)),
+            permSpeedup: Number((permLegacyMs / Math.max(0.001, permFastMs)).toFixed(2)),
+            legPlainBad, fastPlainBad, plainChecked,
+            legPermBad, fastPermBad, permChecked,
+            legSubBad, fastSubBad, subChecked,
+            legErrMax: Number(legErrMax.toExponential(2)),
+            fastErrMax: Number(fastErrMax.toExponential(2)),
+        };
+        results.push(row);
+        log(
+            `${row.name.padEnd(42)} | steps ${String(row.avgRefSteps).padStart(5)} -> ${String(row.avgFastSteps).padStart(4)} (${String(row.stepRatio).padStart(5)}x)` +
+            ` | plain ${String(row.plainLegacyMs).padStart(6)}ms -> ${String(row.plainFastMs).padStart(5)}ms (${String(row.plainSpeedup).padStart(5)}x)` +
+            ` | perm24 ${String(row.permLegacyMs).padStart(6)}ms -> ${String(row.permFastMs).padStart(5)}ms (${String(row.permSpeedup).padStart(5)}x)` +
+            ` | fastBad=${fastPlainBad}/${fastPermBad}/${fastSubBad} (maxErr=${row.fastErrMax}) | legBad=${legPlainBad}/${legPermBad}/${legSubBad} (maxErr=${row.legErrMax})`
+        );
+    }
+
+    const totalFastBad = results.reduce((s, r) => s + r.fastPlainBad + r.fastPermBad + r.fastSubBad, 0);
+    const totalLegBad  = results.reduce((s, r) => s + r.legPlainBad  + r.legPermBad  + r.legSubBad, 0);
+    log(`\nALL DONE | totalFastBad=${totalFastBad} | totalLegBad=${totalLegBad}`);
+    window.__fastFoldBench = { gpuInfo, results, totalFastBad, totalLegBad };
+    return window.__fastFoldBench;
+};
+
+window.runAll().catch(err => {
+    log('ERROR: ' + (err && err.stack || err));
+    window.__fastFoldBench = { error: String(err && err.stack || err) };
+});
+</script>
