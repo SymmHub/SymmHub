@@ -26,6 +26,10 @@ import {
     Group_Frieze,
     Group_Spherical,
     Group_Cyclic,
+    Group_KLM,
+    Group_KLMN,
+    Group_22222,
+    Group_Grandma,
     buildFastFoldPlan,
     standardFoldPoint,
     foldWordPerm,
@@ -413,6 +417,140 @@ function buildScenarios() {
         });
     }
 
+    // ── Phase 2: Hyperbolic (Fuchsian Disk, UHP, hasR, Cusps, High-Order Cones) ──
+
+    // 9. Hyperbolic *237 full Poincaré disk (8-color non-abelian subgroup + subgroup overlay)
+    {
+        const maker = new Group_KLM();
+        maker.setParamsMap({ K: 2, L: 3, M: 7, s: true });
+        const g = maker.getGroup();
+        const pres = maker.getPresentation();
+        const sub = subgroupsData({ gens: pres.gens, relators: pres.relators, maxIndex: 8 }).subgroups.at(-1);
+        scenarios.push({
+            name: 'Hyp *237 full disk (8-col, sub)',
+            group: g,
+            center: [0.0, 0.0],
+            half: [1.02, 1.02],
+            legacyIter: 200,
+            cosets: sub.cosets,
+            checkSubgroup: true,
+        });
+        // 10. Hyperbolic *237 zoomed near disk rim (D ~ 9..13)
+        scenarios.push({
+            name: 'Hyp *237 near rim (D~10, 8-col)',
+            group: g,
+            center: [0.97, 0.22],
+            half: [0.025, 0.025],
+            legacyIter: 300,
+            cosets: sub.cosets,
+            checkSubgroup: true,
+        });
+    }
+
+    // 11. Hyperbolic *237 hasR=true (disk + exterior, 8-color)
+    {
+        const baseMaker = new Group_KLM();
+        baseMaker.setParamsMap({ K: 2, L: 3, M: 7, s: true });
+        const pres = baseMaker.getPresentation();
+        const sub = subgroupsData({ gens: pres.gens, relators: pres.relators, maxIndex: 8 }).subgroups.at(-1);
+        const genPerms = strToPermutations(sub.cosets);
+        const maker = new Group_KLM();
+        maker.setParamsMap({ K: 2, L: 3, M: 7, s: true, hasR: true });
+        const g = maker.getGroup();
+        const idPerm = Array.from({ length: genPerms[0].length }, (_, i) => i);
+        scenarios.push({
+            name: 'Hyp *237 hasR=true (disk+ext, 8-col)',
+            group: g,
+            center: [0.0, 0.0],
+            half: [1.35, 1.35],
+            legacyIter: 200,
+            sidePermsDirect: [...genPerms, idPerm],
+        });
+    }
+
+    // 12. Hyperbolic *23∞ parabolic cusp near (0, 1) (6-color)
+    {
+        const maker = new Group_KLM();
+        maker.setParamsMap({ K: 2, L: 3, M: 1, s: true });
+        const g = maker.getGroup();
+        const pres = maker.getPresentation();
+        const sub = subgroupsData({ gens: pres.gens, relators: pres.relators, maxIndex: 6 }).subgroups.at(-1);
+        scenarios.push({
+            name: 'Hyp *23∞ parabolic cusp (6-color)',
+            group: g,
+            center: [0.0, 0.99],
+            half: [0.03, 0.03],
+            legacyIter: 800,
+            cosets: sub.cosets,
+        });
+    }
+
+    // 13. Hyperbolic *2,3,19 high-order 19-fold cone (full disk, 6-color)
+    {
+        const maker = new Group_KLM();
+        maker.setParamsMap({ K: 2, L: 3, M: 19, s: true });
+        const g = maker.getGroup();
+        const pres = maker.getPresentation();
+        const sub = subgroupsData({ gens: pres.gens, relators: pres.relators, maxIndex: 6 }).subgroups.at(-1);
+        scenarios.push({
+            name: 'Hyp *2,3,19 cone+disk (6-color)',
+            group: g,
+            center: [0.0, 0.0],
+            half: [1.02, 1.02],
+            legacyIter: 200,
+            cosets: sub.cosets,
+        });
+    }
+
+    // 14. Hyperbolic 22222 UHP (near real axis, upper & lower half-planes, 6-color)
+    {
+        const maker = new Group_22222();
+        maker.setParamsMap({ uhp: true });
+        const g = maker.getGroup();
+        const pres = maker.getPresentation();
+        const sub = subgroupsData({ gens: pres.gens, relators: pres.relators, maxIndex: 6 }).subgroups.at(-1);
+        scenarios.push({
+            name: 'Hyp 22222 UHP near axis (6-color)',
+            group: g,
+            center: [0.0, 0.08],
+            half: [1.1, 0.12],
+            legacyIter: 250,
+            cosets: sub.cosets,
+        });
+    }
+
+    // 15. Hyperbolic KLMN UHP (near real axis, 6-color)
+    {
+        const maker = new Group_KLMN();
+        maker.setParamsMap({ uhp: true });
+        const g = maker.getGroup();
+        const pres = maker.getPresentation();
+        const sub = subgroupsData({ gens: pres.gens, relators: pres.relators, maxIndex: 6 }).subgroups.at(-1);
+        scenarios.push({
+            name: 'Hyp KLMN UHP near axis (6-color)',
+            group: g,
+            center: [0.4, 0.12],
+            half: [1.0, 0.14],
+            legacyIter: 250,
+            cosets: sub.cosets,
+        });
+    }
+
+    // 16. Hyperbolic Grandma (3,3) punctured torus near (1, 0) cusp
+    {
+        const maker = new Group_Grandma();
+        maker.setParamsMap({ ta_re: 3, ta_im: 0, tb_re: 3, tb_im: 0 });
+        const g = maker.getGroup();
+        scenarios.push({
+            name: 'Hyp Grandma (3,3) cusp (plain)',
+            group: g,
+            center: [0.95, 0.0],
+            half: [0.08, 0.08],
+            legacyIter: 400,
+            noPerm: true,
+        });
+    }
+
     return scenarios;
 }
 
@@ -518,46 +656,48 @@ window.runAll = async function(benchSize = 1024, checkSize = 64) {
 
         // ── Perm24 shader verification (both orbit & coset) vs double truth & timing ──
         let legPermBad = 0, fastPermBad = 0, permChecked = 0, permLegacyMs = NaN, permFastMs = NaN;
-        const genPerms = sc.sidePermsDirect || strToPermutations(sc.cosets);
-        const permSize = genPerms[0].length;
-        for (const useOrbit of [true, false]) {
-            const sidePerms = sc.sidePermsDirect || sidePermutations(sc.group, genPerms, useOrbit);
-            const permData = packSidePerms(sidePerms);
-            const packedFast = packFastFoldPerms(plan, sidePerms, useOrbit);
-            uploadFastPermTexture(gl, fastPermTex, packedFast);
+        if (!sc.noPerm && (sc.sidePermsDirect || sc.cosets)) {
+            const genPerms = sc.sidePermsDirect || strToPermutations(sc.cosets);
+            const permSize = genPerms[0].length;
+            for (const useOrbit of [true, false]) {
+                const sidePerms = sc.sidePermsDirect || sidePermutations(sc.group, genPerms, useOrbit);
+                const permData = packSidePerms(sidePerms);
+                const packedFast = packFastFoldPerms(plan, sidePerms, useOrbit);
+                uploadFastPermTexture(gl, fastPermTex, packedFast);
 
-            const permUni = {
-                ...baseUni,
-                uPermData: permData,
-                uPermSize: permSize,
-                uUseOrbit: useOrbit ? 1 : 0,
-                uFastPermEnabled: packedFast.valid ? 1 : 0,
-                uFastPermData: { tex: fastPermTex },
-            };
-            setUniforms(PROG_PERM24, { ...permUni, uNoFastFold: 1 });
-            const refP = drawPass(PROG_PERM24, checkSize, true);
-            setUniforms(PROG_PERM24, { ...permUni, uNoFastFold: 0 });
-            const fastP = drawPass(PROG_PERM24, checkSize, true);
-
-            for (let k = 0; k < checkSize * checkSize; k++) {
-                const t = truthList[k];
-                if (!t) continue;
-                const o = 4 * k;
-                permChecked++;
-                const truthKey = hashPerm(foldWordPerm(t.word, sidePerms, useOrbit));
-
-                const legDp = Math.hypot(refP[o] - t.p[0], refP[o + 1] - t.p[1]);
-                if (refP[o + 3] < 0 || legDp > t.posTol || refP[o + 2] !== truthKey) legPermBad++;
-
-                const fastDp = Math.hypot(fastP[o] - t.p[0], fastP[o + 1] - t.p[1]);
-                if (fastP[o + 3] < 0 || fastDp > t.posTol || fastP[o + 2] !== truthKey) fastPermBad++;
-            }
-
-            if (useOrbit) {
+                const permUni = {
+                    ...baseUni,
+                    uPermData: permData,
+                    uPermSize: permSize,
+                    uUseOrbit: useOrbit ? 1 : 0,
+                    uFastPermEnabled: packedFast.valid ? 1 : 0,
+                    uFastPermData: { tex: fastPermTex },
+                };
                 setUniforms(PROG_PERM24, { ...permUni, uNoFastFold: 1 });
-                permLegacyMs = await timeDraw(PROG_PERM24, benchSize);
+                const refP = drawPass(PROG_PERM24, checkSize, true);
                 setUniforms(PROG_PERM24, { ...permUni, uNoFastFold: 0 });
-                permFastMs = await timeDraw(PROG_PERM24, benchSize);
+                const fastP = drawPass(PROG_PERM24, checkSize, true);
+
+                for (let k = 0; k < checkSize * checkSize; k++) {
+                    const t = truthList[k];
+                    if (!t) continue;
+                    const o = 4 * k;
+                    permChecked++;
+                    const truthKey = hashPerm(foldWordPerm(t.word, sidePerms, useOrbit));
+
+                    const legDp = Math.hypot(refP[o] - t.p[0], refP[o + 1] - t.p[1]);
+                    if (refP[o + 3] < 0 || legDp > t.posTol || refP[o + 2] !== truthKey) legPermBad++;
+
+                    const fastDp = Math.hypot(fastP[o] - t.p[0], fastP[o + 1] - t.p[1]);
+                    if (fastP[o + 3] < 0 || fastDp > t.posTol || fastP[o + 2] !== truthKey) fastPermBad++;
+                }
+
+                if (useOrbit) {
+                    setUniforms(PROG_PERM24, { ...permUni, uNoFastFold: 1 });
+                    permLegacyMs = await timeDraw(PROG_PERM24, benchSize);
+                    setUniforms(PROG_PERM24, { ...permUni, uNoFastFold: 0 });
+                    permFastMs = await timeDraw(PROG_PERM24, benchSize);
+                }
             }
         }
 

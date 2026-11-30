@@ -25,6 +25,7 @@ import {
     FAST_MODE_EUCLIDEAN_1D,
     FAST_MODE_SPHERICAL_ELLIPTIC,
     FAST_MODE_KLEINIAN_CYCLIC,
+    FAST_MODE_HYPERBOLIC_RING,
     buildFastFoldPlan,
     standardFoldPoint,
     fastFoldPoint,
@@ -494,7 +495,7 @@ console.log('6. Testing Group_KLM (Euclidean, Spherical, and Hyperbolic Phase-1 
     const pH = buildFastFoldPlan(gHyp);
     assert(pE.mode === FAST_MODE_EUCLIDEAN_2D, `KLM *236: expected EUCLIDEAN_2D, got ${pE.mode}`);
     assert(pS.mode === FAST_MODE_SPHERICAL_ELLIPTIC, `KLM *2,2,17: expected SPHERICAL_ELLIPTIC, got ${pS.mode}`);
-    assert(pH.mode === FAST_MODE_NONE, `KLM *237: expected FAST_MODE_NONE in Phase 1, got ${pH.mode}`);
+    assert(pH.mode === FAST_MODE_HYPERBOLIC_RING, `KLM *237: expected HYPERBOLIC_RING, got ${pH.mode}`);
 }
 
 // ── 7. Non-homomorphic (invalid) permutation safety check ────────────────────
