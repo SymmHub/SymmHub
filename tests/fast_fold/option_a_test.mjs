@@ -82,12 +82,31 @@ check(ColorSymPrograms.spriteProgramName(true, 4) === 'colorImageSpritesTrans', 
     p.splane.setValue('box');
     check(ct.usesShapeShader() === false, 'none -> no shape shader');
 
-    for (const mode of ['clip', 'curtain', 'domain']) {
+    for (const mode of ['clip', 'curtain']) {
         for (const sp of ['line', 'circle', 'geodesic', 'box', 'ellipse', 'polygon', 'domain', 'doc shape']) {
             p.mode.setValue(mode);
             p.splane.setValue(sp);
             check(ct.usesShapeShader() === false, `${mode}/${sp} -> 2-layer transitionComposite`);
         }
+    }
+
+    // On Color Images (allowShape=true), domain-mode non-FD fields evaluate per-tile world position (tv/v) in *Shape shader
+    for (const sp of ['line', 'circle', 'box', 'ellipse', 'polygon', 'doc shape']) {
+        p.mode.setValue('domain');
+        p.splane.setValue(sp);
+        check(ct.usesShapeShader() === true, `domain/${sp} (allowShape) -> lean *Shape shader (tile-world coords)`);
+    }
+    p.mode.setValue('domain');
+    p.splane.setValue('domain');
+    check(ct.usesShapeShader() === false, 'domain/domain -> 2-layer transitionComposite (FD SDF)');
+
+    // On Color Tiles (allowShape=false), all domain transitions stay on 2-layer transitionComposite
+    const ctTiles = ColorTransition({ allowShape: false });
+    const pt = ctTiles.getParams();
+    for (const sp of ['line', 'circle', 'box', 'ellipse', 'polygon', 'domain', 'doc shape']) {
+        pt.mode.setValue('domain');
+        pt.splane.setValue(sp);
+        check(ctTiles.usesShapeShader() === false, `tiles domain/${sp} -> 2-layer transitionComposite`);
     }
 
     for (const sp of ['line', 'circle', 'box', 'ellipse', 'polygon', 'doc shape', 'self']) {
