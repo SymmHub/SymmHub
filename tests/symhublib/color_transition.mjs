@@ -360,6 +360,35 @@ function near(a, b, eps = 1e-6) {
     params.progress.setValue(1);
     const uSelf1 = ct.getUniforms({ group: wpGroup, navigatorUni: nav }, { permSize: 3, hasSpriteSdf: true });
     assert.equal(uSelf1.uMixSplaneType, TRANS_FIELD_PLANE);
+
+    // 8. mode='shape' alignment at progress=1: doc shape compensates for padFrac & analytical shapes fit full sprite content
+    const paddedEntry = {
+        cx: 0.27, cy: 0.43,
+        box: [0.27 - 0.05, 0.43 - 0.05, 0.27 + 0.05, 0.43 + 0.05], // rawHalf = 0.05
+        half: 0.05 * 1.16, // padFrac = 0.08
+        minVal: -0.05, maxVal: 0.03, empty: false, texture: { _mockTex: true },
+    };
+    const shapeSpace = { box: [-1, -1, 1, 1], incenter: [0, 0], radius: 1.42 };
+    const marginFrac = 32 / 1024;
+    const dShape1 = evaluateDocSdf(1.0, paddedEntry, { range: 'interior', spaceBounds: shapeSpace, mode: 'shape', shapeMarginFrac: marginFrac });
+    assert.equal(dShape1.type, TRANS_FIELD_TEX_2D);
+    // Unpadded shape half (0.05) must map exactly to sprite content half (1 - marginFrac)
+    const expectedDistScale = (1 - marginFrac) / 0.05;
+    near(dShape1.data[3], expectedDistScale, 1e-6);
+    near(dShape1.data[2], paddedEntry.half * expectedDistScale, 1e-6);
+    near(dShape1.fieldB[3], 0.0);
+
+    // Analytical ellipse / box / polygon in mode='shape' fit symmetrically to (1 - marginFrac)
+    const ctShape = ColorTransition({ allowShape: true });
+    const ps = ctShape.getParams();
+    ps.mode.setValue('shape');
+    ps.splane.setValue('ellipse');
+    ps.progress.setValue(1.0);
+    const uEll = ctShape.getUniforms({ group: wpGroup, navigatorUni: nav }, { shapeHalf: 1.0, shapeMarginFrac: marginFrac, permSize: 3 });
+    assert.equal(uEll.uMixSplaneType, TRANS_FIELD_ELLIPSE);
+    near(uEll.uMixSplaneData[2], 1 - marginFrac, 1e-6);
+    near(uEll.uMixSplaneData[3], 1 - marginFrac, 1e-6);
+    near(uEll.uMixFieldB[3], 0.0);
 }
 
 console.log('All ColorTransition splane, analytical SDF & shape SDF checks passed!');
