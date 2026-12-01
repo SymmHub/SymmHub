@@ -497,8 +497,8 @@ function wheelEvt(dx, dy, opts = {}) {
             renderUni: { uSymmetry: true, uGroupData: { id: 9004 }, uIterations: 40 },
         });
     };
-    const latestIntBuf = () => texUploads.find(u => u.internalFormat === mockGl.RGBA32UI)?.data || null;
-    const spriteUploads = () => texUploads.filter(u => u.internalFormat === mockGl.RGBA32F || u.internalFormat === mockGl.RGBA32UI);
+    const latestIntBuf = () => texUploads.find(u => u.internalFormat === mockGl.RGBA32UI && u.width >= 64)?.data || null;
+    const spriteUploads = () => texUploads.filter(u => u.internalFormat === mockGl.RGBA32F || (u.internalFormat === mockGl.RGBA32UI && u.width >= 64));
 
     // 7a. Initial render packs and uploads tile/float/int textures
     renderOnce();
