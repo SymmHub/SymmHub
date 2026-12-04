@@ -17,6 +17,9 @@ import {
     resolveFoldModeGroup,
     isFoldBufferSupported,
     getFoldBuffer,
+    isFastFoldModeDisabled,
+    getFastFoldDiagnostics,
+    resetFastFoldDiagnostics,
     ColorSymPrograms,
     VisualizationColorTiles,
     VisualizationColorSym,
@@ -234,14 +237,129 @@ check(ColorSymPrograms.spriteProgramName(true, 4) === 'colorImageSpritesTrans', 
     check(drawCalls === 2, 'beginFrame() triggers fresh fold pass on new frame');
 }
 
-// 7. Static shader cleanliness checks
+// 7. Static shader cleanliness & GLSL ES 3.00 portability checks
 {
     const ffSrc = fs.readFileSync(path.join(ROOT, 'lib/shaders/fastFold.glsl.mjs'), 'utf8');
     check(ffSrc.includes('FF_MODE_GROUP'), 'fastFold.glsl.mjs supports FF_MODE_GROUP specialization');
     check(!ffSrc.includes('if (permSize <= 6u)'), 'ffApplyPermPow24 unified to single loop');
+    check(!ffSrc.includes('k % len'), 'no GLSL ES 3.00 undefined negative integer % in fastFold');
+    check(!ffSrc.includes('1e-38'), 'no subnormal 1e-38 clamps in fastFold');
+    check(ffSrc.includes('uvec4 ffApplyPermPow24(uvec4 cur'), 'ffApplyPermPow24 is value-returning (no nested inout aliasing)');
+
+    const p24Src = fs.readFileSync(path.join(ROOT, 'lib/shaders/permutations24.glsl.mjs'), 'utf8');
+    check(!p24Src.includes('perm[comp]'), 'perm_identity avoids dynamic vector l-value indexing');
+
+    const sprSrc = fs.readFileSync(path.join(ROOT, 'lib/shaders/colorImageSprites.glsl.mjs'), 'utf8');
+    check(sprSrc.includes('log2(max('), 'colorImageSprites clamps log2 argument >= 1.0');
+
+    const cspSrc = fs.readFileSync(path.join(ROOT, 'lib/symhublib/ColorSymPrograms.js'), 'utf8');
+    check(cspSrc.includes('NO_PLAIN_FOLD 1'), 'inline ColorSymPrograms defines NO_PLAIN_FOLD 1');
 
     const ptSrc = fs.readFileSync(path.join(ROOT, 'lib/shaders/placementTransition.glsl.mjs'), 'utf8');
     check(ptSrc.includes('#ifndef HAS_SHAPE_TRANSITION'), 'placementTransition gates clip/domain code out of shape-only shader');
+}
+
+// 8. Runtime GPU fast-fold self-test & automatic fallback on broken driver
+{
+    const makeMockGlWithReadPixels = ({ failCompileEuc = false, brokenStatus = false } = {}) => {
+        let nextId = 1;
+        let lastUniforms = {};
+        let compiledSources = new Map();
+        let activeFbo = null;
+        return {
+            TEXTURE_2D: 0x0DE1, RGBA: 0x1908, RGBA8: 0x8058, RGBA32F: 0x8814, RGBA32UI: 0x8D70,
+            RGBA_INTEGER: 0x8D99, FLOAT: 0x1406, UNSIGNED_BYTE: 0x1401, UNSIGNED_INT: 0x1405,
+            UNSIGNED_SHORT: 0x1403, NEAREST: 0x2600, CLAMP_TO_EDGE: 0x812F,
+            TEXTURE_MIN_FILTER: 0x2801, TEXTURE_MAG_FILTER: 0x2800,
+            TEXTURE_WRAP_S: 0x2802, TEXTURE_WRAP_T: 0x2803, UNPACK_ALIGNMENT: 0x0CF5,
+            VERTEX_SHADER: 0x8B31, FRAGMENT_SHADER: 0x8B30, COMPILE_STATUS: 0x8B81, LINK_STATUS: 0x8B82,
+            ACTIVE_UNIFORMS: 0x8B86, ACTIVE_ATTRIBUTES: 0x8B89,
+            ARRAY_BUFFER: 0x8892, ELEMENT_ARRAY_BUFFER: 0x8893, STATIC_DRAW: 0x88E4, TRIANGLES: 0x0004,
+            FRAMEBUFFER: 0x8D40, FRAMEBUFFER_BINDING: 0x8CA6, FRAMEBUFFER_COMPLETE: 0x8CD5,
+            VIEWPORT: 0x0BA2, COLOR_ATTACHMENT0: 0x8CE0, COLOR_ATTACHMENT1: 0x8CE1, BLEND: 0x0BE2,
+            getExtension(name) { return name === 'EXT_color_buffer_float' ? {} : null; },
+            getParameter(p) {
+                if (p === this.FRAMEBUFFER_BINDING) return activeFbo;
+                if (p === this.VIEWPORT) return new Int32Array([0, 0, 512, 512]);
+                return 0;
+            },
+            getError() { return 0; },
+            createTexture() { return { id: nextId++ }; },
+            deleteTexture() {},
+            bindTexture() {},
+            texParameteri() {},
+            pixelStorei() {},
+            texImage2D() {},
+            createFramebuffer() { return { id: nextId++ }; },
+            deleteFramebuffer() {},
+            bindFramebuffer(_, fbo) { activeFbo = fbo; },
+            framebufferTexture2D() {},
+            drawBuffers() {},
+            readBuffer() {},
+            checkFramebufferStatus() { return this.FRAMEBUFFER_COMPLETE; },
+            createShader() { return { id: nextId++ }; },
+            shaderSource(sh, src) { compiledSources.set(sh, src); },
+            compileShader() {},
+            getShaderParameter(sh) {
+                if (failCompileEuc && String(compiledSources.get(sh) || '').includes('FF_MODE_GROUP 1')) return false;
+                return true;
+            },
+            getShaderInfoLog() { return failCompileEuc ? 'mock euc compile error' : ''; },
+            createProgram() { return { id: nextId++, shaders: [] }; },
+            attachShader(p, sh) { p.shaders.push(sh); },
+            linkProgram() {},
+            getProgramParameter(p, pname) {
+                if (pname === this.LINK_STATUS) {
+                    if (failCompileEuc && p.shaders.some(s => String(compiledSources.get(s) || '').includes('FF_MODE_GROUP 1'))) return false;
+                    return true;
+                }
+                return 0;
+            },
+            getProgramInfoLog() { return ''; },
+            deleteProgram() {},
+            useProgram() {},
+            createBuffer() { return { id: nextId++ }; },
+            bindBuffer() {},
+            bufferData() {},
+            vertexAttribPointer() {},
+            enableVertexAttribArray() {},
+            disable() {},
+            viewport() {},
+            drawElements() {},
+            readPixels(x, y, w, h, fmt, type, dst) {
+                if (brokenStatus && dst instanceof Float32Array) {
+                    dst.fill(0); // Simulates broken driver returning inDomain = 0 everywhere
+                }
+            },
+            _lastUniforms: lastUniforms,
+        };
+    };
+
+    const grp = new Group_WP({ type: '632' }).getGroup();
+    const plan = buildFastFoldPlan(grp);
+    const navUni = { u_center: [0, 0], u_scale: 1.5, u_aspect: 1, u_rotation: 0, u_sphericalProjectionEnabled: false, u_hasMoebiusTransform: false, uViewChainCount: 0 };
+    const renUni = { uGroupData: { id: 10 }, uIterations: 40, uNoFastFold: false, uSymmetry: true, uAnchorEnabled: false };
+    const permUni = { uPermData: new Uint32Array(128), uPermSize: 0, uUseOrbit: false, uAnchorPerm: new Uint32Array(4), uFastPermEnabled: true, uFastPermData: { id: 11 } };
+
+    // Case A: Driver miscompiles 'euc' shader and returns status=0 -> self-test catches it and falls back to 'none'
+    const brokenGl = makeMockGlWithReadPixels({ brokenStatus: true });
+    const fbBroken = getFoldBuffer(brokenGl);
+    fbBroken.beginFrame();
+    const resBroken = fbBroken.ensurePerm24({ width: 64, height: 64, navigatorUni: navUni, renderUni: renUni, group: grp, fastFoldPlan: plan, permUni });
+    check(!!resBroken && !!resBroken.geomTex, 'broken driver falls back to standard fold instead of returning null');
+    check(isFastFoldModeDisabled(brokenGl, 'euc') === true, 'self-test disables broken euc mode');
+    const diagBroken = getFastFoldDiagnostics(brokenGl);
+    check(diagBroken.euc && diagBroken.euc.ok === false && diagBroken.euc.reason.includes('inDomain='), 'diagnostics records self-test failure reason');
+    resetFastFoldDiagnostics(brokenGl);
+    check(isFastFoldModeDisabled(brokenGl, 'euc') === false, 'resetFastFoldDiagnostics clears cached status');
+
+    // Case B: Driver fails to compile/link 'euc' -> immediately disables 'euc' and renders via 'none'
+    const compileFailGl = makeMockGlWithReadPixels({ failCompileEuc: true });
+    const fbCF = getFoldBuffer(compileFailGl);
+    fbCF.beginFrame();
+    const resCF = fbCF.ensurePerm24({ width: 64, height: 64, navigatorUni: navUni, renderUni: renUni, group: grp, fastFoldPlan: plan, permUni });
+    check(!!resCF && !!resCF.geomTex, 'compile-failed euc falls back cleanly to foldPassPerm24_none');
+    check(isFastFoldModeDisabled(compileFailGl, 'euc') === true, 'compile failure marks euc mode disabled');
 }
 
 console.log(`Option A unit tests: ${passed} passed, 0 failed`);
