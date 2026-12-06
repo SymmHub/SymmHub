@@ -367,6 +367,39 @@ const safeShell = createDockShell({ storagePrefix: 'corrupt_canvas_studio' });
 check(safeShell.isCanvasFloating() === true, '5: floating flag preserved when rect is corrupt');
 check(safeShell.getCanvasRect().width >= 180 && safeShell.getCanvasRect().height >= 140, '5: corrupt tiny canvasRect rejected in favor of safe default');
 
+// Transiently collapsed stage during floating startup (e.g. 1280x36 before layout settles)
+// must not bake a sliver height into default mState.canvasRect, and addPanel/setBottomDrawer
+// must sync canvasWindow dimensions once the stage expands.
+storage.setItem('collapsed_stage_studio_layout', JSON.stringify({
+    canvasFloating: true,
+    canvasRect: null,
+}));
+const origCreateEl = globalThis.document.createElement;
+globalThis.document.createElement = (tag) => {
+    const el = origCreateEl(tag);
+    el.clientWidth = 1280;
+    el.clientHeight = 36;
+    return el;
+};
+const collapsedShell = createDockShell({ storagePrefix: 'collapsed_stage_studio' });
+globalThis.document.createElement = origCreateEl;
+check(collapsedShell.getState().canvasRect?.height >= 140,
+      '6: computeDefaultCanvasRect ignores transiently collapsed stage height');
+collapsedShell.stage.clientWidth = 866;
+collapsedShell.stage.clientHeight = 704;
+const wLate = createInternalWindow({ title: 'late', storageId: 'late_panel', canClose: true, canResize: true });
+collapsedShell.addPanel({ id: 'late', label: 'Late', window: wLate });
+check(collapsedShell.getCanvasRect().height >= 400 && collapsedShell.canvasWindow.style.height === collapsedShell.getCanvasRect().height + 'px',
+      '6: addPanel updates floating canvasWindow height once stage expands');
+
+// Regression: dock-shell.css pins each shell row explicitly so :empty propertyBar never shifts .studio-middle into a 36px row
+const { readFileSync } = await import('node:fs');
+const dockCss = readFileSync(new URL('../../lib/uilib/css/dock-shell.css', import.meta.url), 'utf8');
+check(/grid-template-rows:\s*auto\s+auto\s+minmax\(0,\s*1fr\)\s+auto\s+auto/.test(dockCss),
+      '6: dock-shell.css uses auto row 2 so hidden propertyBar collapses to 0px');
+check(/\.studio-middle\s*\{[^}]*grid-row:\s*3\s*;/.test(dockCss),
+      '6: dock-shell.css pins .studio-middle explicitly to grid-row 3');
+
 // resetLayout restores docked mode and clears saved canvasRect
 shell.resetLayout();
 check(shell.isCanvasFloating() === false, '5: resetLayout restores docked canvas mode');
