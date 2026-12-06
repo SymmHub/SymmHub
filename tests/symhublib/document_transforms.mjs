@@ -199,5 +199,37 @@ params.projection.setValue({ className: 'ProjectionTransform', params: { bandMap
     check(fileValues().inversive.anchored === null, 'a document without one writes none');
 }
 
+// 8: deferred documentLoaded(null) on a transiently collapsed canvas avoids crushing zoom
+{
+    canvas.width = 1132; canvas.height = 12;
+    nav.canvasTransform.onCanvasResize();
+    nav.setParamsMap({
+        mode: 'euclidean',
+        euclidean: { centerX: 0, centerY: 0, zoom: 0.665, angle: 0, aspect: 1 },
+        inversive: { enabled: false, itrans: [], poleSet: false, poleX: 0, poleY: 0, anchored: null },
+        spherical: { enabled: false },
+    }, true);
+    const wantsFit = nav.documentLoaded(null);
+    check(wantsFit === true, 'documentLoaded(null) reports hasAspect=true for aspect-bearing document');
+    check(near(nav.getZoom(), 0.665), 'documentLoaded(null) keeps preset zoom uncrushed on collapsed canvas');
+    check(near(nav.getDocumentView().view.euclidean.zoom, 0.665) && near(nav.getDocumentView().aspect, 1),
+          'documentLoaded(null) still captures mDocView');
+    canvas.width = 1080; canvas.height = 627;
+    nav.canvasTransform.onCanvasResize();
+    nav.goToDocumentView();
+    check(near(nav.getZoom(), 0.665 * (627 / 1080)), 'subsequent goToDocumentView fits expanded canvas cleanly');
+
+    // Legacy document without aspect returns false
+    nav.setParamsMap({
+        mode: 'euclidean',
+        euclidean: { centerX: 0, centerY: 0, zoom: 0.5, angle: 0 },
+        inversive: { enabled: false, itrans: [], poleSet: false, poleX: 0, poleY: 0, anchored: null },
+        spherical: { enabled: false },
+    }, true);
+    check(nav.documentLoaded(null) === false, 'documentLoaded(null) returns false for legacy document without aspect');
+    canvas.width = 800; canvas.height = 500;
+    nav.canvasTransform.onCanvasResize();
+}
+
 console.log(failed ? `document_transforms: ${failed} of ${checks} FAILED` : `document_transforms: all ${checks} passed`);
 process.exit(failed ? 1 : 0);
