@@ -18,7 +18,7 @@
 
 import {
     makeNameJobs, makeGroupTables, makeSubgroupNamer, subgroupTable, tableHidden, restoreHidden,
-    Group_WP, MAX_MAX_INDEX,
+    Group_WP, Group_Frieze, Group_Rosette, Group_Spherical, MAX_MAX_INDEX,
 } from '../../lib/grouplib/modules.js';
 import { getWallpaperDomainShapes } from '../../lib/grouplib/WallpaperGroups.js';
 
@@ -320,6 +320,77 @@ say('6. through the tables');
     worker.answer();
     await asked;
     check(/^632\//.test(info.namer.nameOf(entry)), 'the names are in the shared namer: ' + info.namer.nameOf(entry));
+}
+
+say('7. rosette groups');
+{
+    const worker = makeFakeWorker();
+    const jobs = makeNameJobs({ makeWorker: () => worker });
+    const expected = [
+        [{ type: 'n',  n: 2 }, ['2/2[1]', '2/1[2]']],
+        [{ type: 'n',  n: 8 }, ['8/8[1]', '8/4[2]', '8/2[4]', '8/1[8]']],
+        [{ type: '*n', n: 4 }, ['*4/*4[1]', '*4/*2[2]#1', '*4/*2[2]#2', '*4/4[2]', '*4/*[4]#1', '*4/*[4]#2', '*4/2[4]', '*4/1[8]']],
+        [{ type: '*n', n: 6 }, ['*6/*6[1]', '*6/*3[2]#1', '*6/*3[2]#2', '*6/6[2]', '*6/*2[3]', '*6/3[4]', '*6/*[6]#1', '*6/*[6]#2', '*6/2[6]', '*6/1[12]']],
+    ];
+    let ready = false;
+    for (const [spec, want] of expected) {
+        const pres = new Group_Rosette(spec).getPresentation();
+        const table = makeTable(pres, 2 * spec.n);
+        check(table.namer.isCatalogue, `rosette ${pres.name}: catalogue naming enabled`);
+        const indices = [...new Set(table.data.subgroups.map(s => s.index))];
+        for (const index of indices) {
+            const done = jobs.ensure(table, index);
+            await tick();
+            if (!ready) { worker.ready(); ready = true; }
+            worker.answer();
+            await done;
+        }
+        const got = table.data.subgroups.map(s => table.namer.nameOf(s));
+        check(JSON.stringify(got) === JSON.stringify(want),
+              `rosette ${pres.name}: got ${got.join(', ')} expected ${want.join(', ')}`);
+        for (const nm of want) {
+            check(!!table.namer.entryByName(nm), `rosette ${pres.name}: entryByName(${nm})`);
+        }
+    }
+}
+
+say('8. frieze and spherical (axial & polyhedral) groups');
+{
+    const worker = makeFakeWorker();
+    const jobs = makeNameJobs({ makeWorker: () => worker });
+    const cases = [
+        [new Group_Frieze({ type: '*22∞', a: 0.5 }).getPresentation(), 2,
+         ['*22∞/*22∞[2]#1', '*22∞/*22∞[2]#2', '*22∞/*∞∞[2]', '*22∞/2*∞[2]#1', '*22∞/2*∞[2]#2', '*22∞/22∞[2]', '*22∞/∞*[2]']],
+        [new Group_Frieze({ type: '2*∞', a: 0.5 }).getPresentation(), 2,
+         ['2*∞/*∞∞[2]', '2*∞/22∞[2]', '2*∞/∞x[2]']],
+        [new Group_Spherical({ type: '*22n', n: 4, centered: true }).getPresentation(), 2,
+         ['*224/*222[2]#1', '*224/*222[2]#2', '*224/*44[2]', '*224/2*2[2]#1', '*224/2*2[2]#2', '*224/224[2]', '*224/4*[2]']],
+        [new Group_Spherical({ type: '2*n', n: 3, centered: false }).getPresentation(), 3,
+         ['2*3/2*[3]']],
+        [new Group_Spherical({ type: '*432', subtype: 0 }).getPresentation(), 2,
+         ['*432/*332[2]', '*432/3*2[2]', '*432/432[2]']],
+        [new Group_Spherical({ type: '3*2', subtype: 3 }).getPresentation(), 2,
+         ['3*2/332[2]']],
+        [new Group_Spherical({ type: '*532', subtype: 0 }).getPresentation(), 6,
+         ['*532/2*5[6]']],
+    ];
+    let ready = false;
+    for (const [pres, index, want] of cases) {
+        const table = makeTable(pres, Math.max(index, 6));
+        check(table.namer.isCatalogue, `${pres.family} ${pres.name}: catalogue naming enabled`);
+        const done = jobs.ensure(table, index);
+        await tick();
+        if (!ready) { worker.ready(); ready = true; }
+        worker.answer();
+        await done;
+        const got = table.data.subgroups.filter(s => s.index === index).map(s => table.namer.nameOf(s)).sort();
+        const wantSorted = want.slice().sort();
+        check(JSON.stringify(got) === JSON.stringify(wantSorted),
+              `${pres.family} ${pres.name}[${index}]: got ${got.join(', ')} expected ${wantSorted.join(', ')}`);
+        for (const nm of want) {
+            check(!!table.namer.entryByName(nm), `${pres.family} ${pres.name}: entryByName(${nm})`);
+        }
+    }
 }
 
 say(failures ? `\n${failures} FAILED` : '\nALL CHECKS PASSED');

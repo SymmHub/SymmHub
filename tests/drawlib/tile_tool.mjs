@@ -33,7 +33,7 @@
   - in the 632 group, of one polygon, the pointer changes nothing.
 */
 
-import { Group_WP, Group_Frieze, Group_Spherical, Group_KLMN, dirichletBase, selectDirichletSides, makeDirichletGroup } from '../../lib/grouplib/grouplib.js';
+import { Group_WP, Group_Frieze, Group_Rosette, Group_Spherical, Group_KLMN, dirichletBase, selectDirichletSides, makeDirichletGroup } from '../../lib/grouplib/grouplib.js';
 import { DrawingDocument } from '../../lib/drawlib/DrawingDocument.js';
 import { DrawingEditor } from '../../lib/drawlib/DrawingEditor.js';
 import { NodeTool } from '../../lib/drawlib/NodeTool.js';
@@ -509,6 +509,145 @@ function inside(item){
     edS.undo();
     check(dist(pointOf(docS.getItem('tile2s2'), 1), [1, 0]) < 1e-15,
           'spherical 2*2: single undo reverts only horizontal nudge (vertical nudge pushed no no-op undo)');
+}
+
+// ── Group_Rosette: infinite wedge/half-plane capped at finite radius 1 ──────
+{
+    const ptcId = { centerX: 0, centerY: 0, scale: 1, angle: 0 };
+    const makeRosetteTool = (type, n) => {
+        const g = new Group_Rosette({ type, n }).getGroup();
+        const doc = DrawingDocument();
+        doc.fromJSON({ layers: [{ id: 'layer1', items: [] }] });
+        doc.setOutliner(groupOutliner(g, ptcId));
+        const editor = DrawingEditor({
+            document: doc,
+            getContext: () => ({ group: g, ptc: ptcId, sprites: false, visLayers: [] }),
+            view: { toCanvas: w => [PX*w[0], PX*w[1]], toWorld: c => ({ pnt: [c[0]/PX, c[1]/PX] }), isLinear: () => true, pixelSize: () => 1/PX },
+        });
+        editor.setStyleValue('snap', false);
+        doc.setActiveLayer('layer1');
+        const tool = TileTool({ editor });
+        tool.setActive(true, true);
+        return { doc, editor, tool, tile: tilesOf(doc, 'layer1')[0] };
+    };
+
+    // Dihedral *5: fixed origin + 2 mirror-sliding cutoff corners at radius 1
+    {
+        const { doc, editor, tool, tile } = makeRosetteTool('*n', 5);
+        const marks = tool.getOverlayGeometry().points.map(p => p.kind);
+        check(marks.length === 3 && marks[0] === 'disc' && marks[1] === 'square' && marks[2] === 'square',
+              `rosette *5: 1 fixed disc and 2 movable squares (${marks.join(', ')})`);
+        check(Math.abs(Math.hypot(...pointOf(tile, 1)) - 1) < 1e-6 && Math.abs(Math.hypot(...pointOf(tile, 2)) - 1) < 1e-6,
+              'rosette *5: both cutoff corners start at radius 1');
+        // drag x-axis cutoff corner off-axis -> slides strictly along x-axis
+        drag(tool, pointOf(tile, 1), [1.35, 0.4]);
+        const afterSlide = doc.getItem(tile.id);
+        check(dist(pointOf(afterSlide, 1), [1.35, 0]) < 1e-12 && dist(pointOf(afterSlide, 0), [0, 0]) < 1e-15,
+              'rosette *5: dragging cutoff corner slides along mirror ray while apex stays fixed');
+        // bend open outer edge between the two cutoff corners
+        const p1 = pointOf(afterSlide, 1), p2 = pointOf(afterSlide, 2);
+        const mid = [0.5*(p1[0] + p2[0]), 0.5*(p1[1] + p2[1])];
+        drag(tool, mid, [mid[0] + 0.2, mid[1] + 0.1]);
+        const afterBend = doc.getItem(tile.id);
+        check(!!afterBend.nodes[1].h2 && !!afterBend.nodes[2].h1 && dist(pointOf(afterBend, 1), p1) < 1e-12,
+              'rosette *5: bending outer open cap edge curves it cleanly without shifting corners');
+        editor.undo();
+        editor.undo();
+        check(dist(pointOf(doc.getItem(tile.id), 1), [1, 0]) < 1e-12, 'rosette *5: undo restores initial radius-1 tile');
+    }
+
+    // Cyclic 5: fixed origin + 2 paired cutoff corners at radius 1
+    {
+        const { doc, editor, tool, tile } = makeRosetteTool('n', 5);
+        const marks = tool.getOverlayGeometry().points.map(p => p.kind);
+        check(marks.length === 3 && marks[0] === 'disc' && marks[1] === 'square' && marks[2] === 'square',
+              `rosette 5: 1 fixed disc and 2 movable paired squares (${marks.join(', ')})`);
+        check(Math.abs(Math.hypot(...pointOf(tile, 1)) - 1) < 1e-6 && Math.abs(Math.hypot(...pointOf(tile, 2)) - 1) < 1e-6,
+              'rosette 5: both paired cutoff corners start at radius 1');
+        const R = editor.pairingMap(tile.tile.edges[0].word);
+        const target = [0.9, -0.7];
+        drag(tool, pointOf(tile, 1), target);
+        const afterMove = doc.getItem(tile.id);
+        check(dist(pointOf(afterMove, 1), target) < 1e-12 && dist(pointOf(afterMove, 2), R(target)) < 1e-12,
+              'rosette 5: dragging cutoff corner moves partner by exact 2pi/5 rotation');
+        // bend paired side 0 -> paired side 2 follows by exact rotation
+        const mid = [0.5*target[0], 0.5*target[1]];
+        drag(tool, mid, [mid[0] + 0.15, mid[1] + 0.1]);
+        const afterBend = doc.getItem(tile.id);
+        check(!!afterBend.nodes[0].h2 && !!afterBend.nodes[0].h1 && dist(R(afterBend.nodes[0].h2), afterBend.nodes[0].h1) < 1e-12,
+              'rosette 5: bending paired side after moving cutoff corner keeps rotation partner exact');
+    }
+
+    // Cyclic 2: half-plane with fixed origin, 2 paired corners at radius 1, 2 free corners
+    {
+        const { doc, editor, tool, tile } = makeRosetteTool('n', 2);
+        const marks = tool.getOverlayGeometry().points.map(p => p.kind);
+        check(marks.length === 5 && marks.filter(m => m === 'disc').length === 1 && marks.filter(m => m === 'square').length === 4,
+              `rosette 2: 1 fixed disc at origin and 4 movable squares (${marks.join(', ')})`);
+        check(Math.abs(Math.hypot(...pointOf(tile, 0)) - 1) < 1e-6 && Math.abs(Math.hypot(...pointOf(tile, 2)) - 1) < 1e-6,
+              'rosette 2: both paired wall cutoff corners start at radius 1');
+        const target = [0.25, 1.15];
+        drag(tool, pointOf(tile, 0), target);
+        const afterMove = doc.getItem(tile.id);
+        check(dist(pointOf(afterMove, 0), target) < 1e-12 && dist(pointOf(afterMove, 2), [-target[0], -target[1]]) < 1e-12,
+              'rosette 2: dragging radius-1 cutoff corner rotates partner by 180 deg');
+    }
+}
+
+// ── Group_Spherical (centered=false): finite digon/lune tiles inside unit circle ──
+{
+    const ptcId = { centerX: 0, centerY: 0, scale: 1, angle: 0 };
+    const makeSphTool = (type, n) => {
+        const g = new Group_Spherical({ type, n, subtype: 0, centered: false }).getGroup();
+        const doc = DrawingDocument();
+        doc.fromJSON({ layers: [{ id: 'layer1', items: [] }] });
+        doc.setOutliner(groupOutliner(g, ptcId));
+        const editor = DrawingEditor({
+            document: doc,
+            getContext: () => ({ group: g, ptc: ptcId, sprites: false, visLayers: [] }),
+            view: { toCanvas: w => [PX*w[0], PX*w[1]], toWorld: c => ({ pnt: [c[0]/PX, c[1]/PX] }), isLinear: () => true, pixelSize: () => 1/PX },
+        });
+        editor.setStyleValue('snap', false);
+        doc.setActiveLayer('layer1');
+        const tool = TileTool({ editor });
+        tool.setActive(true, true);
+        return { doc, editor, tool, tile: tilesOf(doc, 'layer1')[0] };
+    };
+
+    for (const [type, n, paired] of [['nn', 2, true], ['nx', 2, true], ['*nn', 2, false], ['nn', 3, true], ['nx', 3, true], ['*nn', 3, false], ['nn', 4, true], ['nx', 4, true], ['*nn', 4, false]]) {
+        const { doc, editor, tool, tile } = makeSphTool(type, n);
+        const label = `${type.replace(/n/g, String(n))} (centered=false)`;
+        check(!!tile && tile.tile.edges.length === 2, `${label}: TileTool creates a 2-edge curved lune tile`);
+        const maxR = Math.max(...tile.nodes.map(nd => Math.hypot(nd.p[0], nd.p[1])));
+        let minY = Infinity, maxY = -Infinity;
+        for (let i = 1; i < tile.points.length; i += 2) { minY = Math.min(minY, tile.points[i]); maxY = Math.max(maxY, tile.points[i]); }
+        const expH = Math.tan(Math.PI / (2 * n));
+        check(maxR <= 1 + 1e-6 && maxY >= expH - 1e-3, `${label}: tile fits unit circle with non-zero height (maxR=${maxR.toFixed(4)}, y=[${minY.toFixed(3)},${maxY.toFixed(3)}])`);
+        const c0 = tile.tile.edges[0].count;
+        const pole0 = tile.nodes[0].p, pole1 = tile.nodes[c0].p;
+        // poles stay fixed when dragged
+        drag(tool, pole0, [pole0[0] + 0.2, pole0[1] + 0.2]);
+        const afterPole = doc.getItem(tile.id);
+        check(dist(afterPole.nodes[0].p, pole0) < 1e-12 && dist(afterPole.nodes[c0].p, pole1) < 1e-12,
+              `${label}: both poles are fixed`);
+        if (paired) {
+            const e0 = tile.tile.edges[0];
+            const map = editor.pairingMap(e0.word);
+            // pick a point on edge 0: interior node if count > 1, else flattened point midway along edge 0
+            const pickPt = c0 > 1 ? tile.nodes[1].p : [tile.points[2 * (tile.points.length >> 3)], tile.points[2 * (tile.points.length >> 3) + 1]];
+            const target = [pickPt[0] + 0.05, pickPt[1] - 0.08];
+            drag(tool, pickPt, target);
+            const after = doc.getItem(tile.id);
+            const c0a = after.tile.edges[0].count;
+            const polesFixed = dist(after.nodes[0].p, pole0) < 1e-12 && dist(after.nodes[c0a].p, pole1) < 1e-12;
+            const moved = c0 > 1
+                ? dist(after.nodes[1].p, target) < 1e-3 && dist(map(after.nodes[1].p), after.nodes[c0a + 1].p) < 1e-3
+                : !!after.nodes[0].h2 && dist(after.nodes[0].h2, tile.nodes[0].h2 || [0, 0]) > 1e-3;
+            check(after.tile.edges[1].count === c0a && polesFixed && moved,
+                  `${label}: editing edge 0 keeps poles fixed and pairs edge 1 accurately`);
+            editor.undo();
+        }
+    }
 }
 
 console.log(failed ? `${failed} check(s) FAILED` : 'tile tool: all checks passed');

@@ -68,7 +68,7 @@
     of the group the domain was made from).
 */
 
-import { Group_KLM, Group_WP, Group_Frieze, Group_Grandma, Group_Spherical, Group_Maskit2,
+import { Group_KLM, Group_WP, Group_Frieze, Group_Rosette, Group_Grandma, Group_Spherical, Group_Maskit2,
          Group_KLMN, Group_KLx, Group_5splanes, Group_6splanes, Group_22222, Group_s22222, Group_s222222,
          dirichletBase, selectDirichletSides, makeDirichletGroup } from '../../lib/grouplib/grouplib.js';
 import { U4, iPoint, iPlane, iSphere, Group, ITransform } from '../../lib/invlib/invlib.js';
@@ -1368,6 +1368,40 @@ for (const [name, group, kind] of [['237', klm(2, 3, 7, false), 'hyperbolic'], [
         const kM = tM ? tM.tile.edges.map((_, k) => tileCornerKind(tM.tile, k).kind) : [];
         check(!!tM && JSON.stringify(kM) === JSON.stringify(['slide', 'slide', 'free', 'free']),
               `single-mirror half-plane: 2 sliding mirror corners and 2 free corners (${kM.join(', ')})`);
+
+        // Group_Rosette (*n and n for n = 2..8): radius-1 editable cutoff corners in Euclidean geometry
+        const fromPat = patternToWorldMap(PTC);
+        const origW = fromPat.map(0, 0);
+        for (const n of [2, 3, 4, 5, 6, 7, 8]) {
+            const mD = new Group_Rosette({ type: '*n', n });
+            const gRD = mD.getGroup();
+            const edRD = newEditor(gRD).editor;
+            const tRD = edRD.addTileFromDomain();
+            const kRD = tRD ? tRD.tile.edges.map((_, k) => tileCornerKind(tRD, k, edRD.pairingMap).kind) : [];
+            const sRD = tRD ? tileEdgeStarts(tRD.tile) : [];
+            const r1 = tRD ? dist(ptOf(tRD, sRD[1]), origW) / PTC.scale : NaN;
+            const r2 = tRD ? dist(ptOf(tRD, sRD[2]), origW) / PTC.scale : NaN;
+            const mRD = tRD && tileMovedVertex(tRD, sRD[1], [0.8, 0.3], edRD.pairingMap);
+            const refRD = tRD && edRD.pairingMap(tRD.tile.edges[tileCornerKind(tRD, 1, edRD.pairingMap).edge].word);
+            check(!!tRD && !tRD.geodesic && JSON.stringify(kRD) === JSON.stringify(['fixed', 'slide', 'slide'])
+                  && Math.abs(r1 - 1) < 1e-6 && Math.abs(r2 - 1) < 1e-6
+                  && !!mRD && mirrorErr(refRD, ptOf(mRD, sRD[1])) < 1e-12,
+                  `Group_Rosette *${n}: radius-1 sliding mirror corners and fixed origin`);
+
+            const mC = new Group_Rosette({ type: 'n', n });
+            const gRC = mC.getGroup();
+            const edRC = newEditor(gRC).editor;
+            const tRC = edRC.addTileFromDomain();
+            const kRC = tRC ? tRC.tile.edges.map((_, k) => tileCornerKind(tRC, k, edRC.pairingMap).kind) : [];
+            const wantRC = n === 2 ? ['paired', 'fixed', 'paired', 'free', 'free'] : ['fixed', 'paired', 'paired'];
+            const sRC = tRC ? tileEdgeStarts(tRC.tile) : [];
+            const pairedCorners = kRC.map((kd, i) => kd === 'paired' ? i : -1).filter(i => i >= 0);
+            const radiiOk = !!tRC && pairedCorners.every(i => Math.abs(dist(ptOf(tRC, sRC[i]), origW) / PTC.scale - 1) < 1e-6);
+            const mRC = tRC && tileMovedVertex(tRC, sRC[pairedCorners[0]], [0.65, 0.35], edRC.pairingMap);
+            check(!!tRC && !tRC.geodesic && JSON.stringify(kRC) === JSON.stringify(wantRC)
+                  && radiiOk && !!mRC && pairError(mRC, edRC.pairingMap) < 1e-12,
+                  `Group_Rosette ${n}: radius-1 paired cutoff corners and fixed origin`);
+        }
     }
 }
 
