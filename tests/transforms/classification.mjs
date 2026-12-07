@@ -26,6 +26,11 @@
   7. a base whose period is within its error of 0 takes no longer transform for its power
   8. the reflections of a Moebius matrix (invlib mobiusToSplanes): loxodromic, elliptic,
      hyperbolic, parabolic, similarities, a translation, the identity, reversing ones
+  9. an isometry of the plane whose matrix is off by its rounding (|k| = 1 - 1.6e-15, as
+     the rotations among the Dirichlet pairings of the symdraw preset
+     wp/par_632-3-colors-2, 2026-12-07; a turn of 1e-15) is lines only: a rotation two,
+     a translation two, a reflection or glide reflection three; a scaling or a turn
+     beyond the rounding keeps its reflections
 */
 
 import { Group_KLMN, makeDirichletGroup, dirichletBase, parseWords } from '../../lib/grouplib/grouplib.js';
@@ -313,6 +318,42 @@ console.log('8. mobiusToSplanes');
       const off = Math.hypot(...res.flat())/Math.hypot(...rs.flat());
       check(ref && ref.length <= (reversing ? 5 : 4) && dist === 0 && off < eps,
             `${name}${reversing ? ', reversing' : ''}: ${ref && ref.length} reflections, off by ${off.toExponential(1)}`);
+    }
+  }
+}
+
+// ---- 9. isometries off by their rounding --------------------------------------------------
+
+console.log('9. isometries off by their rounding');
+{
+  const C = (re, im = 0) => [re, im];
+  const rho = 1 - 1.6e-15, t = 2*Math.PI/3;
+  // a scaling by 1 + e about its far fixed point is about EPSILON/e off (as before the
+  // rounding was dropped), a turn by e far less: at e = 1e-6 both are kept within 1e-9,
+  // while leaving them out would put the map about 1e-6 off
+  const cases = [
+    // [name, matrix, the number of lines of the plain map or null (a scaling or turn kept), precision]
+    ['rotation, |k| = 1 - 1.6e-15', [[C(rho*Math.cos(t), rho*Math.sin(t)), C(0.5, 0.433)], [C(0), C(1)]], 2, 1e-12],
+    ['translation, turned by 1e-15', [[C(Math.cos(1e-15), Math.sin(1e-15)), C(-2, 0.75)], [C(0), C(1)]], 2, 1e-12],
+    ['translation, |k| = 1 + 3e-15', [[C(1 + 3e-15), C(-2, 0.75)], [C(0), C(1)]], 2, 1e-12],
+    ['half turn, |k| = 1 + 2e-15', [[C(-1 - 2e-15), C(0.3, -0.2)], [C(0), C(1)]], 2, 1e-12],
+    ['scaling by 1 + 1e-6', [[C(1 + 1e-6), C(0.3)], [C(0), C(1)]], null, 1e-9],
+    ['turn by 1e-6', [[C(Math.cos(1e-6), Math.sin(1e-6)), C(0.3)], [C(0), C(1)]], null, 1e-9],
+  ];
+  for(const [name, m, lines, eps] of cases){
+    for(const reversing of [false, true]){
+      const ref = mobiusToSplanes(m, reversing);
+      const spheres = ref ? ref.filter(s => s.type === 1).length : -1;
+      const dist = ref ? mobiusDistance(ref, (reversing ? [iPlane([0, 1, 0, 0])] : []).concat(mobiusToSplanes(m, false))) : Infinity;
+      // the map of the reflections against m itself, relative
+      const ms = m.flat(), rs = getMatrixMobius(mobiusToSplanes(m, false)).m.flat();
+      const mm = ms.reduce((s, a) => s + a[0]*a[0] + a[1]*a[1], 0);
+      const k = ms.reduce((s, a, i) => [s[0] + (a[0]*rs[i][0] + a[1]*rs[i][1])/mm, s[1] + (a[0]*rs[i][1] - a[1]*rs[i][0])/mm], [0, 0]);
+      const off = Math.hypot(...rs.map((b, i) => [b[0] - (k[0]*ms[i][0] - k[1]*ms[i][1]), b[1] - (k[0]*ms[i][1] + k[1]*ms[i][0])]).flat())/Math.hypot(...rs.flat());
+      // a scaling or a turn of 1e-9 left out would be off by about 1e-9: `off` tells it is kept
+      const shape = (lines === null) || (spheres === 0 && ref.length === lines + (reversing ? 1 : 0));
+      check(ref && shape && dist === 0 && off < eps,
+            `${name}${reversing ? ', reversing' : ''}: ${ref && ref.length} reflections, ${spheres} circles, off by ${off.toExponential(1)}`);
     }
   }
 }

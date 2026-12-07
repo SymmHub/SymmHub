@@ -90,6 +90,13 @@
       point's image is a point now (H4toU4Point): the document's words pass the check,
       and the base moved to where the bisectors pass through the centre, from either
       side, gives sides that pass (dab on one side, a on the other)
+  18. the Dirichlet group of a Euclidean group is Euclidean (2026-12-07, the symdraw preset
+      wp/par_632-3-colors-2, where a dragged ellipse shrank near the rotation centres):
+      the rotations among its pairings, shortened from their words (mobiusToSplanes),
+      came out with |k| = 1 - 1.6e-15 and so with a scaling by two circles, and
+      GroupGeometry read the group as Kleinian (with the rotation centres as its limit
+      set), at other bases as spherical. The preset's group, and the wallpaper groups
+      with turns of order 3, 4 and 6 at several bases: Euclidean, no circle in a pairing
 */
 
 import {
@@ -131,6 +138,7 @@ import {
   inverseWord,
   normalizeWord,
   Group_ON,
+  groupGeometry,
 } from '../../lib/grouplib/grouplib.js';
 import { ITransform, iPoint, iTransformU4, iTransformH4, iGetBisectorU4, iDistanceU4, U4toH4, GroupUtils, mobiusDistance } from '../../lib/invlib/invlib.js';
 import { U4 } from '../../lib/invlib/U4.js';
@@ -1092,6 +1100,42 @@ console.log('17. sides that are nearly lines');
     `dab on one side, a on the other: ${found.map(s => `${s.dx}: ${s.words}`).join('; ')}`);
   // the document's words are not the domain beyond the centre
   check(!tryCheck(at(x0 - 1e-5), words).ok, 'the document\'s words do not close up beyond the centre');
+  console.log(`   ${Date.now() - t1} ms`);
+}
+
+// ---- 18. the Dirichlet group of a Euclidean group is Euclidean ----------------------------
+
+console.log('18. Euclidean Dirichlet groups');
+{
+  const t1 = Date.now();
+  const log = console.log, warn = console.warn;
+  const hush = (make) => { console.log = () => {}; console.warn = () => {}; try { return make(); } finally { console.log = log; console.warn = warn; } };
+  const circles = dg => dg.getReverseITransforms().reduce((n, tr) => n + tr.getRef().filter(s => s.type === SPLANE_SPHERE).length, 0);
+
+  // the preset's group, base and words
+  const g632 = hush(() => new Group_WP({ type: '632', domainShape: '6-2-3-2 kite', a: 0.5, b: 0.51, c: 0, angle_a: 0, angle_b: 90 }).getGroup());
+  const base = dirichletBase({ baseX: 0.6316431741929933, baseY: 0.3344845384870488 });
+  const dg = hush(() => makeDirichletGroup(g632, { base, words: parseWords('bd2 a2c bd2cd ab cd') }));
+  const geom = groupGeometry(dg);
+  check(dg.getReverseITransforms().length === 5 && circles(dg) === 0 && geom.kind === 'euclidean',
+    `par_632-3-colors-2: ${dg.getReverseITransforms().length} pairings, ${circles(dg)} circles, ${geom.kind}`);
+
+  // the groups with turns of order 3, 4 and 6, the sides found automatically
+  const bases = [[0.31, 0.23], [0.63, 0.33], [-0.2, 0.41], [0.05, -0.37]];
+  const wrong = [];
+  for (const type of ['333', '442', '632', '3*3', '*333', '4*2', '*442', '*632']) {
+    const group = hush(() => new Group_WP({ type }).getGroup());
+    for (const b of bases) {
+      const r = hush(() => {
+        const base = dirichletBase({ baseX: b[0], baseY: b[1] });
+        const res = selectDirichletSides(group, { base, depth: 2, maxIterations: 1000 });
+        const dg = makeDirichletGroup(group, { base, words: res.words });
+        return { kind: groupGeometry(dg).kind, circles: circles(dg) };
+      });
+      if (r.kind !== 'euclidean' || r.circles) wrong.push(`${type} at ${b}: ${r.kind}, ${r.circles} circles`);
+    }
+  }
+  check(wrong.length === 0, `the wallpaper groups with turns: ${wrong.join('; ')}`);
   console.log(`   ${Date.now() - t1} ms`);
 }
 
