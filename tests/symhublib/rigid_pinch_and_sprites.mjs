@@ -334,10 +334,12 @@ function wheelEvt(dx, dy, opts = {}) {
 {
     check(typeof ColorSymPrograms.getProgram === 'function', 'ColorSymPrograms exports programBuilder');
     const progSrc = fs.readFileSync(path.join(ROOT, 'lib/symhublib/ColorSymPrograms.js'), 'utf8');
-    check(/BASE_DEFINES\s*=\s*'#define USE_GLOBAL_UPERM 1\\n'/.test(progSrc),
-        'ColorSymPrograms defines USE_GLOBAL_UPERM in BASE_DEFINES');
-    check(/TRANS_DEFINES\s*=\s*'#define USE_GLOBAL_UPERM 1\\n#define HAS_TRANSITION 1\\n'/.test(progSrc),
-        'ColorSymPrograms defines USE_GLOBAL_UPERM + HAS_TRANSITION in TRANS_DEFINES');
+    // NO_PLAIN_FOLD (e259c653): the inline programs fold through permutations24 only,
+    // the plain iToFundamentalDomainSampler is left out of them (mobile GLSL compilers)
+    check(/BASE_DEFINES\s*=\s*'#define USE_GLOBAL_UPERM 1\\n#define NO_PLAIN_FOLD 1\\n'/.test(progSrc),
+        'ColorSymPrograms defines USE_GLOBAL_UPERM + NO_PLAIN_FOLD in BASE_DEFINES');
+    check(/TRANS_DEFINES\s*=\s*'#define USE_GLOBAL_UPERM 1\\n#define NO_PLAIN_FOLD 1\\n#define HAS_TRANSITION 1\\n'/.test(progSrc),
+        'ColorSymPrograms defines USE_GLOBAL_UPERM + NO_PLAIN_FOLD + HAS_TRANSITION in TRANS_DEFINES');
     check(progSrc.includes('defines: BASE_DEFINES') && progSrc.includes('defines: TRANS_DEFINES'),
         'ColorSymPrograms wires BASE_DEFINES and TRANS_DEFINES to programs');
 

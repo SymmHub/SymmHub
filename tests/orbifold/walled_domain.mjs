@@ -32,7 +32,7 @@ function check(cond, msg){
 // ── build a group straight out of the orbifold machinery ──────────────────
 
 const symmetryUIStub = { init(){}, setShift(){}, render(){ return []; }, getUniforms(u){ return u; }, handleEvent(){} };
-const mockCtrl   = () => { const c = { setValue: () => c, onChange: () => c, updateDisplay: () => c }; return c; };
+const mockCtrl   = () => { const c = { setValue: () => c, onChange: () => c, updateDisplay: () => c, name: () => c }; return c; };
 const mockFolder = () => ({ add: mockCtrl, addFolder: mockFolder, removeFolder(){}, open(){}, close(){}, gpname: mockCtrl() });
 
 function buildFD(name){

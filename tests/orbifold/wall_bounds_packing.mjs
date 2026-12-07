@@ -36,7 +36,7 @@ function check(cond, msg){
 }
 
 const symmetryUIStub = { init(){}, setShift(){}, render(){ return []; }, getUniforms(u){ return u; }, handleEvent(){} };
-const mockCtrl   = () => { const c = { setValue: () => c, onChange: () => c, updateDisplay: () => c }; return c; };
+const mockCtrl   = () => { const c = { setValue: () => c, onChange: () => c, updateDisplay: () => c, name: () => c }; return c; };
 const mockFolder = () => ({ add: mockCtrl, addFolder: mockFolder, removeFolder(){}, open(){}, close(){}, gpname: mockCtrl() });
 
 const log = console.log;
