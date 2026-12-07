@@ -59,6 +59,8 @@ function wheelEvt(dx, dy, opts = {}) {
         shiftKey: !!opts.shiftKey,
         altKey: !!opts.altKey,
         metaKey: !!opts.metaKey,
+        // the Orientation tool's event: plain gestures make the mode's motions (D1 b, docs/navigation_modes_plan.md)
+        navigatorTool: !!opts.navigatorTool,
         preventDefault() {},
     };
 }
@@ -144,17 +146,17 @@ function wheelEvt(dx, dy, opts = {}) {
     });
     const probe = nav.canvasTransform.screen2world([580, 390]);
     // Continuous vertical trackpad scroll at an off-center cursor point forward and back
-    nav.onWheel(wheelEvt(0, -36, { canvasX: 640, canvasY: 410 }));
-    nav.onWheel(wheelEvt(0, 36, { canvasX: 640, canvasY: 410 }));
+    nav.onWheel(wheelEvt(0, -36, { navigatorTool: true, canvasX: 640, canvasY: 410 }));
+    nav.onWheel(wheelEvt(0, 36, { navigatorTool: true, canvasX: 640, canvasY: 410 }));
     const uni = nav.getUniforms({}, 0);
     check(!!uni, 'hyperbolic wheel move roundtrip runs cleanly');
     const itrans = nav.config.inversive.itrans || [];
     const worldBack = nav.canvasTransform.screen2world([580, 390]);
     check(near(worldBack[0], probe[0], 1e-9) && near(worldBack[1], probe[1], 1e-9), 'canvas unchanged by geometry move');
     const centerWorld = nav.screenToWorld([400, 250]).pnt;
-    nav.onWheel(wheelEvt(0, -36, { canvasX: 640, canvasY: 410 }));
+    nav.onWheel(wheelEvt(0, -36, { navigatorTool: true, canvasX: 640, canvasY: 410 }));
     const movedWorld = nav.screenToWorld([400, 250]).pnt;
-    nav.onWheel(wheelEvt(0, 36, { canvasX: 640, canvasY: 410 }));
+    nav.onWheel(wheelEvt(0, 36, { navigatorTool: true, canvasX: 640, canvasY: 410 }));
     const backWorld2 = nav.screenToWorld([400, 250]).pnt;
     check(
         near(backWorld2[0], centerWorld[0], 1e-6) && near(backWorld2[1], centerWorld[1], 1e-6),
@@ -184,11 +186,11 @@ function wheelEvt(dx, dy, opts = {}) {
         check(!!nav.modelFrame('hyperbolic'), 'shifted hyperbolic group has non-null modelFrame T');
         const pCenter0 = nav.screenToWorld([400, 250]).pnt;
         const pProbe0  = nav.screenToWorld([460, 210]).pnt;
-        nav.onWheel(wheelEvt(0, -120, { canvasX: 640, canvasY: 410 }));
+        nav.onWheel(wheelEvt(0, -120, { navigatorTool: true, canvasX: 640, canvasY: 410 }));
         const pCenter1 = nav.screenToWorld([400, 250]).pnt;
         check(Math.hypot(pCenter1[0] - pCenter0[0], pCenter1[1] - pCenter0[1]) > 0.05,
             `shifted hyperbolic wheel actually moves view (${pCenter0} -> ${pCenter1})`);
-        nav.onWheel(wheelEvt(0, 120, { canvasX: 640, canvasY: 410 }));
+        nav.onWheel(wheelEvt(0, 120, { navigatorTool: true, canvasX: 640, canvasY: 410 }));
         const pCenter2 = nav.screenToWorld([400, 250]).pnt;
         const pProbe2  = nav.screenToWorld([460, 210]).pnt;
         check(near(pCenter2[0], pCenter0[0], 1e-8) && near(pCenter2[1], pCenter0[1], 1e-8),
@@ -207,11 +209,11 @@ function wheelEvt(dx, dy, opts = {}) {
         }, { groupMaker: { getGroup: () => shiftedHyp } });
         const diskScreen = nav.canvasTransform.world2screen([2.5, -1.0]);
         const before = nav.screenToWorld(diskScreen).pnt;
-        nav.onWheel(wheelEvt(0, -100, { canvasX: 400, canvasY: 250 }));
+        nav.onWheel(wheelEvt(0, -100, { navigatorTool: true, canvasX: 400, canvasY: 250 }));
         const mid = nav.screenToWorld(diskScreen).pnt;
         check(Math.hypot(mid[0] - before[0], mid[1] - before[1]) > 0.05,
             'shifted hyperbolic wheel still moves disk when canvas center [0,0] is outside disk');
-        nav.onWheel(wheelEvt(0, 100, { canvasX: 400, canvasY: 250 }));
+        nav.onWheel(wheelEvt(0, 100, { navigatorTool: true, canvasX: 400, canvasY: 250 }));
         const after = nav.screenToWorld(diskScreen).pnt;
         check(near(after[0], before[0], 1e-8) && near(after[1], before[1], 1e-8),
             'shifted hyperbolic wheel reverses cleanly when canvas center is outside disk');
@@ -227,11 +229,11 @@ function wheelEvt(dx, dy, opts = {}) {
             inversive: { enabled: true, itrans: [], poleSet: false, poleX: 0, poleY: 0, anchored: null },
         }, { groupMaker: { getGroup: () => rimHyp } });
         const before = nav.screenToWorld([400, 250]).pnt;
-        nav.onWheel(wheelEvt(0, -120, { canvasX: 600, canvasY: 380 }));
+        nav.onWheel(wheelEvt(0, -120, { navigatorTool: true, canvasX: 600, canvasY: 380 }));
         const mid = nav.screenToWorld([400, 250]).pnt;
         check(Math.hypot(mid[0] - before[0], mid[1] - before[1]) > 0.05,
             'hyperbolic wheel works when absolute rim passes through world [0,0]');
-        nav.onWheel(wheelEvt(0, 120, { canvasX: 600, canvasY: 380 }));
+        nav.onWheel(wheelEvt(0, 120, { navigatorTool: true, canvasX: 600, canvasY: 380 }));
         const after = nav.screenToWorld([400, 250]).pnt;
         check(near(after[0], before[0], 1e-8) && near(after[1], before[1], 1e-8),
             'rim-through-origin hyperbolic wheel reverses cleanly');
@@ -246,13 +248,13 @@ function wheelEvt(dx, dy, opts = {}) {
         }, { groupMaker: { getGroup: () => baseHyp } });
         const wCenter0 = nav.screenToWorld([400, 250]).pnt;
         const expectedWorldStep = 40 * nav.canvasTransform.getPixelSize();
-        nav.onWheel(wheelEvt(0, -40, { canvasX: 550, canvasY: 350 }));
+        nav.onWheel(wheelEvt(0, -40, { navigatorTool: true, canvasX: 550, canvasY: 350 }));
         const wCenter1 = nav.screenToWorld([400, 250]).pnt;
         const moved = Math.hypot(wCenter1[0] - wCenter0[0], wCenter1[1] - wCenter0[1]);
         // At r = 0.92, origin-anchored would move ~0.15x of expectedWorldStep; canvas-centered moves ~1.0x
         check(moved > 0.7 * expectedWorldStep && moved < 1.3 * expectedWorldStep,
             `zoomed-in rim hyperbolic wheel tracks ~1:1 screen speed (moved ${moved.toExponential(3)} vs expected ${expectedWorldStep.toExponential(3)})`);
-        nav.onWheel(wheelEvt(0, 40, { canvasX: 550, canvasY: 350 }));
+        nav.onWheel(wheelEvt(0, 40, { navigatorTool: true, canvasX: 550, canvasY: 350 }));
         const wCenter2 = nav.screenToWorld([400, 250]).pnt;
         check(near(wCenter2[0], wCenter0[0], 1e-8) && near(wCenter2[1], wCenter0[1], 1e-8),
             `zoomed-in rim hyperbolic wheel roundtrip restores center (${wCenter2} vs ${wCenter0})`);
@@ -269,12 +271,12 @@ function wheelEvt(dx, dy, opts = {}) {
             spherical: { enabled: true },
         }, { groupMaker: { getGroup: () => sphGroup } });
         // First move creates non-empty itrans so subsequent moves have T != null
-        nav.onWheel(wheelEvt(80, -60, { canvasX: 500, canvasY: 300 }));
+        nav.onWheel(wheelEvt(80, -60, { navigatorTool: true, canvasX: 500, canvasY: 300 }));
         check(!!nav.modelFrame('spherical'), 'spherical group after first move has non-null modelFrame T');
         const p0 = nav.screenToWorld([400, 250]).pnt;
         const q0 = nav.screenToWorld([470, 210]).pnt;
-        nav.onWheel(wheelEvt(0, -120, { canvasX: 600, canvasY: 380 }));
-        nav.onWheel(wheelEvt(0, 120, { canvasX: 600, canvasY: 380 }));
+        nav.onWheel(wheelEvt(0, -120, { navigatorTool: true, canvasX: 600, canvasY: 380 }));
+        nav.onWheel(wheelEvt(0, 120, { navigatorTool: true, canvasX: 600, canvasY: 380 }));
         const p1 = nav.screenToWorld([400, 250]).pnt;
         const q1 = nav.screenToWorld([470, 210]).pnt;
         check(near(p1[0], p0[0], 1e-8) && near(p1[1], p0[1], 1e-8) &&
