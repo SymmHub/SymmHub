@@ -163,7 +163,13 @@ function compareColours(coloursAt, a, b, region, n = 60){
         check(Math.hypot(q[0] - f.pnt[0], q[1] - f.pnt[1]) < 1e-9, `${name}: the factorized map takes the point where the fold did: ${fmt(Math.hypot(q[0] - f.pnt[0], q[1] - f.pnt[1]))}`);
         check(f.transform.getLength() <= 5, `${name}: the map is at most 5 reflections: ${f.transform.getLength()}`);
         const short = foldHome(group, P, 3);
-        check(!short.inDomain, `${name}: a budget of 3 steps does not reach the domain`);
+        if (name === '632') {
+            // the plane: the fast fold's plan (cached by the fold above) takes the
+            // lattice translation in one jump, then a few steps (a15102c, CPU fast folding)
+            check(short.inDomain && inDomain(group, short.pnt), `${name}: the fast fold's lattice jump brings it home within a budget of 3 steps`);
+        } else {
+            check(!short.inDomain, `${name}: a budget of 3 steps does not reach the domain`);
+        }
         console.log(`  ${name}: ${P} folded home by a word of ${f.transform.getWord().length} letters`);
     }
 }

@@ -598,7 +598,9 @@ function clickAt(tool, w, extra = {}){
     wtool.handleKey({ type: 'keydown', key: 'Enter' });
     const wline = wp.doc.getAllItems()[0];
     check(wline && wline.type === 'polyline' && !wline.geodesic, 'in a wallpaper group the line is a polyline, as before');
-    check(wtool.getProperties().some(p => p.visible && p.visible() === false) && tool.getProperties().every(p => !p.visible || p.visible()), 'the geodesic toggle shows only where the geometry is not the plane');
+    // (the bar's first group, Finish/Close/Undo/Cancel, shows only while a line is drawn: a2facbc)
+    const geodesicToggle = (t) => t.getProperties().find(p => p.kind === 'toggle' && /^geodesic lines/.test(p.title));
+    check(geodesicToggle(wtool).visible() === false && geodesicToggle(tool).visible() === true, 'the geodesic toggle shows only where the geometry is not the plane');
 }
 
 // 6 ───────────────────────────────────────────────────────────────────────────
@@ -948,7 +950,9 @@ const unitOf = v => { const n = Math.hypot(v[0], v[1]) || 1; return [v[0]/n, v[1
     const plain = doc.getAllItems()[2];
     check(plain && plain.type === 'path' && !plain.geodesic && dist(plain.nodes[0].h1, [2*A[0] - A2[0], 2*A[1] - A2[1]]) < 1e-15 && !plain.outline, 'with the setting off the pen draws the plain path, as before');
     const penBar = tool.getProperties();
-    check(penBar.length === 3 && /^geodesic lines/.test(penBar[1].title) && penBar[2].kind === 'group' && penBar[2].controls.length === 2,
+    // first the path's Finish/Close/Undo/Cancel, shown only while a path is drawn (a2facbc)
+    check(penBar.length === 4 && penBar[0].kind === 'group' && penBar[0].visible() === false &&
+          /^geodesic lines/.test(penBar[2].title) && penBar[3].kind === 'group' && penBar[3].controls.length === 2,
           'the pen has the geodesic toggle and To polyline, To path in its bar');
     // the path drawn last is selected, for those buttons
     check(editor.getSelection().length === 1 && editor.getSelection()[0].id === plain.id, 'the path the pen drew is selected');

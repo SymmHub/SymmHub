@@ -13,7 +13,8 @@
   3. SymRendererConfig: an app with nothing of its own yet starts from the config kept
      under the fallback key (the apps' shared one), and saves under its own key only
   4. the document manager: whether the Files window was left open is read under the
-     app's id, not another app's
+     app's id, not another app's; read only where the browser has a directory picker
+     (2f483d91: without one, e.g. Firefox, the window is not brought back)
 */
 
 function makeStorage() {
@@ -104,10 +105,15 @@ function check(ok, what){
     const gl = make('ginzburg_landau_doc_folder');
     console.log = origLog;
     storage.setItem('ginzburg_landau_doc_folder_docFileDialog_visible', 'true');
+    // no directory picker (Node, Firefox): the window is not brought back
+    check(gl.filesWindow.wasLeftOpen() === false, '4: without a directory picker the Files window is not brought back');
+    // a browser with a directory picker
+    window.showDirectoryPicker = async () => null;
     check(gl.filesWindow.wasLeftOpen() === true, '4: Ginzburg-Landau: its Files window was left open');
     check(gs.filesWindow.wasLeftOpen() === false, "4: Gray-Scott does not read Ginzburg-Landau's Files window");
     storage.setItem('docFileDialog_visible', 'true');
     check(gs.filesWindow.wasLeftOpen() === false, '4: nor the old shared id');
+    delete window.showDirectoryPicker;
 }
 
 console.log(`${checks - failed} of ${checks} checks passed`);
