@@ -14,6 +14,11 @@
      ITransform does not have)
   3. the point at infinity (H4toU4 of the vector [0, 0, 0, 1, 1]) is a point with
      coordinates, a new one every time (it was a shared point whose v was the number 1e10)
+  4. far points exactly (2026-12-07): a point of the boundary reflected in planes and
+     spheres by the plain formulas, not through H4, whose lift (|x|^2 -+ 1)/2 lost the
+     point's digits (a translation by two planes put the point 0.8 off at 1e6, 21569 at
+     9e6: the tools' pointer and the view anchor's centre far out,
+     docs/navigation_modes_plan.md section 14)
 */
 
 const { iSphere, iPlane, iPoint, H4toU4, H4toU4Point, U4toH4, iTransformH4, iTransformU4, iInverseTransformU4, iReflectU4,
@@ -106,6 +111,44 @@ console.log('3. the point at infinity');
     // a reflection in the unit sphere sends the origin there
     const o = iReflectU4(iSphere([0, 0, 0, 1]), iPoint([0, 0, 0, 0]));
     check(o.type === SPLANE_POINT && Array.isArray(o.v) && Math.hypot(...o.v) > 1e9, `the image of the centre: ${o && JSON.stringify(o.v)}`);
+}
+
+// ---- 4. far points exactly ------------------------------------------------------------------
+
+console.log('4. far points exactly');
+{
+    // a translation by -T along x: the planes x = 0 and x = -T/2
+    for (const T of [1e4, 1e6, 9e6, 3e10]) {
+        const pair = [iPlane([1, 0, 0, 0]), iPlane([1, 0, 0, -T/2])];
+        const want = [0.4 - T, 0.3];
+        const images = {
+            'iTransformU4': iTransformU4(pair, iPoint([0.4, 0.3, 0, 0])),
+            'iInverseTransformU4': iInverseTransformU4([...pair].reverse(), iPoint([0.4, 0.3, 0, 0])),
+            'ITransform.transform': new ITransform(pair).transform(iPoint([0.4, 0.3, 0, 0])),
+            'iReflectU4 twice': iReflectU4(pair[1], iReflectU4(pair[0], iPoint([0.4, 0.3, 0, 0]))),
+        };
+        for (const [name, q] of Object.entries(images)) {
+            const err = Math.hypot(q.v[0] - want[0], q.v[1] - want[1]);
+            check(q.type === SPLANE_POINT && err <= 1e-15*T + 1e-12, `${name}: the translation by ${T}, off by ${err}`);
+        }
+        // and back from far out
+        const back = iTransformU4([...pair].reverse(), iPoint([want[0], want[1], 0, 0]));
+        check(Math.hypot(back.v[0] - 0.4, back.v[1] - 0.3) <= 1e-15*T + 1e-12, `back from ${T}: ${fmt(back.v)}`);
+    }
+    // a far point through spheres and a plane: the formulas step by step
+    const sphere = (s, p) => { const d = [p[0] - s[0], p[1] - s[1]], f = s[3]*s[3]/(d[0]*d[0] + d[1]*d[1]); return [s[0] + f*d[0], s[1] + f*d[1]]; };
+    const plane = (s, p) => { const t = 2*(s[0]*p[0] + s[1]*p[1] - s[3]); return [p[0] - t*s[0], p[1] - t*s[1]]; };
+    for (const R of [1e6, 1e9, 1e12]) {
+        const p0 = [R*0.6, -R*0.8 + 0.25];
+        let want = p0;
+        for (const s of ref) want = (s.type === SPLANE_SPHERE) ? sphere(s.v, want) : plane(s.v, want);
+        const q = iTransformU4(ref, iPoint([p0[0], p0[1], 0, 0]));
+        check(Math.hypot(q.v[0] - want[0], q.v[1] - want[1]) <= 1e-13*(1 + Math.hypot(...want)), `the point at ${R} through the list: ${fmt(q.v)} against ${fmt(want)}`);
+    }
+    // the far side of a plane, beyond what H4 could hold
+    const q = iReflectU4(iPlane([0.6, 0.8, 0, 3e9]), iPoint([0.1, 0.2, 0, 0]));
+    const t = 2*(0.6*0.1 + 0.8*0.2 - 3e9);
+    check(Math.hypot(q.v[0] - (0.1 - t*0.6), q.v[1] - (0.2 - t*0.8)) < 1e-5, `the mirror image 6e9 away: ${fmt(q.v)}`);
 }
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');

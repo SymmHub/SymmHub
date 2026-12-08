@@ -262,7 +262,8 @@ console.log('\n=== packing ===');
   els.forEach((e, k) => {
     const o = 4*(1 + ELEMENT_TEXELS*k);
     check(data[o] === ELEMENT_KINDS[e.kind], `packing: kind of ${k}`);
-    if(e.axis) check(data[o+8] === e.axis.type && data[o+4] === e.axis.v[0], `packing: axis of ${k}`);
+    // the texture holds floats: the axis's numbers as floats (Math.fround)
+    if(e.axis) check(data[o+8] === e.axis.type && data[o+4] === Math.fround(e.axis.v[0]), `packing: axis of ${k}`);
     else check(data[o+8] === 0, `packing: no axis of ${k}`);
     check(data[o+9] === (e.arrow ? 1 : 0), `packing: arrow flag of ${k}`);
     if(e.arrow) check(data[o+14] === Math.fround(e.arrow[1][0]), `packing: arrow of ${k}`);

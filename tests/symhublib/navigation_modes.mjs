@@ -196,7 +196,13 @@ for (const sphere of [false, true]) {
     nav.onWheel(wheel(0, -100, p, { ctrl: true, nt: false }));
     check(JSON.stringify(nav.config.inversive.itrans) === it && !sameCamera(camera(nav), c0),
           `euclidean (${tag}): an editing tool's Ctrl+wheel zooms the canvas, not the tiling`);
-    check(!nav.anchorable(), `euclidean (${tag}): not anchored (phase 5)`);
+    // phase 5: the euclidean mode's moves are in M, anchored but for a Euclidean group's (the
+    // screen mode's are the camera's)
+    const kind = nav.groupAbsolute() ? nav.groupAbsolute().kind : null;
+    check(nav.anchorable() === (kind !== 'euclidean'), `euclidean (${tag}): anchorable unless the group is Euclidean (${kind})`);
+    nav.setMode('screen');
+    check(!nav.anchorable(), `euclidean (${tag}): the screen mode is not anchorable`);
+    nav.setMode('euclidean');
 }
 
 // 7. the euclidean mode with a Moebius transform that moves infinity: that point stays
