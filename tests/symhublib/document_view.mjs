@@ -19,7 +19,8 @@
   5. viewStamp: the same for a copy, another for any change
   6. the frame (3.7): its corners are the canvas's corners when the canvas has
      the frame's shape (CanvasTransform, turned too); frameLocal inverts
-     framePoint; the outline; a corner dragged keeps the opposite one and the
+     framePoint; the outline; a corner dragged keeps the opposite one (or the
+     centre, fromCentre, as the frame's corners do) and the
      angle, Shift (keepAspect) the shape, minSide stops the corner; a turn by
      delta and the 15 degree steps; normalAngle
 */
@@ -201,6 +202,19 @@ check(viewStamp({ view: docViewOther, aspect: 0.75 }) === viewStamp({ view: docV
         const past = resizedFrame(e, aspect, [su, sv], framePoint(e, aspect, -su*1.5, -sv*1.5), false, 0.1);
         const ps = frameSize(past.euclidean, past.aspect);
         check(near(ps[0], 0.1, 1e-12) && near(ps[1], 0.1, 1e-12), `stopped at minSide, ${su} ${sv}`);
+        // from the centre (the frame's corners): the centre stays, the corner at the point,
+        // the opposite corner its mirror through the centre
+        const c = resizedFrame(e, aspect, [su, sv], p, false, 0, true);
+        check(c.euclidean.centerX === 1 && c.euclidean.centerY === 2 && c.euclidean.angle === 30, `from the centre: the centre and the angle kept, ${su} ${sv}`);
+        check(nearP(framePoint(c.euclidean, c.aspect, su, sv), p, 1e-12), `from the centre: the corner at the point, ${su} ${sv}`);
+        check(nearP(framePoint(c.euclidean, c.aspect, -su, -sv), [2 - p[0], 4 - p[1]], 1e-12), `from the centre: the opposite corner mirrored, ${su} ${sv}`);
+        check(near(frameSize(c.euclidean, c.aspect)[0], w*1.4, 1e-12) && near(frameSize(c.euclidean, c.aspect)[1], h*0.8, 1e-12), `from the centre: the new sides, ${su} ${sv}`);
+        const ck = resizedFrame(e, aspect, [su, sv], p, true, 0, true);
+        check(near(ck.aspect, aspect, 1e-12) && near(frameSize(ck.euclidean, ck.aspect)[0], w*1.4, 1e-12) && ck.euclidean.centerX === 1 && ck.euclidean.centerY === 2,
+              `from the centre, Shift: the shape and the centre kept, ${su} ${sv}`);
+        const cpast = resizedFrame(e, aspect, [su, sv], framePoint(e, aspect, -su*0.5, -sv*0.5), false, 0.1, true);
+        const cps = frameSize(cpast.euclidean, cpast.aspect);
+        check(near(cps[0], 0.1, 1e-12) && near(cps[1], 0.1, 1e-12) && cpast.euclidean.centerX === 1, `from the centre: past it, stopped at minSide, ${su} ${sv}`);
     }
     // a turn: the centre stays, the frame turns by delta in the world
     const t = turnedFrame(e, 15);
