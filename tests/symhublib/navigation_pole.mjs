@@ -197,9 +197,43 @@ for (const sphere of [false, true]) {
     check(!!fb && fb.back && far.poleScreen() === null, 'a placed pole beyond the unit circle: on the back, not dragged there');
     const anti = makeNav({ inv: { pole: 'antipode', poleX: 0, poleY: 0 } });
     check(anti.poleMark() === null && !anti.showsPole(), 'the antipode: no mark');
-    const ctx = { calls: 0, save(){}, restore(){}, setLineDash(){}, beginPath(){}, arc(){ this.calls++; }, stroke(){}, moveTo(){}, lineTo(){}, fillText(){ this.calls++; } };
+    const ctx = { calls: 0, fills: [], save(){}, restore(){}, setLineDash(){}, beginPath(){}, arc(){ this.calls++; }, stroke(){},
+                  fill(){ this.fills.push(this.fillStyle); }, moveTo(){}, lineTo(){}, strokeText(){}, fillText(){ this.calls++; } };
     moved.renderPole(ctx);
     check(ctx.calls >= 3, 'the mark is drawn');
+    check(ctx.fills.length > 0 && /^#fff(fff)?$/i.test(ctx.fills[0]), "the mark's inside is filled opaque white");
+}
+
+// 6b. the finger cursor over a pole that can be dragged
+{
+    const hover = (at, opts = {}) => ({ ...pointer('pointermove', at, opts), buttons: 0 });
+    const nav = makeNav({ itrans: [INVERSION] });
+    nav.setPole(world(nav, [430, 230]));
+    const s = nav.poleScreen();
+    const on = hover(s);
+    nav.onPointerMove(on);
+    check(on.frameCursor === 'pointer', 'over the placed pole: the finger cursor');
+    const edge = hover([s[0] + 6, s[1] - 5]);
+    nav.onPointerMove(edge);
+    check(edge.frameCursor === 'pointer', "near the mark's edge: the finger cursor");
+    const off = hover([s[0] + 60, s[1] + 60]);
+    nav.onPointerMove(off);
+    check(off.frameCursor !== 'pointer', 'off the mark: not the finger cursor');
+    const other = hover(s, { nt: false });
+    nav.onPointerMove(other);
+    check(other.frameCursor !== 'pointer', 'a tool that does not navigate: not the finger cursor');
+    const down = pointer('pointerdown', s);
+    nav.onPointerDown(down);
+    check(down.isConsumed === true && down.frameCursor === 'pointer', 'a press on the mark keeps the finger cursor');
+    const mv = pointer('pointermove', [s[0] + 20, s[1] + 10]);
+    nav.onPointerMove(mv);
+    check(mv.frameCursor === 'pointer', 'dragging the mark: the finger cursor');
+    nav.onPointerUp(pointer('pointerup', [s[0] + 20, s[1] + 10]));
+    const inf = makeNav({ itrans: [INVERSION] });
+    const at = inf.poleMark().s;
+    const ih = hover(at);
+    inf.onPointerMove(ih);
+    check(ih.frameCursor !== 'pointer', "the tiling's infinity, not dragged: not the finger cursor");
 }
 
 // 7. dragging the placed pole's mark, in both displays
