@@ -691,5 +691,64 @@ console.log('10. Euclidean centre anchoring with large viewDisk (default & zoome
     check(ha.getWord().length === 0, 'h237 with large viewDisk straddling F keeps disk folding (word stays empty)');
 }
 
+// 11. phase 2 with a Kleinian group (docs/navigation_modes_plan.md, outside the
+// repository, section 15): the anchored view's disk is folded, a step only where every
+// pixel takes it. Folding the centre alone, a centre near the limit set took an element
+// whose pole sent most of the screen beyond the shaders' steps (the bent s2223 at the
+// view (0, 0), zoom 0.82, the sphere view or any mode but screen: the picture was lost)
+console.log('11. phase 2, a Kleinian group: the anchored view\'s disk (bent s2223, a centre near the limit set)');
+{
+    const K = loadPreset('bending/par_s2223-10');
+    const ITER = 100;
+    // points of the view's disk: rings round its centre
+    const spread = (c, r) => {
+        const pts = [];
+        for (let i = 1; i <= 6; i++) for (let k = 0; k < 24; k++) {
+            const t = 2*Math.PI*(k + i/7)/24, s = r*i/6;
+            pts.push([c[0] + s*Math.cos(t), c[1] + s*Math.sin(t)]);
+        }
+        return pts;
+    };
+    // the pixels that fold within ITER steps, the anchor's map applied first
+    const folding = (a, pts) => pts.filter(p => { const q = a ? a.mapPoint(p) : p; return q && fold(K, q, ITER).inDomain; }).length;
+    const anchored = (c, disk) => {
+        const a = makeViewAnchor();
+        a.update({ group: K.group, refPoint: c, viewDisk: disk, enabled: true, anchored: true, maxSteps: 1e6, budgetMs: Infinity });
+        return a;
+    };
+    // the whole picture on the screen, its centre at (0, 0): no step is every pixel's
+    {
+        const c = [0, 0], r = 1.5, pts = spread(c, r);
+        const before = folding(null, pts);
+        const a = anchored(c, { c, r });
+        const steps = a.takeSteps();
+        check(a.getWord().length === 0 && steps.length === 0, `(0, 0), the whole picture: no step (word ${a.getWord().length})`);
+        check(folding(a, pts) === before, `(0, 0), the whole picture: the pixels fold as without the anchor (${folding(a, pts)} / ${before})`);
+        // the centre alone (as before the fix): a long word, and pixels lost even in double
+        // (the shaders, in float, lost the whole picture)
+        const old = anchored(c, null);
+        const lost = before - folding(old, pts);
+        realLog(`  (0, 0), the whole picture: no step; the centre alone took ${old.getWord().length} letters and lost ${lost} of ${pts.length} pixels in double`);
+        check(old.getWord().length > 20 && lost > 0, `(0, 0): the centre alone loses pixels (word ${old.getWord().length}, ${lost} lost)`);
+        // a disk that is none (the view shows a pole of its chain): no step
+        const none = anchored(c, { c, r: Infinity });
+        check(none.getWord().length === 0, 'a view disk that is none: no step');
+    }
+    // zoomed in near the limit set: the disk steps, each step one the navigator takes,
+    // the pixels fold at least as well as without the anchor, the centre near F
+    for (const [c, r] of [[[0, 0.01], 1e-4], [[0, 0.001], 1e-5], [[0.0005, 0.0003], 3e-6]]) {
+        const pts = spread(c, r);
+        const before = folding(null, pts);
+        const a = anchored(c, { c, r });
+        const word = a.getWord().length, steps = a.takeSteps();
+        const after = folding(a, pts);
+        const centreSteps = fold(K, a.mapPoint(c), ITER).steps, ownSteps = fold(K, c, 1000).steps;
+        realLog(`  (${c}) r ${r}: word ${word}, the centre ${ownSteps} steps from F, after the anchor ${centreSteps}; pixels folding ${before} -> ${after} of ${pts.length}`);
+        check(word > 0 && steps.length === word, `(${c}): the disk steps, each logged for the navigator (${word} / ${steps.length})`);
+        check(after >= before, `(${c}): no pixel lost (${after} / ${before})`);
+        check(centreSteps < ownSteps, `(${c}): the anchored centre nearer F (${centreSteps} / ${ownSteps})`);
+    }
+}
+
 console.log(failed ? `${failed} FAILED` : 'all passed');
 process.exit(failed ? 1 : 0);
