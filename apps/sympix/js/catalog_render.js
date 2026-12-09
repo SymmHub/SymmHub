@@ -9,50 +9,16 @@
   interactive use and runs a job when the page URL carries ?job=<url>.
 */
 
-import {
-    GroupMakerFactory,
-    InversiveNavigator,
-    VisualizationManager,
-    VisualizationOverlay,
-    VisualizationColorSym,
-    SympixColorLayerFactory,
-    VisualizationColorTiles,
-    VisualizationImage,
-    SymRenderer,
-    ClassicUI,
-    makeSamplesArray,
-    PatternImageArrayCreator,
-} from "./modules.js";
+import { startSympix } from './modules.js';
+import { presets } from './presets_color.js';
 
-import {
-    presets
-} from './presets_color.js';
+const DRIVER = new URLSearchParams(location.search).get('script')
+               || '/catalog/tools/render/catalog_driver.js';
 
-
-const visManager = VisualizationManager({
-    layerFactory: SympixColorLayerFactory,
-    upgradeMapping: [
-        { key: 'imageColorSym', cls: 'VisualizationColorSym'   },
-        { key: 'colorTiles',    cls: 'VisualizationColorTiles' },
-        { key: 'image',         cls: 'VisualizationImage'      },
-        { key: 'overlay',       cls: 'VisualizationOverlay'    },
-    ],
-    visLayers: [
-        { name: 'colorTiles',    visLayer: VisualizationColorTiles({ config: { enabled: true  } }) },
-        { name: 'imageColorSym', visLayer: VisualizationColorSym({ config: { enabled: true  } }) },
-        { name: 'overlay',       visLayer: VisualizationOverlay( { config: { enabled: false } }) },
-    ],
+startSympix({
+    groupType:     'Wallpaper',
+    colorTiles:    true,
+    presetsFolder: 'presets/color/',
+    presets,
+    scriptUrl:     DRIVER,
 });
-
-const app = SymRenderer({
-    ui:                ClassicUI,
-    patternCreator:    PatternImageArrayCreator,
-    visualization:    visManager,
-    groupMakerFactory: GroupMakerFactory({defaultName:'Wallpaper'}),
-    navigator:        new InversiveNavigator(),
-    samples:          makeSamplesArray(presets, 'presets/color/'),
-    scriptUrl:        new URLSearchParams(location.search).get('script')
-                      || '/catalog/tools/render/catalog_driver.js',
-});
-
-app.run();

@@ -1,44 +1,4 @@
+import { startSympix } from './modules.js';
+import { presets } from './presets_s22222.js';
 
-import { 
-    GroupMakerFactory, 
-    InversiveNavigator,
-    VisualizationManager,
-    VisualizationImage,
-    VisualizationOverlay,
-    SymRenderer,
-    sympixUI,
-    sympixUIOptions,
-    makeSamplesArray,
-    PatternImageCreator,
-    SympixLayerFactory,
-} from "./modules.js";
-
-import {
-    presets
-} from './presets_s22222.js';
- 
-
-const visManager = VisualizationManager({
-    layerFactory: SympixLayerFactory,
-    upgradeMapping: [
-        { key: 'image',   cls: 'VisualizationImage'   },
-        { key: 'overlay', cls: 'VisualizationOverlay'  },
-    ],
-    visLayers: [
-        { name: 'image',   visLayer: VisualizationImage(  { config: { enabled: true  } }) },
-        { name: 'overlay', visLayer: VisualizationOverlay({ config: { enabled: false } }) },
-    ],
-});
-
-const app = SymRenderer({
-      ui:                sympixUI(),
-      uiOptions:         sympixUIOptions(),
-      patternCreator:       PatternImageCreator,
-      visualization:    visManager, 
-      groupMakerFactory: GroupMakerFactory({defaultName:'*22222'}),
-      navigator:        new InversiveNavigator(),
-      samples:          makeSamplesArray(presets, 'presets/s22222/'),
-});
-
-app.run();
-
+startSympix({ groupType: '*22222', presetsFolder: 'presets/s22222/', presets });

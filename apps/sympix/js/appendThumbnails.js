@@ -1,3 +1,4 @@
 export {
-appendThumbnails 
-} from '../../../lib/symhublib/appendThumbnails.js'
+    appendThumbnails,
+    appendThumbnails2,
+} from '../../../lib/symhublib/appendThumbnails.js';

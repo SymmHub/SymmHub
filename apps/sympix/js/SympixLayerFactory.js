@@ -38,10 +38,10 @@ function makeSympixLayerFactory(defaultName) {
             while (existing.includes(baseName + n)) n++;
             return baseName + n;
         }
-        function make(ctor, baseName, enabled = false) {
+        function make(ctor, baseName, extraCfg = {}) {
             return () => {
                 const id    = makeUniqueName(baseName);
-                const layer = ctor({ config: { enabled }, id });
+                const layer = ctor({ config: { enabled: true, ...extraCfg }, id });
                 const ctx   = getGLCtx();
                 if (ctx) layer.init({ ...(getInitPar ? getInitPar() : {}), glCtx: ctx, onChange: getOnChange() });
                 return layer;
@@ -50,14 +50,14 @@ function makeSympixLayerFactory(defaultName) {
         return ObjectFactory({
             defaultName,
             infoArray: [
-                { name: 'VisualizationImage',      label: 'Image',        creator: make(VisualizationImage,      'image'       ) },
-                { name: 'VisualizationColorSym',   label: 'Color Images', creator: make(VisualizationColorSym,   'Color Images') },
-                { name: 'VisualizationColorTiles', label: 'Color Tiles',  creator: make(VisualizationColorTiles, 'Color Tiles' ) },
-                { name: 'VisualizationOverlay',    label: 'Overlay',      creator: make(VisualizationOverlay,    'overlay'     ) },
+                { name: 'VisualizationImage',      label: 'Image',        creator: make(VisualizationImage,      'image',       { useCrown: true }) },
+                { name: 'VisualizationColorSym',   label: 'Color Images', creator: make(VisualizationColorSym,   'colorImages', { useCrown: true }) },
+                { name: 'VisualizationColorTiles', label: 'Color Tiles',  creator: make(VisualizationColorTiles, 'colorTiles' ) },
+                { name: 'VisualizationOverlay',    label: 'Overlay',      creator: make(VisualizationOverlay,    'overlay'    ) },
                 // general overlay items, usable as layers of their own (e.g. isolines between the image and the colour tiles)
-                { name: 'OverlayIsolines',   label: 'isolines',    creator: make(OverlayIsolines,   'isolines',   true) },
-                { name: 'OverlayWorldGrid',  label: 'world grid',  creator: make(OverlayWorldGrid,  'worldGrid',  true) },
-                { name: 'OverlayScreenGrid', label: 'screen grid', creator: make(OverlayScreenGrid, 'screenGrid', true) },
+                { name: 'OverlayIsolines',   label: 'isolines',    creator: make(OverlayIsolines,   'isolines'  ) },
+                { name: 'OverlayWorldGrid',  label: 'world grid',  creator: make(OverlayWorldGrid,  'worldGrid' ) },
+                { name: 'OverlayScreenGrid', label: 'screen grid', creator: make(OverlayScreenGrid, 'screenGrid') },
             ],
         });
     };

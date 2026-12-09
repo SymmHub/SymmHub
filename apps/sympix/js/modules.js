@@ -12,6 +12,11 @@ export {
     ParamChoice,
     ParamObj,
     ParamGroup,
+    ParamCustom,
+    ParamUiFolder,
+    ParamUiRow,
+    getCurrentDocument,
+    BinaryLoader,
     getParam,
     isDefined,
     isFunction,
@@ -21,9 +26,23 @@ export {
     ParamString,
     setParamValues,
     getParamValues,
+    getHashParams,
     ParamImage,
     createParamUI,
     createInternalWindow,
+    createLayerList,
+    createParamPanel,
+    createImageChannelEditor,
+    pickLocalFiles,
+    hasOsFiles,
+    extractDroppedFiles,
+    matchesImageFile,
+    imageListNameProblem,
+    isTextTarget,
+    UndoStack,
+    createParamValueUndo,
+    createParamListUndo,
+    createInputWatch,
 } from '../../../lib/uilib/uilib.js';
 
 export {
@@ -37,6 +56,7 @@ export {
     InversiveNavigator,
     SymRenderer, 
     ClassicUI,
+    WorkspaceUI,
     StudioUI,
     SimpleUI,
     pickUI,
@@ -75,11 +95,22 @@ export {
 export {
     PatternImage,
     PatternImageCreator,
+    computeExportResolution,
 } from './PatternImage.js';
 
 export {
-    PatternImageArrayCreator 
+    PatternImageArray,
+    PatternImageArrayCreator,
 } from './PatternImageArray.js';
+
+export {
+    SymPixSprites,
+    MAX_SPRITES,
+    computeSpriteMarginFrac,
+    computeSpriteBox,
+    spriteContentKey,
+    spriteHeightKey,
+} from './SymPixSprites.js';
 
 
 export {
@@ -105,9 +136,21 @@ export {
 
 export {
     createSymPixPatternPanel,
+    isPresetFile,
+    isImageDropFile,
+    hasImageDropCandidate,
+    extractPastedImageFiles,
 } from './SymPixPatternPanel.js';
 
 export {
     sympixUI,
     sympixUIOptions,
+    startSympix,
 } from './sympix_app.js';
+
+export {
+    captureImageRef,
+    isImageRef,
+    resolveImageRef,
+    createSympixUndoHub,
+} from './SympixUndo.js';
