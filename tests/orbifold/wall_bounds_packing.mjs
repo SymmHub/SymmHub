@@ -198,11 +198,12 @@ for(const name of WALLED){
   check(moved.getFundDomainWalls().every((w, i) => w[0] === moved.getFundDomain()[i]),
         `${name}: the clone's walls start with its sides`);
   // move the clone as the group transform and the pattern pose do: a hyperbolic
-  // translation, a rotation, a scale and a Euclidean translation
-  const T = ITransform.getHyperTranslation(0.3, -0.2)
+  // translation (unit-circle point), a rotation, a scale and a Euclidean translation
+  const T = ITransform.getHyperTranslation(Math.cos(0.4), Math.sin(0.4))
     .concat(ITransform.getRotation([0, 0, 1], 0.7))
     .concat(ITransform.getScale(1.7))
     .concat(ITransform.getTranslation([0.4, -0.25]));
+  check(T.getRef().every(sp => sp.v.every(Number.isFinite)), `${name}: move transform has finite splanes`);
   moved.applyTransform(T);
   check(moved.getFundDomainWalls().every((w, i) => w[0] === moved.getFundDomain()[i]),
         `${name}: the moved walls start with the moved sides`);
@@ -215,16 +216,22 @@ for(const name of WALLED){
     const p = T.transform(q);
     const gpu = packedFold(data, p, 60);
     const cpu = moved.toFundDomain({ pnt: p, maxIterations: 60 });
-    if(!gpu.inDomain) { noConv++; continue; }
-    // in the moved walled domain
-    const inside = moved.getFundDomainWalls().every((w, g) =>
-      !(U4.sigDistanceSP(w[0], gpu.pnt) > 1e-7 && Group.withinWallBounds(w, gpu.pnt)));
-    if(!inside) outside++;
+    if(!gpu.inDomain || !cpu.inDomain) { noConv++; continue; }
+    if(!Number.isFinite(gpu.pnt.v[0]) || !Number.isFinite(gpu.pnt.v[1]) ||
+       !Number.isFinite(cpu.pnt.v[0]) || !Number.isFinite(cpu.pnt.v[1])) { differs++; continue; }
+    // in the moved walled domain (float32-packed walls allow ~1e-4 slack vs double walls)
+    const insideGpu = moved.getFundDomainWalls().every((w) =>
+      !(U4.sigDistanceSP(w[0], gpu.pnt) > 1e-4 && Group.withinWallBounds(w, gpu.pnt)));
+    const insideCpu = moved.getFundDomainWalls().every((w) =>
+      !(U4.sigDistanceSP(w[0], cpu.pnt) > 1e-7 && Group.withinWallBounds(w, cpu.pnt)));
+    if(!insideGpu || !insideCpu) outside++;
     const dist = (a, b) => Math.hypot(a.v[0] - b.v[0], a.v[1] - b.v[1]);
-    if(dist(gpu.pnt, cpu.pnt) > 1e-6) differs++;
-    // the fold of the moved group is the move of the fold
-    const home = T.transform(group.toFundDomain({ pnt: q, maxIterations: 60 }).pnt);
-    if(dist(gpu.pnt, home) > 1e-6) unmoved++;
+    // packed texture is float32, so reflections of scaled spheres agree with double CPU to ~1e-4
+    if(!(dist(gpu.pnt, cpu.pnt) <= 1e-4)) differs++;
+    // the CPU fold of the moved group is the exact move of the fold of the original
+    const orig = group.toFundDomain({ pnt: q, maxIterations: 60 });
+    const home = T.transform(orig.pnt);
+    if(!orig.inDomain || !(dist(cpu.pnt, home) <= 1e-9)) unmoved++;
   }
   check(noConv === 0,  `${name}: ${noConv}/${FOLDS} packed folds did not converge`);
   check(outside === 0, `${name}: ${outside}/${FOLDS} packed folds landed outside the walled domain`);
