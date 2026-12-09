@@ -26,7 +26,7 @@
     var info = LABELS[mode] || LABELS.light;
     var btns = document.querySelectorAll('[data-theme-toggle]');
     for (var i = 0; i < btns.length; i++) {
-      btns[i].textContent = info.icon + ' ' + info.text;
+      btns[i].textContent = info.icon;
       btns[i].title = info.title;
       btns[i].setAttribute('aria-label', info.title);
     }
