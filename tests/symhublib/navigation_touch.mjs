@@ -143,25 +143,28 @@ for (const sphere of [false, true]) {
           'euclidean on the globe: the two-finger drag slides the tiling, the camera stays');
 }
 
-// 4. Explore's buttons: the screen mode and the group's own, the globe toggle beside them
+// 4. Explore's buttons: sphere view toggle only for spherical groups (axial / polyhedral)
 {
     const B = SimpleUI.exploreNavButtons;
     check(typeof B === 'function', 'SimpleUI.exploreNavButtons');
     const shownOf = (r) => Object.keys(r.shown).filter(k => r.shown[k]).sort().join(',');
     const pressedOf = (r) => Object.keys(r.pressed).filter(k => r.pressed[k]).sort().join(',');
-    for (const [geo, own] of [['euclidean', 'nav_euclidean'], ['spherical', 'nav_spherical'], ['hyperbolic', 'nav_hyperbolic']]) {
-        const r = B({ geo, mode: 'screen', sphere: false });
-        check(shownOf(r) === ['nav_globe', 'nav_screen', own].sort().join(','), `${geo} group: screen, its own mode and the globe shown: ${shownOf(r)}`);
-        check(pressedOf(r) === 'nav_screen', `${geo} group, screen mode, the plane: screen pressed: ${pressedOf(r)}`);
-        const mine = geo;
-        const g = B({ geo, mode: mine, sphere: true });
-        check(pressedOf(g) === [own, 'nav_globe'].sort().join(','), `${geo} group, its mode on the globe: both pressed: ${pressedOf(g)}`);
+    for (const geo of ['euclidean', 'hyperbolic']) {
+        const r = B({ geo, sphere: false });
+        check(shownOf(r) === '', `${geo} group: no extra nav buttons shown: ${shownOf(r)}`);
+        check(pressedOf(r) === '', `${geo} group: nothing pressed: ${pressedOf(r)}`);
     }
-    const inv = B({ geo: 'euclidean', mode: 'inversive', sphere: false });
-    check(pressedOf(inv) === '', `a mode Explore does not show (inversive): no mode pressed: ${pressedOf(inv)}`);
-    const none = B({ geo: 'hyperbolic', mode: 'screen', sphere: false, canMode: false, canSphere: false });
-    check(shownOf(none) === '', `no modes and no sphere view: nothing shown: ${shownOf(none)}`);
+    const sphOff = B({ geo: 'spherical', sphere: false });
+    check(shownOf(sphOff) === 'nav_globe', `spherical group: only sphere view toggle shown: ${shownOf(sphOff)}`);
+    check(pressedOf(sphOff) === '', `spherical group, flat view: toggle not pressed: ${pressedOf(sphOff)}`);
+    const sphOn = B({ geo: 'spherical', sphere: true });
+    check(shownOf(sphOn) === 'nav_globe' && pressedOf(sphOn) === 'nav_globe',
+          `spherical group, sphere view: toggle shown and pressed: ${shownOf(sphOn)} / ${pressedOf(sphOn)}`);
+    const none = B({ geo: 'spherical', sphere: true, canSphere: false });
+    check(shownOf(none) === '' && pressedOf(none) === '', `no sphere view capability: nothing shown: ${shownOf(none)}`);
     check(SimpleUI.exploreGeometryFor({ groupType: 'Wallpaper' }) === 'euclidean'
+          && SimpleUI.exploreGeometryFor({ groupType: 'Frieze' }) === 'euclidean'
+          && SimpleUI.exploreGeometryFor({ groupType: 'Rosette' }) === 'euclidean'
           && SimpleUI.exploreGeometryFor({ groupType: 'Spherical' }) === 'spherical'
           && SimpleUI.exploreGeometryFor({ groupKind: 'hyperbolic' }) === 'hyperbolic',
           'the group\'s geometry for Explore');
