@@ -63,6 +63,15 @@ img.thumbnail {
     color: var(--text-color, #111);
 }
 
+.thumbnail-dims {
+    color: var(--text-muted, #687280);
+    text-align: center;
+    font: 10.5px/1.2 var(--font-sans, "Helvetica Neue", system-ui, sans-serif);
+    font-variant-numeric: tabular-nums;
+    padding: 0 2px 3px;
+    user-select: none;
+}
+
 /* Background modes for the thumbnail image */
 .thumbnail-image.bg-black {
     background-color: #000 !important;

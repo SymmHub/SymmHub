@@ -20,6 +20,7 @@ const fragBufferToScreenImageArray = {obj:LibShaders, id: 'bufferToScreenImageAr
 const fragColorUtils        = {obj:LibShaders, id: 'colorUtils'};
 
 const renderImageFragMain   = {obj:LocalShaders, id:'renderImage'};
+const renderHeightFragMain  = {obj:LocalShaders, id:'renderHeight'};
 const fragBaseVertex        = {obj:LocalShaders, id: 'canvasVertexShader'};
 
 
@@ -31,6 +32,12 @@ const renderImageProgram = {
     name: 'renderImage', 
     vs: {frags: [renderImageVertMain]}, 
     fs: {frags: [complexFrag, utilsFrag, isplaneFrag, inversiveFrag, fragColorUtils, renderImageFragMain]},
+};
+
+const renderHeightProgram = {
+    name: 'renderHeight',
+    vs: {frags: [renderImageVertMain]},
+    fs: {frags: [complexFrag, renderHeightFragMain]},
 };
 
 const progBufferToScreenImageArray = {
@@ -46,6 +53,7 @@ const progBufferToScreenImageArray = {
 const programs =
 {
     'renderImage':              renderImageProgram,
+    'renderHeight':             renderHeightProgram,
     'bufferToScreenImageArray': progBufferToScreenImageArray,
 };
 
