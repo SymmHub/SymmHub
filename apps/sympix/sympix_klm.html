@@ -8,35 +8,7 @@
         <title>SymPix (KLM)</title>
         <meta name="description" content="SymPix with KLM triangle symmetry">
         <link rel="stylesheet" href="css/main.css"/>
-        <style id="sym-boot-loader-style">
-          @keyframes sym-boot-appear { from { opacity: 0; } to { opacity: 1; } }
-          @keyframes sym-lp-indeterminate { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
-          #sym-boot-loader {
-            position: fixed; inset: 0; z-index: 20000;
-            display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
-            background: #eae8e3; color: #181c22;
-            font: 500 14px/1.4 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            opacity: 0; pointer-events: none;
-            animation: sym-boot-appear 0.25s ease-out 1s forwards;
-          }
-          #sym-boot-loader[data-theme="dark"] { background: #11141a; color: #e6edf3; }
-          #sym-boot-loader .sym-lp-title { font-size: 14px; font-weight: 600; }
-          #sym-boot-loader .sym-lp-track {
-            width: 240px; max-width: calc(100vw - 48px); height: 6px; border-radius: 999px;
-            overflow: hidden; background: rgba(24, 28, 34, 0.12);
-          }
-          #sym-boot-loader[data-theme="dark"] .sym-lp-track { background: rgba(230, 237, 243, 0.16); }
-          #sym-boot-loader .sym-lp-fill {
-            height: 100%; width: 34%; border-radius: 999px;
-            background: linear-gradient(90deg, #0969da, #218bff);
-            animation: sym-lp-indeterminate 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-          }
-          #sym-boot-loader[data-theme="dark"] .sym-lp-fill { background: linear-gradient(90deg, #388bfd, #79c0ff); }
-          #sym-boot-loader .sym-lp-meta {
-            display: flex; justify-content: space-between; gap: 12px;
-            width: 240px; max-width: calc(100vw - 48px); font-size: 12px; opacity: 0.76;
-          }
-        </style>
+        <link id="sym-boot-loader-style" rel="stylesheet" href="css/boot-loader.css"/>
     </head>
     <body>
       <div id="sym-boot-loader" role="status" aria-live="polite">
