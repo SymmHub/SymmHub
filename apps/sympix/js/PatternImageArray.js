@@ -20,6 +20,7 @@ import {
     captureImageRef,
     createSympixUndoHub,
     imageListNameProblem,
+    createSymPixDepthTool,
 } from './modules.js';
 
 const MYNAME = 'PatternImageArray';
@@ -72,6 +73,7 @@ function PatternImageArray(options = {}) {
 
     // Active/selected child image id (synced with PatternBoxTool canvas selection & UI)
     let mSelectedId = null;
+    let mOpenDepthEditor = null;
 
     // Track last-known id per child object so any rename (UI dialog, direct id edit,
     // or undo/redo) emits 'componentRenamed' without clobbering ParamObjArray's hook.
@@ -177,7 +179,18 @@ function PatternImageArray(options = {}) {
         }
     }
 
-    function onImageChanged() {
+    function onImageChanged(evt) {
+        if (evt && evt.live) {
+            mEventDispatcher.dispatchEvent({
+                type:        'imageChanged',
+                target:      myself,
+                source:      evt.target,
+                live:        true,
+                heightField: evt.heightField,
+                dirtyBox:    evt.dirtyBox,
+            });
+            return;
+        }
         syncKnownIds(true);
         if (mListUndo) mListUndo.changed(false, false);
         informListeners();
@@ -493,9 +506,15 @@ function PatternImageArray(options = {}) {
         return mConfig.images.getChildren()
             .filter(img => img.getTransform && (!img.isEnabled || img.isEnabled()))
             .map((img, i) => ({
-                id:       img.getId ? img.getId() : `image_${i}`,
-                get:      () => img.getTransform(),
-                set:      (t) => img.setTransform(t),
+                id:         img.getId ? img.getId() : `image_${i}`,
+                get:        () => img.getTransform(),
+                set:        (t) => img.setTransform(t),
+                hitAlpha:       (u) => (img.hitAlpha ? img.hitAlpha(u) : true),
+                getOpacity:     () => (img.getTransparency ? Math.max(0, Math.min(1, 1 - img.getTransparency())) : 1),
+                getDepth:       () => (img.getDepth ? img.getDepth() : 0),
+                getHeightScale: () => (img.getHeightScale ? img.getHeightScale() : 0),
+                hasHeightMap:   () => (img.hasHeightMap ? img.hasHeightMap() : false),
+                getHeightAt:    (u) => (img.sampleHeightAt ? img.sampleHeightAt(u) : 0),
                 getFlips: () => {
                     const tr = img.getParams?.()?.transform;
                     return {
@@ -741,6 +760,20 @@ function PatternImageArray(options = {}) {
                 : getActiveImage();
             if (target && target.browseTexture) target.browseTexture();
         },
+        setOpenDepthEditor: (fn) => { mOpenDepthEditor = (typeof fn === 'function') ? fn : null; },
+        createUITool: (toolPar = {}) => [
+            createSymPixDepthTool({
+                getImages,
+                getSelectedId,
+                setSelectedId,
+                getGroup:                  toolPar.getGroup,
+                getPatternTransformConfig: toolPar.getPatternTransformConfig || (() => mLastPtc),
+                getVisLayers:              toolPar.getVisLayers,
+                repaint:                   toolPar.repaint,
+                propertiesChanged:         toolPar.propertiesChanged,
+                getOpenDepthEditor:        () => mOpenDepthEditor,
+            }),
+        ],
         // unified workspace undo/redo (shared with Visualization, Transforms, Symmetry, PatternBox)
         pushUndo:           mUndoHub.pushUndo,
         undo:               mUndoHub.undo,
