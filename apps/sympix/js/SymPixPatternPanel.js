@@ -252,9 +252,16 @@ export function createSymPixPatternPanel(host) {
             title:   `Depth Map \u2014 ${target.getId ? target.getId() : 'image'}`,
             picture,
             channel: mLastSyncedChannel,
+            onLiveField: (field, box) => {
+                if (target.updateLiveHeightField) {
+                    target.updateLiveHeightField(field, box, { autoScale: true });
+                    host.scheduleRepaint();
+                }
+            },
             onStroke: (url) => {
                 mLastSyncedChannel = url;
-                target.setHeightMap(url, { autoScale: !!url, recordUndo: true });
+                const liveUpdated = !!target.updateLiveHeightField;
+                target.setHeightMap(url, { autoScale: !!url, recordUndo: true, skipUpload: liveUpdated && !!url });
                 host.scheduleRepaint();
             },
             undo: pattern && pattern.undo ? () => {
@@ -307,6 +314,18 @@ export function createSymPixPatternPanel(host) {
             mLastSyncedChannel = cur;
             mDepthEditor.setChannel(cur);
         }
+    }
+
+    function onLiveHeightEvent(e) {
+        if (!e || !e.live || !e.heightField || !mDepthEditor || !mDepthEditor.isOpen() || !mDepthEditorTarget) return;
+        const src = e.source || e.target;
+        if (src === mDepthEditorTarget && mDepthEditor.syncLiveField) {
+            mDepthEditor.syncLiveField(e.heightField, e.dirtyBox || null);
+        }
+    }
+
+    if (pattern && pattern.setOpenDepthEditor) {
+        pattern.setOpenDepthEditor(openDepthEditor);
     }
 
     // ── Top quick-action bar ─────────────────────────────────────────────────
@@ -603,7 +622,13 @@ export function createSymPixPatternPanel(host) {
         // Initial populate & bidirectional sync listeners
         syncFromPattern();
         pattern.addEventListener('selectionChanged', scheduleSync);
-        pattern.addEventListener('imageChanged', scheduleSync);
+        pattern.addEventListener('imageChanged', (e) => {
+            if (e && e.live) {
+                onLiveHeightEvent(e);
+                return;
+            }
+            scheduleSync();
+        });
         pattern.addEventListener('undoChanged', scheduleSync);
         if (host.addEventListener) host.addEventListener('documentLoaded', scheduleSync);
 
@@ -645,7 +670,10 @@ export function createSymPixPatternPanel(host) {
             };
             createParamUI(gui, uiParams);
             if (pattern.addEventListener) {
-                pattern.addEventListener('imageChanged', syncDepthEditorChannel);
+                pattern.addEventListener('imageChanged', (e) => {
+                    if (e && e.live) { onLiveHeightEvent(e); return; }
+                    syncDepthEditorChannel();
+                });
                 pattern.addEventListener('undoChanged', syncDepthEditorChannel);
             }
         } else if (patParam && patParam.patternParams) {

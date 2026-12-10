@@ -33,6 +33,17 @@ export {
     createLayerList,
     createParamPanel,
     createImageChannelEditor,
+    createHeightField,
+    copyHeightField,
+    heightFieldFromRGBA,
+    heightFieldToRGBA,
+    isFlatField,
+    brushDab,
+    brushStroke,
+    gradientFill,
+    invertField,
+    fillField,
+    fieldSizeFor,
     pickLocalFiles,
     hasOsFiles,
     extractDroppedFiles,
@@ -84,11 +95,16 @@ export {
     programBuilder,
     VisualizationColorSym,
     VisualizationColorTiles,
+    CrownCalculator,
+    poseToWorld,
+    poseToPattern,
+    newGeometry,
 } from "../../../lib/symhublib/symhublib.js";
 
 
 export { 
-    GroupMakerFactory, 
+    GroupMakerFactory,
+    fastFoldToITransform,
 } from "../../../lib/grouplib/grouplib.js";
 
    
@@ -141,6 +157,12 @@ export {
     hasImageDropCandidate,
     extractPastedImageFiles,
 } from './SymPixPatternPanel.js';
+
+export {
+    createSymPixDepthTool,
+    imageUToField,
+    fieldToImageU,
+} from './SymPixDepthTool.js';
 
 export {
     sympixUI,

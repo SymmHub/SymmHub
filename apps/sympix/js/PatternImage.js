@@ -30,6 +30,12 @@ import {
     isImageRef,
     resolveImageRef,
     createSympixUndoHub,
+    createSymPixDepthTool,
+    createHeightField,
+    heightFieldFromRGBA,
+    heightFieldToRGBA,
+    isFlatField,
+    fieldSizeFor,
 }
 from './modules.js';
 
@@ -163,7 +169,15 @@ function PatternImage(options = {}){
     let mHeightVersion = 0;
     let mHeightLoadGen = 0;
     let mHeightTex = null;
+    let mHeightTexSize = 0;
     let mHeightCanvas = null;
+    let mLiveField = null;
+    let mLiveHeightCanvas = null;
+    let mLiveHeightImgData = null;
+    let mLiveHeightDims = null; // { fw, fh, ts, ox, oy }
+    let mHasLiveHeight = false;
+    let mAlphaMaskCache = null; // { version, w, h, mask }
+    let mOpenDepthEditor = null;
     let mEventDispatcher = new EventDispatcher();
     let mNeedToRender = true;
     let mPrograms = Sympix_programs;
@@ -284,14 +298,32 @@ function PatternImage(options = {}){
     }
 
     function uploadHeightImage(dataUrl) {
-        if (!mGL || !dataUrl) return;
+        if (!dataUrl) return;
         const gen = ++mHeightLoadGen;
         const img = new Image();
         img.addEventListener('load', () => {
-            if (gen !== mHeightLoadGen || !mGL) return;
+            if (gen !== mHeightLoadGen) return;
             const w = img.naturalWidth || img.width || 0;
             const h = img.naturalHeight || img.height || 0;
             if (!w || !h) return;
+
+            // Hydrate in-memory HeightField so subsequent live on-canvas strokes edit this height map directly
+            try {
+                const [fw, fh] = fieldSizeFor(w, h, 512);
+                const fc = document.createElement('canvas');
+                fc.width = fw;
+                fc.height = fh;
+                const fctx = fc.getContext('2d', { willReadFrequently: true });
+                if (fctx) {
+                    fctx.drawImage(img, 0, 0, fw, fh);
+                    mLiveField = heightFieldFromRGBA(fctx.getImageData(0, 0, fw, fh).data, fw, fh);
+                    mHasLiveHeight = !isFlatField(mLiveField);
+                }
+                fc.width = 0;
+                fc.height = 0;
+            } catch (_e) { /* headless Node shim without 2D canvas */ }
+
+            if (!mGL) return;
             const ts = Math.min(1024, Math.max(256, w, h));
             if (!mHeightCanvas) mHeightCanvas = document.createElement('canvas');
             mHeightCanvas.width = ts;
@@ -319,19 +351,234 @@ function PatternImage(options = {}){
                 min: mGL.LINEAR,
                 mag: mGL.LINEAR,
             });
+            mHeightTexSize = ts;
             mHeightCanvas.width = 0;
             mHeightCanvas.height = 0;
+            mLiveHeightDims = null; // force live canvas resync if edited next
             mHeightVersion++;
             informListeners();
         });
         img.src = dataUrl;
     }
 
-    function setHeightMap(val, { autoScale = false, recordUndo = false, silent = false } = {}) {
-        if (!val) {
+    function ensureAutoHeightScale() {
+        if (!(mConfig.heightScale > 0)) {
+            mConfig.heightScale = Math.max(0.05, Math.round((mConfig.scale || 1) * 0.5 * 100) / 100);
+            if (mParams && mParams.heightScale) mParams.heightScale.updateDisplay();
+        }
+    }
+
+    /**
+     * Get (or lazily create) the live in-memory Float32 HeightField for this image.
+     * Preserves the picture's natural aspect ratio (max side 512 px) so on-canvas
+     * brushes and the floating ImageChannelEditor share identical coordinates.
+     */
+    function getLiveHeightField() {
+        if (mLiveField) return mLiveField;
+        const nat = mTextureMaker.getNaturalSize ? mTextureMaker.getNaturalSize() : { width: 512, height: 512 };
+        const [fw, fh] = fieldSizeFor(nat.width, nat.height, 512);
+        mLiveField = createHeightField(fw, fh);
+        return mLiveField;
+    }
+
+    function getLiveAlphaMask(w, h) {
+        const ver = mTextureMaker.getTextureVersion ? mTextureMaker.getTextureVersion() : 0;
+        if (mAlphaMaskCache && mAlphaMaskCache.version === ver && mAlphaMaskCache.w === w && mAlphaMaskCache.h === h) {
+            return mAlphaMaskCache.mask;
+        }
+        const mask = mTextureMaker.getAlphaField ? mTextureMaker.getAlphaField(w, h) : null;
+        if (mask) mAlphaMaskCache = { version: ver, w, h, mask };
+        return mask;
+    }
+
+    /**
+     * Upload a live HeightField (or dirty box [x0, y0, x1, y1] within it) directly
+     * into the GPU height texture on every drag frame without PNG round-tripping.
+     */
+    function uploadLiveHeightFieldToGL(field, dirtyBox = null) {
+        if (!mGL || !field || !field.width || !field.height) return;
+        const fw = field.width, fh = field.height;
+        const ts = Math.min(1024, Math.max(256, fw, fh));
+        const dw = (fw >= fh) ? ts : Math.round(ts * fw / fh);
+        const dh = (fw >= fh) ? Math.round(ts * fh / fw) : ts;
+        const ox = Math.floor((ts - dw) / 2);
+        const oy = Math.floor((ts - dh) / 2);
+
+        const sameSize = (dw === fw && dh === fh);
+        const needInit = !mLiveHeightCanvas
+            || !mLiveHeightDims
+            || mLiveHeightDims.fw !== fw
+            || mLiveHeightDims.fh !== fh
+            || mLiveHeightDims.ts !== ts;
+
+        if (!mLiveHeightCanvas) mLiveHeightCanvas = document.createElement('canvas');
+        const ctx = mLiveHeightCanvas.getContext('2d');
+        if (!ctx) return;
+
+        if (needInit) {
+            mLiveHeightCanvas.width = ts;
+            mLiveHeightCanvas.height = ts;
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, ts, ts);
+            mLiveHeightImgData = (typeof ImageData !== 'undefined') ? new ImageData(fw, fh) : null;
+            mLiveHeightDims = { fw, fh, ts, ox, oy, dw, dh };
+        }
+
+        if (mLiveHeightImgData) {
+            const px = mLiveHeightImgData.data;
+            const d = field.data;
+            const [x0, y0, x1, y1] = (!needInit && dirtyBox)
+                ? [
+                    Math.max(0, Math.floor(dirtyBox[0])),
+                    Math.max(0, Math.floor(dirtyBox[1])),
+                    Math.min(fw, Math.ceil(dirtyBox[2])),
+                    Math.min(fh, Math.ceil(dirtyBox[3])),
+                  ]
+                : [0, 0, fw, fh];
+
+            for (let j = y0; j < y1; j++) {
+                let n = j * fw + x0;
+                for (let i = x0; i < x1; i++, n++) {
+                    const b = Math.round(255 * d[n]);
+                    const p4 = n * 4;
+                    px[p4] = px[p4 + 1] = px[p4 + 2] = b;
+                    px[p4 + 3] = 255;
+                }
+            }
+
+            if (sameSize) {
+                ctx.putImageData(mLiveHeightImgData, ox, oy, x0, y0, x1 - x0, y1 - y0);
+            } else {
+                // Field is smaller than ts (e.g. small source image < 256px): draw scaled via temp canvas
+                if (!mHeightCanvas) mHeightCanvas = document.createElement('canvas');
+                if (mHeightCanvas.width !== fw || mHeightCanvas.height !== fh) {
+                    mHeightCanvas.width = fw;
+                    mHeightCanvas.height = fh;
+                }
+                const fctx = mHeightCanvas.getContext('2d');
+                if (fctx) {
+                    fctx.putImageData(mLiveHeightImgData, 0, 0, x0, y0, x1 - x0, y1 - y0);
+                    ctx.fillStyle = '#000';
+                    ctx.fillRect(0, 0, ts, ts);
+                    ctx.drawImage(mHeightCanvas, ox, oy, dw, dh);
+                }
+            }
+        }
+
+        if (!mHeightTex) {
+            mHeightTex = twgl.createTexture(mGL, {
+                min: mGL.LINEAR,
+                mag: mGL.LINEAR,
+                wrap: mGL.CLAMP_TO_EDGE,
+                src: [0, 0, 0, 255],
+            });
+            mHeightTexSize = 0;
+        }
+
+        mGL.pixelStorei(mGL.UNPACK_FLIP_Y_WEBGL, true);
+        if (mHeightTexSize !== ts) {
+            twgl.setTextureFromElement(mGL, mHeightTex, mLiveHeightCanvas, {
+                min: mGL.LINEAR,
+                mag: mGL.LINEAR,
+            });
+            mHeightTexSize = ts;
+        } else {
+            mGL.pixelStorei(mGL.UNPACK_ALIGNMENT, 4);
+            mGL.bindTexture(mGL.TEXTURE_2D, mHeightTex);
+            mGL.texSubImage2D(mGL.TEXTURE_2D, 0, 0, 0, mGL.RGBA, mGL.UNSIGNED_BYTE, mLiveHeightCanvas);
+            mGL.bindTexture(mGL.TEXTURE_2D, null);
+        }
+    }
+
+    /**
+     * Push a live drag frame of the HeightField directly to the GPU and trigger
+     * an immediate screen re-render without recording an undo entry yet.
+     */
+    function updateLiveHeightField(field, dirtyBox = null, { autoScale = true } = {}) {
+        if (!field || !field.width || !field.height) return;
+        mLiveField = field;
+        mHasLiveHeight = !isFlatField(field);
+        if (autoScale && mHasLiveHeight) ensureAutoHeightScale();
+        uploadLiveHeightFieldToGL(field, dirtyBox);
+        mHeightVersion++;
+        mEventDispatcher.dispatchEvent({
+            type:        'imageChanged',
+            target:      myself,
+            live:        true,
+            heightField: field,
+            dirtyBox,
+        });
+    }
+
+    function sampleHeightAt(u) {
+        const scale = mConfig.heightScale || 0;
+        if (!(scale > 0) || !(mHeightDataUrl || mHasLiveHeight) || !mLiveField || !u) return 0;
+        const f = mLiveField;
+        const sx = mConfig.flipX ? (0.5 - 0.5 * u[0]) : (0.5 + 0.5 * u[0]);
+        const sy = mConfig.flipY ? (0.5 + 0.5 * u[1]) : (0.5 - 0.5 * u[1]);
+        const ts = Math.max(f.width, f.height);
+        const fx = (sx - 0.5) * ts + 0.5 * f.width;
+        const fy = (sy - 0.5) * ts + 0.5 * f.height;
+        if (fx < 0 || fx >= f.width || fy < 0 || fy >= f.height) return 0;
+        const i0 = Math.max(0, Math.min(f.width - 1, Math.floor(fx)));
+        const j0 = Math.max(0, Math.min(f.height - 1, Math.floor(fy)));
+        return scale * f.data[j0 * f.width + i0];
+    }
+
+    function encodeFieldToDataUrl(field) {
+        if (!field || isFlatField(field)) return null;
+        try {
+            const c = document.createElement('canvas');
+            c.width = field.width;
+            c.height = field.height;
+            const ctx = c.getContext('2d');
+            if (!ctx || typeof ImageData === 'undefined') return null;
+            ctx.putImageData(new ImageData(heightFieldToRGBA(field), field.width, field.height), 0, 0);
+            const url = c.toDataURL('image/png');
+            c.width = 0;
+            c.height = 0;
+            return url;
+        } catch (_e) {
+            return null;
+        }
+    }
+
+    /**
+     * Commit the current live HeightField as a serializable PNG data URL and push
+     * one undo step (called once on pointerup / stroke end).
+     */
+    function commitLiveHeightField({ recordUndo = true } = {}) {
+        if (!mLiveField || isFlatField(mLiveField)) {
+            mHasLiveHeight = false;
             const had = !!mHeightDataUrl;
             mHeightDataUrl = null;
             mHeightBytes = null;
+            mHeightVersion++;
+            onParamChanged();
+            if (had && recordUndo) onCustomImagePicked();
+            return null;
+        }
+        const url = encodeFieldToDataUrl(mLiveField);
+        if (url) {
+            mHeightDataUrl = url;
+            mHeightBytes = pngDataUrlToBytes(url);
+        }
+        mHasLiveHeight = true;
+        ensureAutoHeightScale();
+        mHeightVersion++;
+        onParamChanged();
+        if (recordUndo) onCustomImagePicked();
+        return mHeightDataUrl;
+    }
+
+    function setHeightMap(val, { autoScale = false, recordUndo = false, silent = false, skipUpload = false } = {}) {
+        if (!val) {
+            const had = !!(mHeightDataUrl || mHasLiveHeight);
+            mHeightDataUrl = null;
+            mHeightBytes = null;
+            mLiveField = null;
+            mHasLiveHeight = false;
+            mLiveHeightDims = null;
             mHeightLoadGen++;
             mHeightVersion++;
             if (had && !silent) {
@@ -349,12 +596,14 @@ function PatternImage(options = {}){
         } else {
             return;
         }
+        mHasLiveHeight = true;
         mHeightVersion++;
-        if (autoScale && !(mConfig.heightScale > 0)) {
-            mConfig.heightScale = Math.max(0.05, Math.round((mConfig.scale || 1) * 0.5 * 100) / 100);
-            if (mParams && mParams.heightScale) mParams.heightScale.updateDisplay();
+        if (autoScale) ensureAutoHeightScale();
+        if (!skipUpload) {
+            mLiveField = null;
+            mLiveHeightDims = null;
+            uploadHeightImage(mHeightDataUrl);
         }
-        uploadHeightImage(mHeightDataUrl);
         if (!silent) {
             onParamChanged();
             if (recordUndo) onCustomImagePicked();
@@ -380,6 +629,7 @@ function PatternImage(options = {}){
     function onTextureChange(){
 
         if(DEBUG)console.log(`${MYNAME}.onTextureChanged()`);
+        mAlphaMaskCache = null;
         if (mValueUndo) mValueUndo.changed();
         informListeners();
         mNeedToRender = true;
@@ -806,7 +1056,7 @@ function PatternImage(options = {}){
             satMult:       mConfig.adjSatMult,
             lightOffset:   mConfig.adjLightOffset,
             contrastMult:  mConfig.adjContrastMult,
-            hasHeight:     !!mHeightDataUrl,
+            hasHeight:     !!(mHeightDataUrl || mHasLiveHeight),
             heightTexture: mHeightTex,
             heightVersion: mHeightVersion,
         };
@@ -987,9 +1237,15 @@ function PatternImage(options = {}){
         getHeightMap    : () => mHeightDataUrl,
         getHeightEntry  : getHeightEntry,
         setHeightMap    : setHeightMap,
-        hasHeightMap    : () => !!mHeightDataUrl,
+        hasHeightMap    : () => !!(mHeightDataUrl || mHasLiveHeight),
+        getLiveHeightField,
+        getLiveAlphaMask,
+        sampleHeightAt,
+        updateLiveHeightField,
+        commitLiveHeightField,
         resetDepth      : resetDepth,
         getSpriteSpec   : getSpriteSpec,
+        hitAlpha        : (u) => (mTextureMaker.hitAlpha ? mTextureMaker.hitAlpha(u, !!mConfig.flipX, !!mConfig.flipY) : true),
         resetTransform  : resetTransform,
         resetFlips      : resetFlips,
         resetAdjust     : resetAdjust,
@@ -999,6 +1255,7 @@ function PatternImage(options = {}){
         getPatternData  : getPatternData,
         getTransform    : getTransform,
         setTransform    : setTransform,
+        getFlips        : () => ({ flipX: !!mConfig.flipX, flipY: !!mConfig.flipY }),
         getComponentTree: getComponentTree,
         getSelectedIds  : getSelectedIds,
         /** Load raw image file bytes (e.g. from OS drag-and-drop) into this pattern's texture. */
@@ -1007,6 +1264,22 @@ function PatternImage(options = {}){
         browseTexture   : () => {
             if (mTextureMaker._toggleSelector) mTextureMaker._toggleSelector();
         },
+        setOpenDepthEditor: (fn) => { mOpenDepthEditor = (typeof fn === 'function') ? fn : null; },
+        ...(!owned ? {
+            createUITool: (toolPar = {}) => [
+                createSymPixDepthTool({
+                    getImages:                 () => [myself],
+                    getSelectedId:             () => mConfig.id,
+                    setSelectedId:             () => {},
+                    getGroup:                  toolPar.getGroup,
+                    getPatternTransformConfig: toolPar.getPatternTransformConfig,
+                    getVisLayers:              toolPar.getVisLayers,
+                    repaint:                   toolPar.repaint,
+                    propertiesChanged:         toolPar.propertiesChanged,
+                    getOpenDepthEditor:        () => mOpenDepthEditor,
+                }),
+            ],
+        } : {}),
         // the pattern box may be placed by a bent pose (PatternPose.js): the pattern
         // transform tool then moves the image in the geometry of the group
         canBend         : () => true,
