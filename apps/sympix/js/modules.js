@@ -32,18 +32,6 @@ export {
     createInternalWindow,
     createLayerList,
     createParamPanel,
-    createImageChannelEditor,
-    createHeightField,
-    copyHeightField,
-    heightFieldFromRGBA,
-    heightFieldToRGBA,
-    isFlatField,
-    brushDab,
-    brushStroke,
-    gradientFill,
-    invertField,
-    fillField,
-    fieldSizeFor,
     pickLocalFiles,
     hasOsFiles,
     extractDroppedFiles,
@@ -55,6 +43,23 @@ export {
     createParamListUndo,
     createInputWatch,
 } from '../../../lib/uilib/uilib.js';
+
+export {
+    createDepthPaintTool,
+    createImageChannelEditor,
+    createHeightField,
+    copyHeightField,
+    heightFieldFromRGBA,
+    heightFieldToRGBA,
+    writeHeightFieldToImageData,
+    isFlatField,
+    brushDab,
+    brushStroke,
+    gradientFill,
+    invertField,
+    fillField,
+    fieldSizeFor,
+} from '../../../lib/drawlib/drawlib.js';
 
 export {
     iPoint,
