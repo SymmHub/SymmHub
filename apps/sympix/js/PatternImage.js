@@ -34,6 +34,7 @@ import {
     createHeightField,
     heightFieldFromRGBA,
     heightFieldToRGBA,
+    writeHeightFieldToImageData,
     isFlatField,
     fieldSizeFor,
 }
@@ -425,42 +426,25 @@ function PatternImage(options = {}){
         }
 
         if (mLiveHeightImgData) {
-            const px = mLiveHeightImgData.data;
-            const d = field.data;
-            const [x0, y0, x1, y1] = (!needInit && dirtyBox)
-                ? [
-                    Math.max(0, Math.floor(dirtyBox[0])),
-                    Math.max(0, Math.floor(dirtyBox[1])),
-                    Math.min(fw, Math.ceil(dirtyBox[2])),
-                    Math.min(fh, Math.ceil(dirtyBox[3])),
-                  ]
-                : [0, 0, fw, fh];
-
-            for (let j = y0; j < y1; j++) {
-                let n = j * fw + x0;
-                for (let i = x0; i < x1; i++, n++) {
-                    const b = Math.round(255 * d[n]);
-                    const p4 = n * 4;
-                    px[p4] = px[p4 + 1] = px[p4 + 2] = b;
-                    px[p4 + 3] = 255;
-                }
-            }
-
-            if (sameSize) {
-                ctx.putImageData(mLiveHeightImgData, ox, oy, x0, y0, x1 - x0, y1 - y0);
-            } else {
-                // Field is smaller than ts (e.g. small source image < 256px): draw scaled via temp canvas
-                if (!mHeightCanvas) mHeightCanvas = document.createElement('canvas');
-                if (mHeightCanvas.width !== fw || mHeightCanvas.height !== fh) {
-                    mHeightCanvas.width = fw;
-                    mHeightCanvas.height = fh;
-                }
-                const fctx = mHeightCanvas.getContext('2d');
-                if (fctx) {
-                    fctx.putImageData(mLiveHeightImgData, 0, 0, x0, y0, x1 - x0, y1 - y0);
-                    ctx.fillStyle = '#000';
-                    ctx.fillRect(0, 0, ts, ts);
-                    ctx.drawImage(mHeightCanvas, ox, oy, dw, dh);
+            const rect = writeHeightFieldToImageData(field, mLiveHeightImgData, needInit ? null : dirtyBox);
+            if (rect) {
+                const [x0, y0, x1, y1] = rect;
+                if (sameSize) {
+                    ctx.putImageData(mLiveHeightImgData, ox, oy, x0, y0, x1 - x0, y1 - y0);
+                } else {
+                    // Field is smaller than ts (e.g. small source image < 256px): draw scaled via temp canvas
+                    if (!mHeightCanvas) mHeightCanvas = document.createElement('canvas');
+                    if (mHeightCanvas.width !== fw || mHeightCanvas.height !== fh) {
+                        mHeightCanvas.width = fw;
+                        mHeightCanvas.height = fh;
+                    }
+                    const fctx = mHeightCanvas.getContext('2d');
+                    if (fctx) {
+                        fctx.putImageData(mLiveHeightImgData, 0, 0, x0, y0, x1 - x0, y1 - y0);
+                        ctx.fillStyle = '#000';
+                        ctx.fillRect(0, 0, ts, ts);
+                        ctx.drawImage(mHeightCanvas, ox, oy, dw, dh);
+                    }
                 }
             }
         }

@@ -1,5 +1,5 @@
 /*
- node tests/uilib/height_field.mjs
+ node tests/drawlib/height_field.mjs
 
  HeightField.js, the brushes of the image editor (ImageChannelEditor):
   1. the field, its grey pixels and back
@@ -12,7 +12,7 @@
 import {
     createHeightField, copyHeightField, heightFieldFromRGBA, heightFieldToRGBA, isFlatField,
     brushWeight, brushDab, brushStroke, gradientFill, invertField, fillField, fieldSizeFor,
-} from '../../lib/uilib/HeightField.js';
+} from '../../lib/drawlib/HeightField.js';
 
 let failed = 0;
 function check(ok, what){
