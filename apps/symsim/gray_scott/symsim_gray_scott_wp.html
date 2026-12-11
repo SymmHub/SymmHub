@@ -1,16 +1,29 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
     <head>
         <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <meta http-equiv="Cache-Control" content="no-cache">
-        <link rel="icon" type="image/x-icon" href="./css/icon_gs.svg">
-        <title>Gray-Scott WP</title>
-        <meta name="description" content="Gray-Scott Simulation">
+        <link rel="icon" type="image/svg+xml" href="./css/icon_gs.svg">
+        <title>Gray-Scott (Wallpaper)</title>
+        <meta name="description" content="Gray-Scott PDE simulation with Wallpaper symmetry">
         <link rel="stylesheet" href="./css/main.css"/>
+        <link id="sym-boot-loader-style" rel="stylesheet" href="../css/boot-loader.css"/>
     </head>
-    <body>   
-    
-    <script type="module" src="js/gray_scott_main_wp.js">       
-    </script>              
+    <body>
+      <div id="sym-boot-loader" role="status" aria-live="polite">
+        <div class="sym-lp-title">Loading Gray-Scott&hellip;</div>
+        <div class="sym-lp-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" data-indeterminate="true">
+          <div class="sym-lp-fill"></div>
+        </div>
+        <div class="sym-lp-meta">
+          <span class="sym-lp-status" id="sym-boot-status">Initializing graphics engine&hellip;</span>
+          <span class="sym-lp-pct"></span>
+        </div>
+      </div>
+      <script>
+        (function(){try{var t=localStorage.getItem('symmhub_theme');if(t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme:dark)').matches)){document.getElementById('sym-boot-loader').dataset.theme='dark';}}catch(e){}})();
+      </script>
+      <script type="module" src="./js/gray_scott_main_wp.js"></script>
     </body>
 </html>

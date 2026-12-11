@@ -6,28 +6,22 @@
  * Supports three init types:
  *   'clear'     — clears both FBO sides to a constant (value0, value1)
  *   'noise'     — fills with simplex noise via the glReset shader
- *   'sym noise' — same as 'noise' for now (sym-noise not yet implemented)
- *
- * setGroup() is provided for future 'sym noise' initialisation that will
- * need the group to apply symmetry to the initial pattern.
- *
- * process(buffer, time) is a no-op — this worker only runs via
- * initialize(buffer), which is called by ProcessingManager.initSimulation().
- *
- * Interface:
- *   init(glCtx)
- *   initialize(buffer)      — fills buffer according to initType
- *   process(buffer, time)   — no-op
- *   setGroup(group)
- *   getParams()
- *   getName() / getClassName()
+ *   'sym noise' — fills with symmetrised noise via the symNoise shader (requires setGroup())
  */
 
 import {
     DataPacking,
+    GroupUtils,
+    ParamBool,
     ParamChoice,
     ParamFloat,
+    ParamGroup,
+    ParamString,
+    ParamUiFolder,
+    ParamUiRow,
+    initFragments,
     GL_programs,
+    gsFragments,
 } from './modules.js';
 
 const MYNAME = 'GinzburgLandauInitializer';
@@ -45,8 +39,12 @@ function GinzburgLandauInitializer(options = {}) {
     let mGroup            = null;
     let mGroupDataSampler = null;
     let mParams           = null;
+    let mOnChange         = options.onChange || null;
+    let mOnIdChange       = null;
+    const mIdRef          = { id: options.id ?? 'GL initialization' };
 
     const mConfig = {
+        enabled:  options.enabled  ?? true,
         initType: options.initType ?? INIT_TYPE_NOISE,
         clearValue: {
             value0: options.clearValue0 ?? 0,
@@ -59,22 +57,31 @@ function GinzburgLandauInitializer(options = {}) {
         },
     };
 
+    function notifyChange() {
+        if (mOnChange) mOnChange();
+    }
+
     // ── lifecycle ─────────────────────────────────────────────────────────────
 
     function init(glCtx) {
         mGLCtx = glCtx;
-        const gl = glCtx.gl;
+        initFragments(gsFragments);
+        mGroupDataSampler = DataPacking.createGroupDataSampler(glCtx.gl);
+    }
 
-        GL_programs.getProgram(gl, 'glReset');  // trigger compile
-
-        mGroupDataSampler = DataPacking.createGroupDataSampler(gl);
+    function getRequiredPrograms(ctx = {}) {
+        if (!mConfig.enabled || !ctx.needsInit) return [];
+        if (mConfig.initType === INIT_TYPE_SYM_NOISE && mGroup) {
+            return [{ builder: GL_programs, name: 'symNoise', label: 'Symmetrized Noise', weight: 1, expectedMs: 140 }];
+        }
+        if (mConfig.initType === INIT_TYPE_NOISE || mConfig.initType === INIT_TYPE_SYM_NOISE) {
+            return [{ builder: GL_programs, name: 'glReset', label: 'Ginzburg-Landau Noise', weight: 1, expectedMs: 120 }];
+        }
+        return [];
     }
 
     // ── group ─────────────────────────────────────────────────────────────────
 
-    /**
-     * Store the symmetry group for future 'sym noise' initialisation.
-     */
     function setGroup(group) {
         mGroup = group;
         if (mGLCtx && mGroupDataSampler && mGroup) {
@@ -84,19 +91,15 @@ function GinzburgLandauInitializer(options = {}) {
 
     // ── initialisation ────────────────────────────────────────────────────────
 
-    /**
-     * Fill the shared buffer according to the current initType.
-     * Called by ProcessingManager.initSimulation() — NOT by process().
-     * @param {DoubleFBO} buffer
-     */
     function initialize(buffer) {
+        if (!mConfig.enabled || !mGLCtx) return;
         switch (mConfig.initType) {
             case INIT_TYPE_CLEAR:
                 _clear(buffer);
                 break;
             case INIT_TYPE_SYM_NOISE:
-                // TODO: apply symmetrised noise using symNoise program + group
-                // Falls through to plain noise for now.
+                if (mGroup) { _symNoise(buffer); break; }
+                // Fall through to plain noise if no group is set
             default:
             case INIT_TYPE_NOISE:
                 _noise(buffer);
@@ -104,12 +107,6 @@ function GinzburgLandauInitializer(options = {}) {
         }
     }
 
-    // ── no-op process ─────────────────────────────────────────────────────────
-
-    /**
-     * No-op: the initialiser does not participate in the per-frame pipeline.
-     * It only runs when ProcessingManager.initSimulation() is called.
-     */
     function process(buffer, time) { /* intentional no-op */ }
 
     // ── private helpers ───────────────────────────────────────────────────────
@@ -146,15 +143,65 @@ function GinzburgLandauInitializer(options = {}) {
         buffer.swap();
     }
 
+    function _symNoise(buffer) {
+        const gl      = mGLCtx.gl;
+        const program = GL_programs.getProgram(gl, 'symNoise');
+        const par     = mConfig.noiseParams;
+        const v       = mConfig.clearValue;
+        const group   = mGroup;
+
+        const gens  = group.getReverseITransforms();
+        const trans = GroupUtils.makeTransforms(gens, { maxWordLength: 1 });
+
+        gl.disable(gl.BLEND);
+        gl.viewport(0, 0, buffer.width, buffer.height);
+        program.bind();
+
+        program.setUniforms({
+            u_aspect: buffer.height / buffer.width,
+            u_scale:  1,
+            u_rotation: 0, u_center: [0, 0],
+        });
+
+        const fd               = group.getFundDomain();
+        const crownDataSampler = DataPacking.createGroupDataSampler(gl);
+        DataPacking.packGroupToSampler(gl, crownDataSampler, { s: fd, t: trans });
+
+        program.setUniforms({
+            GroupData:      crownDataSampler,
+            NoiseCell:      Math.max(0.01, 1.0 / Math.max(0.1, par.noiseCell)),
+            NoiseFactor:    par.noiseForce,
+            NoiseCenter:    [par.noiseOffset, par.noiseOffset],
+            uLineThickness: 0.005,
+            CapRadius:      [0.2, 0.2],
+            CapCenter:      [0.2, 0.0],
+            uBaseColor:     [v.value0, v.value1, 0, 0],
+        });
+
+        program.blit(buffer.write);
+        buffer.swap();
+        program.blit(buffer.write);
+    }
+
     // ── params ────────────────────────────────────────────────────────────────
 
     function makeParams() {
         const cfg = mConfig;
+        const oc = notifyChange;
         return {
-            initType:    ParamChoice({ obj: cfg,            key: 'initType',    choice: initTypeNames, name: 'init type' }),
-            noiseForce:  ParamFloat({ obj: cfg.noiseParams, key: 'noiseForce',  name: 'force'  }),
-            noiseOffset: ParamFloat({ obj: cfg.noiseParams, key: 'noiseOffset', name: 'offset' }),
-            noiseCell:   ParamFloat({ obj: cfg.noiseParams, key: 'noiseCell',   name: 'cell'   }),
+            id:          ParamString({ obj: mIdRef, key: 'id', name: 'id', onChange: () => { if (mOnIdChange) mOnIdChange(); oc(); } }),
+            enabled:     ParamBool({   obj: cfg, key: 'enabled', name: 'enabled', onChange: oc }),
+            initType:    ParamChoice({ obj: cfg, key: 'initType', choice: initTypeNames, name: 'init type', onChange: oc }),
+            noiseForce:  ParamFloat({  obj: cfg.noiseParams, key: 'noiseForce',  min: 0, max: 4, step: 0.01, name: 'force',  onChange: oc }),
+            noiseOffset: ParamFloat({  obj: cfg.noiseParams, key: 'noiseOffset', min: -2, max: 2, step: 0.01, name: 'offset', onChange: oc }),
+            noiseCell:   ParamFloat({  obj: cfg.noiseParams, key: 'noiseCell',   min: 0.1, max: 32, step: 0.1, name: 'cell', onChange: oc }),
+            clearValue:  ParamGroup({
+                name: 'clear value',
+                params: {
+                    value0: ParamFloat({ obj: cfg.clearValue, key: 'value0', min: -2, max: 2, step: 0.01, name: 'Re (u)', onChange: oc }),
+                    value1: ParamFloat({ obj: cfg.clearValue, key: 'value1', min: -2, max: 2, step: 0.01, name: 'Im (v)', onChange: oc }),
+                },
+            }),
         };
     }
 
@@ -163,17 +210,41 @@ function GinzburgLandauInitializer(options = {}) {
         return mParams;
     }
 
+    function getPanelParams() {
+        const p = getParams();
+        const noiseFolder = ParamUiFolder({ name: 'noise params', open: true });
+        const clearFolder = ParamUiFolder({ name: 'clear value', open: false });
+        const clearRow    = ParamUiRow({ name: 'Re / Im', tooltip: 'Constant complex value for clear init' });
+        return {
+            initType:     p.initType,
+            _noiseFolder: noiseFolder,
+            noiseForce:   noiseFolder.contain(p.noiseForce),
+            noiseOffset:  noiseFolder.contain(p.noiseOffset),
+            noiseCell:    noiseFolder.contain(p.noiseCell),
+            _clearFolder: clearFolder,
+            _clearRow:    clearFolder.contain(clearRow),
+            value0:       clearFolder.contain(clearRow.contain(p.clearValue.value0, { tooltip: 'Real part (u)' })),
+            value1:       clearFolder.contain(clearRow.contain(p.clearValue.value1, { tooltip: 'Imaginary part (v)' })),
+        };
+    }
+
     // ── public API ────────────────────────────────────────────────────────────
 
     return {
         init,
-        getId:        () => 'GL initialization',
-        getName:      () => 'GL initialization',
-        getClassName: () => MYNAME,
+        getRequiredPrograms,
+        getId:         () => mIdRef.id,
+        setId:         (id) => { mIdRef.id = id; },
+        setOnIdChange: (fn) => { mOnIdChange = fn; },
+        setOnChange:   (fn) => { mOnChange = fn; },
+        getName:       () => mIdRef.id || 'GL initialization',
+        getClassName:  () => MYNAME,
         getParams,
+        getPanelParams,
         setGroup,
         process,
         initialize,
+        get enabled()  { return !!mConfig.enabled; },
     };
 
 } // GinzburgLandauInitializer

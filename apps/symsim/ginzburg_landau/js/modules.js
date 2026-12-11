@@ -8,12 +8,9 @@ export {
 }
 from './ginzburg_landau_presets.js';
 
-let LIBPATH='../../../../lib';
-
 export {
     ShaderFragments
 }
-//from '../../../../lib/shaders/modules.js';
 from '../../../../lib/shaders/shaders.js';
 
 export {
@@ -35,8 +32,8 @@ export {
 } from './GinzburgLandauUpgradeData.js';
 
 export {
-    createSimControlPanel,
-} from './SimControlPanel.js';
+    startSymSim,
+} from '../../js/modules.js';
 
 export {
     runGinzburgLandau,
@@ -64,10 +61,12 @@ export {
     PlaneNavigator,
     SymRenderer,
     ClassicUI,
+    WorkspaceUI,
     StudioUI,
     SimpleUI,
     pickUI,
     DataPlotPanel,
+    createPipelinePanel,
     buildProgramsCached,
     programBuilder,
     initFragments,
@@ -101,7 +100,10 @@ export {
     ParamFloat,
     ParamGroup,
     ParamObj,
+    ParamString,
     ParamCustom,
+    ParamUiFolder,
+    ParamUiRow,
     createParamUI,
     getParamValues,
     setParamValues,

@@ -1,0 +1,217 @@
+/*
+  tests/symsim/app_catalog_and_presets.mjs — Phase 5 verification for SymSim:
+    1. APP_CATALOG integrity for Gray-Scott and Ginzburg-Landau (index, thumb, pages, thumbPages)
+    2. Portal HTML link & asset integrity (apps/symsim/index.html, gray_scott/index.html, ginzburg_landau/index.html)
+    3. All published presets across all 8 presets_*.js manifests: JSON parse, companion PNG, and upgrader validation
+    4. Shared bootstrap (symsimUI, symsimUIOptions) across all 5 UI modes (studio, classic, workspace, simple, bare)
+    5. Pruned shader directory & gs_uniformUV equilibrium sanity checks
+*/
+
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync, existsSync } from 'node:fs';
+import { join, dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+
+// Minimal DOM/window shim for importing symhublib / symsim_app in Node
+const fakeEl = () => ({
+    style: { setProperty() {}, getPropertyValue: () => '' },
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    appendChild() {},
+    insertBefore() {},
+    addEventListener() {},
+    removeEventListener() {},
+    setAttribute() {},
+    firstChild: null,
+});
+globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+globalThis.window = {
+    localStorage: globalThis.localStorage,
+    devicePixelRatio: 1,
+    location: { search: '', hash: '', pathname: '/apps/symsim/gray_scott/symsim_gray_scott_wp.html' },
+    addEventListener() {},
+    removeEventListener() {},
+};
+globalThis.document = {
+    createElement: fakeEl,
+    createTextNode: (t) => ({ nodeValue: t }),
+    getElementById: () => null,
+    getElementsByTagName: () => [fakeEl()],
+    head: fakeEl(),
+    body: fakeEl(),
+    documentElement: fakeEl(),
+};
+
+const {
+    APP_CATALOG,
+    StudioUI,
+    ClassicUI,
+    WorkspaceUI,
+    SimpleUI,
+    DataPlotPanel,
+} = await import('../../lib/symhublib/symhublib.js');
+const { SymRendererUpgradeData }   = await import('../../lib/symhublib/SymRendererUpgradeData.js');
+const { symsimUI, symsimUIOptions } = await import('../../apps/symsim/js/modules.js');
+const { GrayScottUpgradeData, gs_uniformUV } = await import('../../apps/symsim/gray_scott/js/modules.js');
+const { GinzburgLandauUpgradeData } = await import('../../apps/symsim/ginzburg_landau/js/modules.js');
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  1. APP_CATALOG Integrity for SymSim Apps
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    const gsApp = APP_CATALOG.apps.find(a => a.id === 'gray_scott');
+    const glApp = APP_CATALOG.apps.find(a => a.id === 'ginzburg_landau');
+    assert.ok(gsApp, 'APP_CATALOG must include gray_scott');
+    assert.ok(glApp, 'APP_CATALOG must include ginzburg_landau');
+
+    for (const app of [gsApp, glApp]) {
+        assert.equal(existsSync(join(ROOT, app.index)), true, `${app.id}: index missing: ${app.index}`);
+        assert.equal(existsSync(join(ROOT, app.parentIndex)), true, `${app.id}: parentIndex missing: ${app.parentIndex}`);
+        assert.equal(existsSync(join(ROOT, app.thumb)), true, `${app.id}: thumb missing: ${app.thumb}`);
+        assert.ok(app.variants.length >= 4, `${app.id}: expected >= 4 variants`);
+        for (const v of app.variants) {
+            assert.equal(existsSync(join(ROOT, v.page)), true, `${app.id} (${v.label}): page missing: ${v.page}`);
+            if (v.thumbPage) {
+                assert.equal(existsSync(join(ROOT, v.thumbPage)), true, `${app.id} (${v.label}): thumbPage missing: ${v.thumbPage}`);
+            }
+        }
+    }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  2. Portal HTML Relative Link & Asset Integrity
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    const portals = [
+        'apps/symsim/index.html',
+        'apps/symsim/gray_scott/index.html',
+        'apps/symsim/ginzburg_landau/index.html',
+    ];
+    for (const rel of portals) {
+        const full = join(ROOT, rel);
+        const html = readFileSync(full, 'utf8');
+        const re = /\b(?:href|src)="([^"]+)"/g;
+        let m;
+        let checked = 0;
+        while ((m = re.exec(html))) {
+            const url = m[1];
+            if (/^(https?:|mailto:|data:|#)/i.test(url)) continue;
+            const cleanPath = url.split(/[?#]/)[0];
+            const target = resolve(dirname(full), cleanPath);
+            assert.equal(existsSync(target), true, `${rel}: broken relative link "${url}" -> ${target}`);
+            checked++;
+        }
+        assert.ok(checked >= 4, `${rel}: expected >= 4 relative links/assets`);
+    }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  3. All Published Presets Across All 8 manifests: JSON + PNG + Upgrade Check
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    const manifests = [
+        { app: 'gray_scott',      js: 'apps/symsim/gray_scott/js/presets_wp.js',          dir: 'apps/symsim/gray_scott/presets/wp',          upgrader: GrayScottUpgradeData },
+        { app: 'gray_scott',      js: 'apps/symsim/gray_scott/js/presets_wp_inv.js',      dir: 'apps/symsim/gray_scott/presets/wp_inv',      upgrader: GrayScottUpgradeData },
+        { app: 'gray_scott',      js: 'apps/symsim/gray_scott/js/presets_klm.js',         dir: 'apps/symsim/gray_scott/presets/klm',         upgrader: GrayScottUpgradeData },
+        { app: 'gray_scott',      js: 'apps/symsim/gray_scott/js/presets_klmn.js',        dir: 'apps/symsim/gray_scott/presets/klmn',        upgrader: GrayScottUpgradeData },
+        { app: 'ginzburg_landau', js: 'apps/symsim/ginzburg_landau/js/presets_wp.js',     dir: 'apps/symsim/ginzburg_landau/presets/wp',     upgrader: GinzburgLandauUpgradeData },
+        { app: 'ginzburg_landau', js: 'apps/symsim/ginzburg_landau/js/presets_klm.js',    dir: 'apps/symsim/ginzburg_landau/presets/klm',    upgrader: GinzburgLandauUpgradeData },
+        { app: 'ginzburg_landau', js: 'apps/symsim/ginzburg_landau/js/presets_klmn.js',   dir: 'apps/symsim/ginzburg_landau/presets/klmn',   upgrader: GinzburgLandauUpgradeData },
+        { app: 'ginzburg_landau', js: 'apps/symsim/ginzburg_landau/js/presets_5splanes.js', dir: 'apps/symsim/ginzburg_landau/presets/5splanes', upgrader: GinzburgLandauUpgradeData },
+    ];
+
+    let totalPresets = 0;
+    const origLog = console.log;
+    const origWarn = console.warn;
+    try {
+        console.log = () => {};
+        console.warn = () => {};
+        for (const m of manifests) {
+            const mod = await import(new URL('../../' + m.js, import.meta.url));
+            const names = String(mod.presets || '')
+                .split(/\r?\n/)
+                .map(s => s.trim())
+                .filter(Boolean);
+            assert.ok(names.length > 0, `${m.js}: expected at least 1 preset`);
+
+            for (const name of names) {
+                const jsonPath = join(ROOT, m.dir, name);
+                const pngPath  = jsonPath + '.png';
+                assert.equal(existsSync(jsonPath), true, `${m.js}: missing preset JSON ${m.dir}/${name}`);
+                assert.equal(existsSync(pngPath),  true, `${m.js}: missing preset PNG ${m.dir}/${name}.png`);
+
+                const parsed = JSON.parse(readFileSync(jsonPath, 'utf8'));
+                assert.ok(parsed && typeof parsed === 'object', `${m.dir}/${name}: invalid JSON root`);
+
+                // Run the same upgrade chain SymRenderer executes on document load
+                SymRendererUpgradeData(parsed, {});
+                m.upgrader.upgrade(parsed);
+
+                const pp = parsed.params?.pattern?.patternParams;
+                assert.equal(pp?.className, 'PipelineManager', `${m.dir}/${name}: must upgrade to PipelineManager`);
+                const children = pp?.params?.workers?.params?.children;
+                assert.ok(Array.isArray(children) && children.length >= 2, `${m.dir}/${name}: upgraded workers missing`);
+                totalPresets++;
+            }
+        }
+    } finally {
+        console.log = origLog;
+        console.warn = origWarn;
+    }
+    assert.ok(totalPresets >= 80, `Expected >= 80 verified SymSim presets, got ${totalPresets}`);
+    console.log(`  verified ${totalPresets} presets across ${manifests.length} manifests`);
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  4. Shared Bootstrap (symsimUI & symsimUIOptions) Across All 5 UI Modes
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    globalThis.window.location.search = '';
+    assert.equal(symsimUI(), StudioUI, 'default UI is StudioUI');
+    assert.equal(symsimUI('simple'), SimpleUI, 'defaultUI="simple" resolves to SimpleUI');
+
+    globalThis.window.location.search = '?ui=classic';
+    assert.equal(symsimUI(), ClassicUI);
+
+    globalThis.window.location.search = '?ui=workspace';
+    assert.equal(symsimUI(), WorkspaceUI);
+
+    globalThis.window.location.search = '?ui=simple';
+    assert.equal(symsimUI(), SimpleUI);
+
+    globalThis.window.location.search = '?ui=bare';
+    const bare = symsimUI();
+    assert.ok(bare && typeof bare.create === 'function' && bare !== SimpleUI, '?ui=bare returns BareUI wrapper');
+
+    globalThis.window.location.search = '';
+    const opts = symsimUIOptions({}, { diagramLabel: 'F–k Diagram' });
+    assert.deepEqual(opts.tools, ['move', 'patternTransform', 'symmetry', 'draw', 'pick']);
+    assert.equal(opts.defaultTab, 'simulation');
+    assert.equal(opts.visualizationWindow, true);
+    assert.equal(opts.symmetryWindow, true);
+    assert.equal(opts.transformsWindow, true);
+    assert.ok(opts.panels.includes(DataPlotPanel));
+    assert.equal(typeof opts.patternPanel, 'function');
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  5. Shader Pruning & gs_uniformUV Sanity Checks
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    const gsShaders = readdirSync(join(ROOT, 'apps/symsim/gray_scott/js/shaders')).sort();
+    assert.deepEqual(gsShaders, ['grayScottShader.glsl.mjs', 'gsNoise1Shader.glsl.mjs', 'modules.js']);
+
+    const glShaders = readdirSync(join(ROOT, 'apps/symsim/ginzburg_landau/js/shaders')).sort();
+    assert.deepEqual(glShaders, ['gl_reset.glsl.mjs', 'gl_step.glsl.mjs', 'gl_utils.glsl.mjs', 'modules.js']);
+
+    assert.equal(existsSync(join(ROOT, 'apps/symsim/gray_scott/js/presets_wp_inc.js')), false);
+
+    // Trivial equilibrium when k >= (sqrt(F) - 2F) / 2
+    assert.deepEqual(gs_uniformUV(0.01, 0.08), [1.0, 0.0]);
+    // Non-trivial equilibrium in active Gray-Scott regime
+    const [u, v] = gs_uniformUV(0.062, 0.0609);
+    assert.ok(u > 0 && u < 1 && v > 0 && v < 1, `Expected non-trivial (U*, V*), got (${u}, ${v})`);
+}
+
+console.log('tests/symsim/app_catalog_and_presets.mjs: ALL PASSED');

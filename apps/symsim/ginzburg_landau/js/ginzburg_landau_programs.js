@@ -1,12 +1,11 @@
 /**
  * ginzburg_landau_programs.js
  *
- * GPU shader program definitions for the Ginzburg-Landau simulation.
- * Follows the same pattern as gray_scott_programs.js / sympix_programs.js.
+ * GPU shader program definitions for the Ginzburg-Landau simulation workers.
  *
  * Exports:
  *   GL_programs  — programBuilder result; call GL_programs.getProgram(gl, name)
- *   gsFragments  — full fragment list for initFragments() in GinzburgLandauSimulation.init()
+ *   gsFragments  — fragment list for initFragments() in Ginzburg-Landau workers
  */
 
 import {
@@ -17,22 +16,13 @@ import {
 
 // ── Fragment references ───────────────────────────────────────────────────────
 
-const fragGL_utils      = { obj: GLF, id: 'GL_utils' };
-const fragGL_reset      = { obj: GLF, id: 'GL_reset' };
-const fragGL_step       = { obj: GLF, id: 'GL_step' };
-const fragGL_render_inc = { obj: GLF, id: 'render_inc' };
-const fragGL_hist_vp    = { obj: GLF, id: 'hist_vp' };
-const fragGL_hist_fp    = { obj: GLF, id: 'hist_fp' };
-const fragGL_render_fp  = { obj: GLF, id: 'render_fp' };
+const fragGL_utils = { obj: GLF, id: 'GL_utils' };
+const fragGL_reset = { obj: GLF, id: 'GL_reset' };
+const fragGL_step  = { obj: GLF, id: 'GL_step' };
 
 const fragBaseVertex       = { obj: SF, id: 'canvasVertexShader' };
-const fragColormap         = { obj: SF, id: 'colormap' };
-const fragComplex          = { obj: SF, id: 'complex' };
 const fragSimplexNoise     = { obj: SF, id: 'simplexNoise' };
-const fragSdf2d            = { obj: SF, id: 'sdf2d' };
 const fragUtils            = { obj: SF, id: 'utils' };
-const fragDrawDot          = { obj: SF, id: 'drawDotShader' };
-const fragDrawSegment      = { obj: SF, id: 'drawSegmentShader' };
 const fragIsplane          = { obj: SF, id: 'isplane' };
 const fragInversiveSampler = { obj: SF, id: 'inversiveSampler' };
 const fragSymSampler       = { obj: SF, id: 'symSamplerShader' };
@@ -44,18 +34,9 @@ export const gsFragments = [
     fragGL_utils,
     fragGL_reset,
     fragGL_step,
-    fragGL_render_inc,
-    fragGL_hist_vp,
-    fragGL_hist_fp,
-    fragGL_render_fp,
-
     fragBaseVertex,
-    fragColormap,
-    fragComplex,
     fragSimplexNoise,
-    fragSdf2d,
     fragUtils,
-    fragDrawDot,
     fragIsplane,
     fragInversiveSampler,
     fragSymSampler,

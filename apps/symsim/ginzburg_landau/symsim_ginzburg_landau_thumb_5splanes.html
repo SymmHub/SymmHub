@@ -1,41 +1,37 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
     <head>
         <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <meta http-equiv="Cache-Control" content="no-cache">
-        <link rel="icon" type="image/x-icon" href="./css/icon_gl.svg">
-        <title>Ginzburg-Landau 5 splanes</title>
-        <meta name="description" content="Ginzburg-Landau Simulation Wallpaper Symmetry">
-        <link rel="stylesheet" href="css/thumbnails.css"/>
-        <link rel="stylesheet" href="css/index.css"/>
+        <link rel="icon" type="image/svg+xml" href="./css/icon_gl.svg">
+        <title>Ginzburg-Landau 5 Splanes Presets</title>
+        <meta name="description" content="Ginzburg-Landau PDE presets with 5-generator Kleinian symmetry">
+        <link rel="stylesheet" href="./css/thumbnails.css"/>
+        <link rel="stylesheet" href="./css/index.css"/>
     </head>
-    <body>   
-    <header>
-        <h1>Ginzburg-Landau 5 splanes</h1>
-    </header>
-    <div class="container">
-        <div id='thumbnails'>
+    <body>
+        <header>
+            <h1>Ginzburg-Landau Simulation with 5-Generator Kleinian Symmetry</h1>
+        </header>
+        <div class="container">
+            <div id="thumbnails"></div>
         </div>
-    </div>
-    <footer>
-    <a href='./index.html'>Ginzburg-Landau</a>
-    <a href='../index.html'>SymSim</a>
-    <a href='../../../index.html'>SymmHub</a>
-    </footer>
-</body>
+        <footer>
+            <a href="./index.html">Ginzburg-Landau</a>
+            <a href="../index.html">SymSim</a>
+            <a href="../../../index.html">SymmHub</a>
+        </footer>
+        <script type="module">
+            import { appendThumbnails } from './js/appendThumbnails.js';
+            import { presets } from './js/presets_5splanes.js';
 
-<script type='module'>
-    import {
-        appendThumbnails
-    } from './js/appendThumbnails.js';
-    import {
-        presets 
-    } from './js/presets_5splanes.js';
-    
-     let list = document.getElementById('thumbnails');
-     let appPage = 'symsim_ginzburg_landau_5splanes.html';
-     let presetsFolder = 'presets/5splanes/';
-     appendThumbnails(list, appPage, presetsFolder, presets);
-     
-    </script>              
+            appendThumbnails(
+                document.getElementById('thumbnails'),
+                'symsim_ginzburg_landau_5splanes.html',
+                'presets/5splanes/',
+                presets
+            );
+        </script>
+    </body>
 </html>

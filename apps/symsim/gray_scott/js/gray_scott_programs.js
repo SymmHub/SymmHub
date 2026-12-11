@@ -6,7 +6,7 @@
  *
  * Exports:
  *   GS_programs  — programBuilder result; call GS_programs.getProgram(gl, name)
- *   gsFragments  — full fragment list for initFragments() in GrayScottSimulation.init()
+ *   gsFragments  — fragment list for initFragments() in Gray-Scott workers
  */
 
 import {
