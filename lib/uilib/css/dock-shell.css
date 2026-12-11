@@ -960,6 +960,22 @@
   border-color: var(--accent-hover);
 }
 
+.studio-panel-btn--active {
+  background: var(--bg-active);
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.studio-panel-btn--active:hover {
+  background: var(--bg-active);
+  border-color: var(--accent-hover);
+}
+
+.studio-panel-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
 .studio-panel-hint {
   width: 100%;
   font-size: 11px;

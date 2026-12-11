@@ -3,12 +3,9 @@ export {
 }
 from './shaders/modules.js';
 
-let LIBPATH='../../../../lib';
-
 export {
     ShaderFragments
 }
-//from '../../../../lib/shaders/modules.js';
 from '../../../../lib/shaders/shaders.js';
 
 export {
@@ -51,10 +48,12 @@ export {
     PlaneNavigator,
     SymRenderer,
     ClassicUI,
+    WorkspaceUI,
     StudioUI,
     SimpleUI,
     pickUI,
     DataPlotPanel,
+    createPipelinePanel,
     buildProgramsCached,
     programBuilder,
     initFragments,
@@ -91,7 +90,10 @@ export {
     ParamFloat,
     ParamGroup,
     ParamObj,
+    ParamString,
     ParamCustom,
+    ParamUiFolder,
+    ParamUiRow,
     createParamUI,
     getParamValues,
     ObjectFactory,
@@ -125,8 +127,8 @@ export {
 } from './GrayScottUpgradeData.js';
 
 export {
-    createSimControlPanel,
-} from './SimControlPanel.js';
+    startSymSim,
+} from '../../js/modules.js';
 
 export {
     runGrayScott,

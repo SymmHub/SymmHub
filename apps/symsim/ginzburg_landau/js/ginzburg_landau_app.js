@@ -10,15 +10,6 @@
  */
 
 import {
-    SymRenderer,
-    ClassicUI,
-    StudioUI,
-    SimpleUI,
-    pickUI,
-    DataPlotPanel,
-    makeSamplesArray,
-    InversiveNavigator,
-    GroupMakerFactory,
     ObjectFactory,
     makePipelineManagerCreator,
     SymmetrizationWorker,
@@ -26,12 +17,12 @@ import {
     GinzburgLandauWorker,
     GinzburgLandauInitializer,
     GinzburgLandauUpgradeData,
-    createSimControlPanel,
+    startSymSim,
 } from './modules.js';
 
 // ── Worker factory (shared across all variants) ────────────────────────────────
 
-function makeGLWorkerFactory(getGLCtx, getBuffer, getGroup, getChildren) {
+export function makeGLWorkerFactory(getGLCtx, getBuffer, getGroup, getChildren) {
 
     function make(Ctor) {
         return () => {
@@ -62,45 +53,39 @@ function makeGLWorkerFactory(getGLCtx, getBuffer, getGroup, getChildren) {
 //    presetsPath   {string}  — preset subfolder, e.g. 'presets/klm/'
 //    groupName     {string}  — GroupMakerFactory defaultName, e.g. 'KLM'
 //    gridSize      {number}  — simulation grid size (default: 512)
+//    defaultUI     {string}  — default UI mode (default: 'studio')
 //    rendererOpts  {object}  — extra options forwarded to SymRenderer (optional)
 //
-export function runGinzburgLandau({ presets, presetsPath, groupName, gridSize = 512, rendererOpts = {} }) {
+export function runGinzburgLandau({ presets, presetsPath, groupName, gridSize = 512, defaultUI = 'studio', rendererOpts = {} }) {
 
     try {
 
         const creator = makePipelineManagerCreator({
             gridSize,
             workerFactory: makeGLWorkerFactory,
-            defaultWorkers: [
-                GinzburgLandauInitializer(),
-                GinzburgLandauWorker(),
-                SymmetrizationWorker(),
+            defaultWorkers: (factory) => [
+                factory.getObject('GinzburgLandauInitializer'),
+                factory.getObject('GinzburgLandauWorker'),
+                factory.getObject('SymmetrizationWorker'),
             ],
         });
 
-        const ss = SymRenderer({
-            // docked StudioUI by default; ?ui=classic and ?ui=simple remain available
-            ui:                pickUI({ studio: StudioUI, classic: ClassicUI, simple: SimpleUI }, 'studio'),
-            uiOptions:         {
-                tools:               ['move', 'patternTransform', 'symmetry', 'draw', 'pick'],
-                startTool:           'move',
-                visualizationWindow: true,
-                symmetryWindow:      true,
-                transformsWindow:    true,
-                patternPanel:        createSimControlPanel,
-                leaveOut:            ['pattern'],
-                defaultTab:          'simulation',
-                panels:              [DataPlotPanel],
+        startSymSim({
+            patternCreator: creator,
+            presets,
+            presetsPath,
+            groupName,
+            dataUpgrader:   GinzburgLandauUpgradeData,
+            defaultUI,
+            panelOptions:   {
+                id:           'simulation',
+                label:        'Simulation',
+                title:        'Ginzburg-Landau PDE pipeline, \u03B1\u2013\u03B2 phase diagram, and colormap tools',
+                diagramLabel: '\u03B1\u2013\u03B2 Diagram',
+                diagramTitle: 'Open or hide the Ginzburg-Landau interactive \u03B1 vs \u03B2 phase-space map',
             },
-            patternCreator:    creator,
-            samples:           makeSamplesArray(presets, presetsPath),
-            groupMakerFactory: GroupMakerFactory({ defaultName: groupName }),
-            navigator:         new InversiveNavigator(),
-            dataUpgrader:      GinzburgLandauUpgradeData,
-            ...rendererOpts,
+            rendererOpts,
         });
-
-        ss.run();
 
     } catch (err) {
         console.error('ginzburg_landau error:', err);

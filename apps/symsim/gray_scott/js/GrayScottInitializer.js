@@ -3,33 +3,31 @@
  *
  * ProcessingWorker: fills the shared DoubleFBO with initial Gray-Scott data.
  *
- * Supports four init types (matching the old GrayScottSimulation):
+ * Supports four init types:
  *   'clear uniform' — fills with the stable uniform solution UV for (feedCoeff, killCoeff)
  *   'clear 10'      — fills with [1, 0, 0, 1] (U=1, V=0)
  *   'noise'         — simplex noise via the gsNoise1 shader
  *   'sym noise'     — symmetrised noise via the symNoise shader (requires setGroup())
  *
- * process(buffer, time) is a no-op — this worker only runs via
- * initialize(buffer), called by PipelineManager.initSimulation().
- *
- * Interface:
- *   init(glCtx)
- *   initialize(buffer)      — fills buffer according to initType
- *   process(buffer, time)   — no-op
- *   setGroup(group)         — provides the current symmetry group for sym noise
- *   getParams()
- *   getName() / getClassName()
+ * By default (syncFeedKill: true), reads live (Feed, Kill) from the active
+ * GrayScottWorker in the pipeline so Init always matches the current PDE state.
  */
 
 import {
+    ParamBool,
     ParamChoice,
     ParamFloat,
     ParamInt,
     ParamGroup,
+    ParamString,
+    ParamUiFolder,
+    ParamUiRow,
     DataPacking,
     GroupUtils,
+    initFragments,
     gs_uniformUV,
     GS_programs,
+    gsFragments,
 } from './modules.js';
 
 const MYNAME = 'GrayScottInitializer';
@@ -46,14 +44,20 @@ const initTypeNames = [INIT_TYPE_UNIFORM, INIT_TYPE_CLEAR10, INIT_TYPE_NOISE, IN
 
 function GrayScottInitializer(options = {}) {
 
-    let mGLCtx  = null;
-    let mGroup  = null;
-    let mParams = null;
+    let mGLCtx      = null;
+    let mGroup      = null;
+    let mParams     = null;
+    let mOnChange   = options.onChange || null;
+    let mOnIdChange = null;
+    let mGetFeedKill = options.getFeedKill || null;
+    const mIdRef    = { id: options.id ?? 'GS initialization' };
 
     const mConfig = {
-        initType:  options.initType  ?? INIT_TYPE_NOISE,
-        feedCoeff: options.feedCoeff ?? 0.062,
-        killCoeff: options.killCoeff ?? 0.0609,
+        enabled:      options.enabled      ?? true,
+        initType:     options.initType     ?? INIT_TYPE_NOISE,
+        syncFeedKill: options.syncFeedKill ?? true,
+        feedCoeff:    options.feedCoeff    ?? 0.062,
+        killCoeff:    options.killCoeff    ?? 0.0609,
         noiseParams: {
             noiseCell:           options.noiseCell           ?? 0.2,
             noiseFactor:         options.noiseFactor         ?? 0.3,
@@ -68,13 +72,37 @@ function GrayScottInitializer(options = {}) {
         },
     };
 
+    function notifyChange() {
+        if (mOnChange) mOnChange();
+    }
+
+    function effectiveFeedKill() {
+        if (mConfig.syncFeedKill && typeof mGetFeedKill === 'function') {
+            const pair = mGetFeedKill();
+            if (Array.isArray(pair) && pair.length >= 2 && Number.isFinite(pair[0]) && Number.isFinite(pair[1])) {
+                return pair;
+            }
+        }
+        return [mConfig.feedCoeff, mConfig.killCoeff];
+    }
+
     // ── lifecycle ─────────────────────────────────────────────────────────────
 
     function init(glCtx) {
         if (DEBUG) console.log(`${MYNAME}.init()`);
         mGLCtx = glCtx;
-        // Trigger compilation of all GS programs (compileAll=true in programBuilder)
-        GS_programs.getProgram(glCtx.gl, 'gsNoise1');
+        initFragments(gsFragments);
+    }
+
+    function getRequiredPrograms(ctx = {}) {
+        if (!mConfig.enabled || !ctx.needsInit) return [];
+        if (mConfig.initType === INIT_TYPE_SYM_NOISE && mGroup) {
+            return [{ builder: GS_programs, name: 'symNoise', label: 'Symmetrized Noise', weight: 1, expectedMs: 140 }];
+        }
+        if (mConfig.initType === INIT_TYPE_NOISE || mConfig.initType === INIT_TYPE_SYM_NOISE) {
+            return [{ builder: GS_programs, name: 'gsNoise1', label: 'Gray-Scott Noise', weight: 1, expectedMs: 120 }];
+        }
+        return [];
     }
 
     function setGroup(group) {
@@ -84,7 +112,7 @@ function GrayScottInitializer(options = {}) {
     // ── initialisation ────────────────────────────────────────────────────────
 
     function initialize(buffer) {
-        if (!mGLCtx) return;
+        if (!mConfig.enabled || !mGLCtx) return;
         if (DEBUG) console.log(`${MYNAME}.initialize() initType:`, mConfig.initType);
 
         switch (mConfig.initType) {
@@ -116,7 +144,8 @@ function GrayScottInitializer(options = {}) {
 
     /** Fill with the stable uniform (U, V) solution for (feedCoeff, killCoeff). */
     function _clearUniform(buffer) {
-        const uv = gs_uniformUV(mConfig.feedCoeff, mConfig.killCoeff);
+        const [feed, kill] = effectiveFeedKill();
+        const uv = gs_uniformUV(feed, kill);
         _clearBuffer(buffer, [uv[0], uv[1], 0, 1]);
     }
 
@@ -125,7 +154,7 @@ function GrayScottInitializer(options = {}) {
         const gl      = mGLCtx.gl;
         const program = GS_programs.getProgram(gl, 'gsNoise1');
         const n       = mConfig.noiseParams;
-        const c       = mConfig;
+        const [feed, kill] = effectiveFeedKill();
 
         gl.disable(gl.BLEND);
         gl.viewport(0, 0, buffer.width, buffer.height);
@@ -138,8 +167,8 @@ function GrayScottInitializer(options = {}) {
         });
 
         program.setUniforms({
-            killCoeff:   c.killCoeff,
-            feedCoeff:   c.feedCoeff,
+            killCoeff:   kill,
+            feedCoeff:   feed,
             NoiseCell:   n.noiseCell,
             NoiseFactor: n.noiseFactor,
             NoiseCenter: [n.noiseX, n.noiseY],
@@ -154,8 +183,8 @@ function GrayScottInitializer(options = {}) {
         const gl      = mGLCtx.gl;
         const program = GS_programs.getProgram(gl, 'symNoise');
         const n       = mConfig.noiseParams;
-        const c       = mConfig;
         const group   = mGroup;
+        const [feed, kill] = effectiveFeedKill();
 
         const gens  = group.getReverseITransforms();
         const trans = GroupUtils.makeTransforms(gens, { maxWordLength: n.noiseCrownWordCount });
@@ -170,11 +199,11 @@ function GrayScottInitializer(options = {}) {
             u_rotation: 0, u_center: [0, 0],
         });
 
-        const fd                = group.getFundDomain();
-        const crownDataSampler  = DataPacking.createGroupDataSampler(gl);
+        const fd               = group.getFundDomain();
+        const crownDataSampler = DataPacking.createGroupDataSampler(gl);
         DataPacking.packGroupToSampler(gl, crownDataSampler, { s: fd, t: trans });
 
-        const uv = gs_uniformUV(c.feedCoeff, c.killCoeff);
+        const uv = gs_uniformUV(feed, kill);
 
         program.setUniforms({
             GroupData:      crownDataSampler,
@@ -187,7 +216,7 @@ function GrayScottInitializer(options = {}) {
             uBaseColor:     [uv[0], uv[1], 0, 0],
         });
 
-        // Blit twice to initialise both FBO sides (matching old GrayScottSimulation)
+        // Blit twice to initialise both FBO sides
         program.blit(buffer.write);
         buffer.swap();
         program.blit(buffer.write);
@@ -202,23 +231,27 @@ function GrayScottInitializer(options = {}) {
     function makeParams() {
         const c = mConfig;
         const n = c.noiseParams;
+        const oc = notifyChange;
         return {
-            initType:  ParamChoice({ obj: c, key: 'initType',  choice: initTypeNames, name: 'init type' }),
-            feedCoeff: ParamFloat({  obj: c, key: 'feedCoeff', min: -0.1, max: 1.0, step: 0.0000001, name: 'Feed' }),
-            killCoeff: ParamFloat({  obj: c, key: 'killCoeff', min: -0.1, max: 1.0, step: 0.0000001, name: 'Kill' }),
+            id:           ParamString({ obj: mIdRef, key: 'id', name: 'id', onChange: () => { if (mOnIdChange) mOnIdChange(); oc(); } }),
+            enabled:      ParamBool({   obj: c, key: 'enabled',      name: 'enabled',       onChange: oc }),
+            initType:     ParamChoice({ obj: c, key: 'initType',     choice: initTypeNames, name: 'init type', onChange: oc }),
+            syncFeedKill: ParamBool({   obj: c, key: 'syncFeedKill', name: 'use sim F, k',  onChange: oc }),
+            feedCoeff:    ParamFloat({  obj: c, key: 'feedCoeff',    min: -0.1, max: 1.0, step: 0.0000001, name: 'override F', onChange: oc }),
+            killCoeff:    ParamFloat({  obj: c, key: 'killCoeff',    min: -0.1, max: 1.0, step: 0.0000001, name: 'override k', onChange: oc }),
             noiseParams: ParamGroup({
                 name: 'noise params',
                 params: {
-                    noiseCell:           ParamFloat({ obj: n, key: 'noiseCell',           min: 0, max: 1,   step: 0.00001, name: 'noise cell'     }),
-                    noiseFactor:         ParamFloat({ obj: n, key: 'noiseFactor',         min: -1, max: 1,  step: 0.00001, name: 'noise factor'   }),
-                    lineThickness:       ParamFloat({ obj: n, key: 'lineThickness',       min: 0, max: 1,   step: 0.00001, name: 'line thickness'  }),
-                    noiseX:              ParamFloat({ obj: n, key: 'noiseX',              min: -10, max: 10, step: 0.00001, name: 'noise x'        }),
-                    noiseY:              ParamFloat({ obj: n, key: 'noiseY',              min: -10, max: 10, step: 0.00001, name: 'noise y'        }),
-                    noiseCapSizeX:       ParamFloat({ obj: n, key: 'noiseCapSizeX',       min: 0, max: 10,  step: 0.00001, name: 'cap size x'     }),
-                    noiseCapSizeY:       ParamFloat({ obj: n, key: 'noiseCapSizeY',       min: 0, max: 10,  step: 0.00001, name: 'cap size y'     }),
-                    noiseCapCenterX:     ParamFloat({ obj: n, key: 'noiseCapCenterX',     min: 0, max: 10,  step: 0.00001, name: 'cap center x'   }),
-                    noiseCapCenterY:     ParamFloat({ obj: n, key: 'noiseCapCenterY',     min: 0, max: 10,  step: 0.00001, name: 'cap center y'   }),
-                    noiseCrownWordCount: ParamInt({   obj: n, key: 'noiseCrownWordCount', min: 0, max: 10,               name: 'crown count'    }),
+                    noiseCell:           ParamFloat({ obj: n, key: 'noiseCell',           min: 0, max: 1,   step: 0.00001, name: 'noise cell',     onChange: oc }),
+                    noiseFactor:         ParamFloat({ obj: n, key: 'noiseFactor',         min: -1, max: 1,  step: 0.00001, name: 'noise factor',   onChange: oc }),
+                    lineThickness:       ParamFloat({ obj: n, key: 'lineThickness',       min: 0, max: 1,   step: 0.00001, name: 'line thickness', onChange: oc }),
+                    noiseX:              ParamFloat({ obj: n, key: 'noiseX',              min: -10, max: 10, step: 0.00001, name: 'noise x',       onChange: oc }),
+                    noiseY:              ParamFloat({ obj: n, key: 'noiseY',              min: -10, max: 10, step: 0.00001, name: 'noise y',       onChange: oc }),
+                    noiseCapSizeX:       ParamFloat({ obj: n, key: 'noiseCapSizeX',       min: 0, max: 10,  step: 0.00001, name: 'cap size x',     onChange: oc }),
+                    noiseCapSizeY:       ParamFloat({ obj: n, key: 'noiseCapSizeY',       min: 0, max: 10,  step: 0.00001, name: 'cap size y',     onChange: oc }),
+                    noiseCapCenterX:     ParamFloat({ obj: n, key: 'noiseCapCenterX',     min: 0, max: 10,  step: 0.00001, name: 'cap center x',   onChange: oc }),
+                    noiseCapCenterY:     ParamFloat({ obj: n, key: 'noiseCapCenterY',     min: 0, max: 10,  step: 0.00001, name: 'cap center y',   onChange: oc }),
+                    noiseCrownWordCount: ParamInt({   obj: n, key: 'noiseCrownWordCount', min: 0, max: 10,               name: 'crown count',      onChange: oc }),
                 },
             }),
         };
@@ -229,17 +262,40 @@ function GrayScottInitializer(options = {}) {
         return mParams;
     }
 
+    function getPanelParams() {
+        const p = getParams();
+        const fkFolder = ParamUiFolder({ name: 'override F / k', open: false });
+        const fkRow    = ParamUiRow({ name: 'F / k', tooltip: 'Manual Feed / Kill override (used when "use sim F, k" is off)' });
+        return {
+            initType:     p.initType,
+            syncFeedKill: p.syncFeedKill,
+            noiseParams:  p.noiseParams,
+            _fkFolder:    fkFolder,
+            _fkRow:       fkFolder.contain(fkRow),
+            feedCoeff:    fkFolder.contain(fkRow.contain(p.feedCoeff, { tooltip: 'Override Feed (F)' })),
+            killCoeff:    fkFolder.contain(fkRow.contain(p.killCoeff, { tooltip: 'Override Kill (k)' })),
+        };
+    }
+
     // ── public API ────────────────────────────────────────────────────────────
 
     return {
         init,
+        getRequiredPrograms,
         process,
         initialize,
         setGroup,
-        getId:        () => 'GS initialization',
-        getName:      () => 'GS initialization',
-        getClassName: () => MYNAME,
+        setGetFeedKill:    (fn) => { mGetFeedKill = fn; },
+        getEffectiveFeedKill: effectiveFeedKill,
+        getId:             () => mIdRef.id,
+        setId:             (id) => { mIdRef.id = id; },
+        setOnIdChange:     (fn) => { mOnIdChange = fn; },
+        setOnChange:       (fn) => { mOnChange = fn; },
+        getName:           () => mIdRef.id || 'GS initialization',
+        getClassName:      () => MYNAME,
         getParams,
+        getPanelParams,
+        get enabled()      { return !!mConfig.enabled; },
     };
 
 } // GrayScottInitializer

@@ -12,8 +12,10 @@
  *
  * Interface:
  *   init(glCtx)
+ *   getRequiredPrograms()  — async shader compilation specs
  *   process(buffer, time)  — runs gsSimulation shader stepsCount times
- *   getParams()
+ *   getParams() / getPanelParams()
+ *   getId() / setId() / setOnIdChange() / setOnChange()
  *   getName() / getClassName()
  */
 
@@ -23,12 +25,16 @@ import {
     ParamInt,
     ParamObj,
     ParamChoice,
+    ParamString,
+    ParamUiFolder,
+    ParamUiRow,
     createDataPlot,
+    initFragments,
     GS_programs,
+    gsFragments,
+    GrayScottPresets,
+    gs_uniformUV,
 } from './modules.js';
-
-import { GrayScottPresets } from './gray_scott_presets.js';
-
 
 const MYNAME  = 'GrayScottWorker';
 const DEBUG   = false;
@@ -38,8 +44,11 @@ const Presets = GrayScottPresets;
 
 function GrayScottWorker(options = {}) {
 
-    let mGLCtx  = null;
-    let mParams = null;
+    let mGLCtx      = null;
+    let mParams     = null;
+    let mOnChange   = options.onChange || null;
+    let mOnIdChange = null;
+    const mIdRef    = { id: options.id ?? 'GS simulation' };
 
     const mConfig = {
         enabled:      options.enabled      ?? true,
@@ -66,21 +75,37 @@ function GrayScottWorker(options = {}) {
         },
     };
 
+    function notifyChange() {
+        if (mOnChange) mOnChange();
+    }
+
     // ── presets plot (UI only — not serialised) ───────────────────────────────
     // Note: the plot axes are (x=kill, y=feed) matching the old simulation.
     // wpnt[0] = x (kill), wpnt[1] = y (feed) → setParamsFromPlot([feed, kill]).
 
-    const mPresetsPlot = makePresetsPlot();
+    const mPresetsPlot = (typeof document !== 'undefined') ? makePresetsPlot() : null;
 
     function makePresetsPlot() {
         return createDataPlot({
-            left:                2,
-            bottom:              2,
-            width:               30,
-            height:              40,
+            left:                5,
+            top:                 10,
+            width:               32,
+            height:              44,
             bounds:              Presets.getBounds(),
             plotType:            1,
-            eventHandler:        makePresetsHandler(),
+            pickMode:            true,
+            axisLabels:          { x: 'k', y: 'F', xDigits: 5, yDigits: 5, order: 'yx' },
+            getPresets:          () => Presets.sets.map(s => ({ x: s.kill, y: s.feed, name: s.name })),
+            getActiveLabel:      () => mConfig.preset,
+            onPick:              (wpnt, snappedPreset) => {
+                if (snappedPreset && Presets[snappedPreset.name]) {
+                    getParams().preset.setValue(snappedPreset.name);
+                } else {
+                    const feed = Math.max(0, Math.min(0.2, wpnt[1]));
+                    const kill = Math.max(0, Math.min(0.1, wpnt[0]));
+                    setParamsFromPlot([feed, kill]);
+                }
+            },
             backgroundImagePath: 'images/gs_map_2048_trans.png',
             plotName:            'Gray-Scott parameters',
             floating:            true,
@@ -88,24 +113,8 @@ function GrayScottWorker(options = {}) {
         });
     }
 
-    function makePresetsHandler() {
-        let mouseDown = false;
-
-        function handlePresetsEvent(evt) {
-            switch (evt.type) {
-            case 'mouseup':
-                mouseDown = false;
-                break;
-            case 'mousedown':
-                mouseDown = true;
-                if (evt.ctrlKey) setParamsFromPlot([evt.wpnt[1], evt.wpnt[0]]);
-                break;
-            case 'mousemove':
-                if (mouseDown && evt.ctrlKey) setParamsFromPlot([evt.wpnt[1], evt.wpnt[0]]);
-                break;
-            }
-        }
-        return { handleEvent: handlePresetsEvent };
+    function syncPlotMarker() {
+        if (mPresetsPlot) mPresetsPlot.setPlotData([mConfig.killCoeff, mConfig.feedCoeff], 1);
     }
 
     /** Set feed/kill from a [feed, kill] point; update the plot marker. */
@@ -113,12 +122,14 @@ function GrayScottWorker(options = {}) {
         const params = getParams();
         params.feedCoeff.setValue(pnt[0]);
         params.killCoeff.setValue(pnt[1]);
-        mPresetsPlot.setPlotData([pnt[1], pnt[0]], 1);
+        syncPlotMarker();
+        notifyChange();
     }
 
     /** Keep plot marker in sync when feed/kill are changed via sliders. */
     function onFeedKillChanged() {
-        mPresetsPlot.setPlotData([mConfig.killCoeff, mConfig.feedCoeff], 1);
+        syncPlotMarker();
+        notifyChange();
     }
 
     /** Apply feed/kill values from the selected named preset. */
@@ -126,6 +137,8 @@ function GrayScottWorker(options = {}) {
         const set = Presets[mConfig.preset];
         if (set?.feed != null && set?.kill != null) {
             setParamsFromPlot([set.feed, set.kill]);
+        } else {
+            notifyChange();
         }
     }
 
@@ -134,12 +147,23 @@ function GrayScottWorker(options = {}) {
     function init(glCtx) {
         if (DEBUG) console.log(`${MYNAME}.init()`);
         mGLCtx = glCtx;
+        initFragments(gsFragments);
 
-        // Trigger compilation of all GS shader programs
-        GS_programs.getProgram(glCtx.gl, 'gsSimulation');
+        if (mPresetsPlot) {
+            mPresetsPlot.setPlotData(Presets.getPlotData(), 0);
+            syncPlotMarker();
+        }
+    }
 
-        // Populate preset dots on the 2D parameter plot
-        mPresetsPlot.setPlotData(Presets.getPlotData(), 0);
+    function getRequiredPrograms() {
+        if (!mConfig.enabled) return [];
+        return [{
+            builder:    GS_programs,
+            name:       'gsSimulation',
+            label:      'Gray-Scott PDE',
+            weight:     1,
+            expectedMs: 180,
+        }];
     }
 
     // ── processing ────────────────────────────────────────────────────────────
@@ -150,7 +174,7 @@ function GrayScottWorker(options = {}) {
      * @param {number}    time   — unused (kept for interface conformance)
      */
     function process(buffer, time) {
-        if (!mConfig.enabled) return;
+        if (!mConfig.enabled || !mGLCtx) return;
 
         const gl      = mGLCtx.gl;
         const program = GS_programs.getProgram(gl, 'gsSimulation');
@@ -198,29 +222,26 @@ function GrayScottWorker(options = {}) {
 
     function makeParams() {
         const c = mConfig;
-        return {
-            // ── enabled toggle ─────────────────────────────────────────────────
-            enabled:      ParamBool({  obj: mConfig, key: 'enabled',                                        name: 'enabled'       }),
-
-            // ── preset selector ────────────────────────────────────────────────
-            preset:       ParamChoice({ obj: mConfig, key: 'preset', choice: Presets.names, name: 'preset', onChange: onPresetChanged }),
-
-            // ── 2D parameter plot (UI only — not serialised to JSON) ──────────
-            presetsPlot:  ParamObj({   name: 'presets',     obj: mPresetsPlot, serializable: false }),
-
-            // ── simulation parameters ─────────────────────────────────────────
-            feedCoeff:    ParamFloat({ obj: c, key: 'feedCoeff',    min: -0.1, max: 1.0, step: 0.0000001, name: 'Feed',         onChange: onFeedKillChanged }),
-            killCoeff:    ParamFloat({ obj: c, key: 'killCoeff',    min: -0.1, max: 1.0, step: 0.0000001, name: 'Kill',         onChange: onFeedKillChanged }),
-            feedGradient: ParamFloat({ obj: c, key: 'feedGradient', step: 0.0000001,                      name: 'feed grad'     }),
-            killGradient: ParamFloat({ obj: c, key: 'killGradient', step: 0.0000001,                      name: 'kill grad'     }),
-            stepsCount:   ParamInt({   obj: c, key: 'stepsCount',   min: 1, max: 10000,                   name: 'steps/frame'   }),
-            deltaT:       ParamFloat({ obj: c, key: 'deltaT',                                             name: 'time step'     }),
-            DiffR:        ParamFloat({ obj: c, key: 'DiffR',                                              name: 'DiffR'         }),
-            DiffG:        ParamFloat({ obj: c, key: 'DiffG',                                              name: 'DiffG'         }),
-            useHMetric:   ParamBool({  obj: c, key: 'useHMetric',                                         name: 'use H-metric'  }),
-            HMetricScale: ParamFloat({ obj: c, key: 'HMetricScale',                                       name: 'H-scale'       }),
-            useLaplas9:   ParamBool({  obj: c, key: 'useLaplas9',                                         name: 'Laplacian 9'   }),
+        const params = {
+            id:           ParamString({ obj: mIdRef, key: 'id', name: 'id', onChange: () => { if (mOnIdChange) mOnIdChange(); notifyChange(); } }),
+            enabled:      ParamBool({   obj: c, key: 'enabled', name: 'enabled', onChange: notifyChange }),
+            preset:       ParamChoice({ obj: c, key: 'preset', choice: Presets.names, name: 'preset', onChange: onPresetChanged }),
+            feedCoeff:    ParamFloat({  obj: c, key: 'feedCoeff',    min: -0.1, max: 1.0, step: 0.0000001, name: 'Feed (F)',    onChange: onFeedKillChanged }),
+            killCoeff:    ParamFloat({  obj: c, key: 'killCoeff',    min: -0.1, max: 1.0, step: 0.0000001, name: 'Kill (k)',    onChange: onFeedKillChanged }),
+            feedGradient: ParamFloat({  obj: c, key: 'feedGradient', step: 0.0000001,                      name: 'feed grad',   onChange: notifyChange }),
+            killGradient: ParamFloat({  obj: c, key: 'killGradient', step: 0.0000001,                      name: 'kill grad',   onChange: notifyChange }),
+            stepsCount:   ParamInt({    obj: c, key: 'stepsCount',   min: 1, max: 10000,                   name: 'steps/pass',  onChange: notifyChange }),
+            deltaT:       ParamFloat({  obj: c, key: 'deltaT',       min: 0.001, max: 4.0, step: 0.01,     name: 'time step',   onChange: notifyChange }),
+            DiffR:        ParamFloat({  obj: c, key: 'DiffR',        min: 0, max: 2, step: 0.001,          name: 'Diff U',      onChange: notifyChange }),
+            DiffG:        ParamFloat({  obj: c, key: 'DiffG',        min: 0, max: 2, step: 0.001,          name: 'Diff V',      onChange: notifyChange }),
+            useHMetric:   ParamBool({   obj: c, key: 'useHMetric',                                         name: 'use H-metric', onChange: notifyChange }),
+            HMetricScale: ParamFloat({  obj: c, key: 'HMetricScale', min: 0.01, max: 10, step: 0.01,       name: 'H-scale',     onChange: notifyChange }),
+            useLaplas9:   ParamBool({   obj: c, key: 'useLaplas9',                                         name: '9-pt Laplacian', onChange: notifyChange }),
         };
+        if (mPresetsPlot) {
+            params.presetsPlot = ParamObj({ name: 'presets', obj: mPresetsPlot, serializable: false });
+        }
+        return params;
     }
 
     function getParams() {
@@ -228,15 +249,70 @@ function GrayScottWorker(options = {}) {
         return mParams;
     }
 
+    function getPanelParams() {
+        const p = getParams();
+        const advFolder = ParamUiFolder({ name: 'diffusion & metric', open: false });
+        const gradRow   = ParamUiRow({ name: 'grad', tooltip: 'Spatial Feed / Kill gradient' });
+        const diffRow   = ParamUiRow({ name: 'diff', tooltip: 'Diffusion rates (Diff U, Diff V)' });
+        const metricRow = ParamUiRow({ name: 'metric', tooltip: 'Hyperbolic metric & Laplacian stencil' });
+        return {
+            preset:     p.preset,
+            feedCoeff:  p.feedCoeff,
+            killCoeff:  p.killCoeff,
+            stepsCount: p.stepsCount,
+            _advFolder: advFolder,
+            deltaT:     advFolder.contain(p.deltaT),
+            _diffRow:   advFolder.contain(diffRow),
+            DiffR:      advFolder.contain(diffRow.contain(p.DiffR, { tooltip: 'Diffusion U (DiffR)' })),
+            DiffG:      advFolder.contain(diffRow.contain(p.DiffG, { tooltip: 'Diffusion V (DiffG)' })),
+            _gradRow:   advFolder.contain(gradRow),
+            feedGradient: advFolder.contain(gradRow.contain(p.feedGradient, { tooltip: 'Feed gradient' })),
+            killGradient: advFolder.contain(gradRow.contain(p.killGradient, { tooltip: 'Kill gradient' })),
+            _metricRow: advFolder.contain(metricRow),
+            useHMetric: advFolder.contain(metricRow.contain(p.useHMetric, { label: 'H-metric' })),
+            useLaplas9: advFolder.contain(metricRow.contain(p.useLaplas9, { label: '9-pt' })),
+            HMetricScale: advFolder.contain(p.HMetricScale),
+        };
+    }
+
+    function getBrushInfo() {
+        return {
+            channels: 2,
+            labels:   ['U', 'V'],
+            strengthLabel: 'Strength',
+            presets: [
+                { label: 'Seed (0.5, 0.25)',  values: [0.5, 0.25, 0, 1] },
+                { label: 'Clear (1, 0)',      values: [1.0, 0.0,  0, 1] },
+                { label: 'Active V (0, 0.5)', values: [0.0, 0.5,  0, 1] },
+                {
+                    label:  'Equilibrium (U*, V*)',
+                    values: () => {
+                        const [u, v] = gs_uniformUV(mConfig.feedCoeff, mConfig.killCoeff);
+                        return [Number(u.toFixed(4)), Number(v.toFixed(4)), 0, 1];
+                    },
+                },
+            ],
+        };
+    }
+
     // ── public API ────────────────────────────────────────────────────────────
 
     return {
         init,
-        getId:        () => 'GS simulation',
-        getName:      () => 'GS simulation',
-        getClassName: () => MYNAME,
+        getRequiredPrograms,
+        getId:          () => mIdRef.id,
+        setId:          (id) => { mIdRef.id = id; },
+        setOnIdChange:  (fn) => { mOnIdChange = fn; },
+        setOnChange:    (fn) => { mOnChange = fn; },
+        getName:        () => mIdRef.id || 'GS simulation',
+        getClassName:   () => MYNAME,
         getParams,
+        getPanelParams,
         getPresetsPlot: () => mPresetsPlot,
+        getFeedKill:    () => [mConfig.feedCoeff, mConfig.killCoeff],
+        getBrushInfo,
+        getStepsCount:  () => mConfig.stepsCount,
+        get enabled()   { return !!mConfig.enabled; },
         process,
     };
 

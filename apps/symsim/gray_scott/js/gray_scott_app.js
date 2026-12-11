@@ -4,22 +4,13 @@
  * Shared startup logic for all Gray-Scott app variants.
  * Each variant (klm, klmn, wp, wp_inv, simple) imports runGrayScott()
  * and passes only what differs: presets, preset path, group name,
- * and any extra SymRenderer options.
+ * and optional UI / renderer overrides.
  *
  * The PipelineManager pipeline (Initializer → Worker → Symmetrization)
  * and the worker factory are defined once here.
  */
 
 import {
-    SymRenderer,
-    ClassicUI,
-    StudioUI,
-    SimpleUI,
-    pickUI,
-    DataPlotPanel,
-    makeSamplesArray,
-    InversiveNavigator,
-    GroupMakerFactory,
     ObjectFactory,
     makePipelineManagerCreator,
     SymmetrizationWorker,
@@ -27,16 +18,22 @@ import {
     GrayScottWorker,
     GrayScottInitializer,
     GrayScottUpgradeData,
-    createSimControlPanel,
+    startSymSim,
 } from './modules.js';
 
 // ── Worker factory (shared across all variants) ────────────────────────────────
 
-function makeGSWorkerFactory(getGLCtx, getBuffer, getGroup, getChildren) {
+export function makeGSWorkerFactory(getGLCtx, getBuffer, getGroup, getChildren) {
 
-    function make(Ctor) {
+    function activeFeedKill() {
+        const children = getChildren ? getChildren() : [];
+        const sim = children.find(w => w && typeof w.getFeedKill === 'function');
+        return sim ? sim.getFeedKill() : null;
+    }
+
+    function make(Ctor, extraOpt = {}) {
         return () => {
-            const worker = Ctor();
+            const worker = Ctor(extraOpt);
             const ctx = getGLCtx();
             if (ctx) worker.init(ctx);
             const grp = getGroup();
@@ -48,10 +45,10 @@ function makeGSWorkerFactory(getGLCtx, getBuffer, getGroup, getChildren) {
     return ObjectFactory({
         defaultName: 'GrayScottWorker',
         infoArray: [
-            { name: 'GrayScottInitializer', label: 'GS initialization', creator: make(GrayScottInitializer) },
+            { name: 'GrayScottInitializer', label: 'GS initialization', creator: make(GrayScottInitializer, { getFeedKill: activeFeedKill }) },
             { name: 'GrayScottWorker',      label: 'GS simulation',     creator: make(GrayScottWorker)      },
-            { name: 'SymmetrizationWorker', label: 'Symmetrization',    creator: make(SymmetrizationWorker)  },
-            { name: 'MaskWorker',           label: 'Mask',              creator: make(MaskWorker)            },
+            { name: 'SymmetrizationWorker', label: 'Symmetrization',    creator: make(SymmetrizationWorker) },
+            { name: 'MaskWorker',           label: 'Mask',              creator: make(MaskWorker)           },
         ],
     });
 }
@@ -63,45 +60,39 @@ function makeGSWorkerFactory(getGLCtx, getBuffer, getGroup, getChildren) {
 //    presetsPath   {string}  — preset subfolder, e.g. 'presets/klm/'
 //    groupName     {string}  — GroupMakerFactory defaultName, e.g. 'KLM'
 //    gridSize      {number}  — simulation grid size (default: 512)
+//    defaultUI     {string}  — default UI mode (default: 'studio')
 //    rendererOpts  {object}  — extra options forwarded to SymRenderer (optional)
 //
-export function runGrayScott({ presets, presetsPath, groupName, gridSize = 512, rendererOpts = {} }) {
+export function runGrayScott({ presets, presetsPath, groupName, gridSize = 512, defaultUI = 'studio', rendererOpts = {} }) {
 
     try {
 
         const creator = makePipelineManagerCreator({
             gridSize,
             workerFactory: makeGSWorkerFactory,
-            defaultWorkers: [
-                GrayScottInitializer(),
-                GrayScottWorker(),
-                SymmetrizationWorker(),
+            defaultWorkers: (factory) => [
+                factory.getObject('GrayScottInitializer'),
+                factory.getObject('GrayScottWorker'),
+                factory.getObject('SymmetrizationWorker'),
             ],
         });
 
-        const ss = SymRenderer({
-            // docked StudioUI by default; ?ui=classic and ?ui=simple remain available
-            ui:                pickUI({ studio: StudioUI, classic: ClassicUI, simple: SimpleUI }, 'studio'),
-            uiOptions:         {
-                tools:               ['move', 'patternTransform', 'symmetry', 'draw', 'pick'],
-                startTool:           'move',
-                visualizationWindow: true,
-                symmetryWindow:      true,
-                transformsWindow:    true,
-                patternPanel:        createSimControlPanel,
-                leaveOut:            ['pattern'],
-                defaultTab:          'simulation',
-                panels:              [DataPlotPanel],
+        startSymSim({
+            patternCreator: creator,
+            presets,
+            presetsPath,
+            groupName,
+            dataUpgrader:   GrayScottUpgradeData,
+            defaultUI,
+            panelOptions:   {
+                id:           'simulation',
+                label:        'Simulation',
+                title:        'Gray-Scott PDE pipeline, F\u2013k phase diagram, and colormap tools',
+                diagramLabel: 'F\u2013k Diagram',
+                diagramTitle: 'Open or hide the Gray-Scott interactive Feed vs Kill phase-space map',
             },
-            patternCreator:    creator,
-            samples:           makeSamplesArray(presets, presetsPath),
-            groupMakerFactory: GroupMakerFactory({ defaultName: groupName }),
-            navigator:         new InversiveNavigator(),
-            dataUpgrader:      GrayScottUpgradeData,
-            ...rendererOpts,
+            rendererOpts,
         });
-
-        ss.run();
 
     } catch (err) {
         console.error('gray_scott error:', err);
