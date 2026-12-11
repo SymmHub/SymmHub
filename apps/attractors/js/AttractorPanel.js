@@ -902,13 +902,23 @@ export function createAttractorPanel(host) {
             `${formatBatchSizeShort(perf.batchSize)} \u00D7 ${perf.iterPerFrame}/f`,
             rateStr,
         ].filter(Boolean).join(' \u00B7 ');
-        perfPill.title = `${summary}${perf.engineReason ? ` (${perf.engineReason})` : ''} — click to switch mode or quality`;
+        const detailParts = [];
+        if (perf.engineReason) detailParts.push(perf.engineReason);
+        if (perf.useGPU && perf.lastGpuMs > 0) {
+            const rawStr = formatRate(perf.computePtsPerSec);
+            detailParts.push(`GPU ${perf.lastGpuMs.toFixed(2)} ms/f${rawStr ? ` (${rawStr} compute)` : ''}`);
+        } else if (!perf.useGPU && perf.lastCpuMs > 0) {
+            const rawStr = formatRate(perf.computePtsPerSec);
+            detailParts.push(`CPU ${perf.lastCpuMs.toFixed(1)} ms/f${rawStr ? ` (${rawStr} compute)` : ''}`);
+        }
+        const detailSuffix = detailParts.length ? ` (${detailParts.join(' · ')})` : '';
+        perfPill.title = `${summary}${detailSuffix} — click to switch mode or quality`;
 
         const iterFolderGui = gui && gui.__folders && gui.__folders['iterations & GPU'];
         const telEl = iterFolderGui && iterFolderGui.__ul && iterFolderGui.__ul.querySelector('.symchaos-perf-telemetry');
         if (telEl) {
             telEl.textContent = summary;
-            telEl.title = `${perf.engineLabel} (${perf.engineReason || perf.tier}) | target ${formatPoints(perf.targetPoints)}`;
+            telEl.title = `${perf.engineLabel}${detailSuffix} | target ${formatPoints(perf.targetPoints)}`;
         }
     }
 

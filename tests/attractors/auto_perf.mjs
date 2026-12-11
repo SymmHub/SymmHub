@@ -222,7 +222,7 @@ const SOFTWARE_ENV = {
     let fellBack = false;
     let mt = 1000;
     for (let i = 0; i < 8; i++) {
-        // 8,192 pts in 120 ms = ~68 pts/ms (< 150 threshold)
+        // 8,192 pts in 120 ms = ~68 pts/ms (< 150 threshold) and genuinely slow (> 40 ms)
         const fb = maskedCtrl.recordFrame({ batchesDone: 1, batchSize: 8192, cpuWorkMs: 120, now: mt });
         mt += 120;
         if (fb.shouldFallbackToCPU) { fellBack = true; break; }
@@ -235,6 +235,99 @@ const SOFTWARE_ENV = {
     maskedCtrl.resetProfile();
     const afterResetPlan = maskedCtrl.beginRun({ targetPoints: 10_000_000, now: mt + 600 });
     assert.equal(afterResetPlan.useGPU, true, 'resetProfile must clear GPU fallback');
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  3b. Regression Tests: No batchSize Death Spiral, GPU Timer on 30Hz,
+//      Throttled Ramp Guard, Legacy v1 Invalidation & Cross-Engine Isolation
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    // (a) Legacy v1 corrupted profile (tiny gpuPtsPerMs + false gpuSlowFallback) must be ignored
+    const legacyStore = makeStorage();
+    const caps = probeHardwareCapabilities(null, DISCRETE_GPU_ENV);
+    legacyStore.setItem('symchaos_perf_profile_v1', JSON.stringify({
+        version: 1,
+        signature: caps.signature,
+        gpuPtsPerMs: 1200,
+        gpuSlowFallback: true,
+    }));
+    const freshCtrl = createAutoPerfController({ env: DISCRETE_GPU_ENV, storage: legacyStore });
+    const freshPlan = freshCtrl.beginRun({ targetPoints: 10_000_000, now: 1000 });
+    assert.equal(freshPlan.useGPU, true, 'v1 corrupted gpuSlowFallback must be invalidated by PROFILE_VERSION=2');
+    assert.equal(freshPlan.batchSize, 131_072, 'v1 collapsed gpuPtsPerMs must not shrink batchSize');
+
+    // (b) Multi-restart VSync frames must NEVER shrink GPU batchSize (no death spiral)
+    let rt = 1000;
+    for (let run = 0; run < 6; run++) {
+        const p = freshCtrl.beginRun({ targetPoints: 10_000_000, now: rt });
+        assert.ok(p.batchSize >= 131_072, `run ${run}: batchSize must stay >= 131072, got ${p.batchSize}`);
+        for (let f = 0; f < 6; f++) {
+            freshCtrl.recordFrame({ batchesDone: 1, batchSize: p.batchSize, cpuWorkMs: 0.4, now: rt });
+            rt += 16.7;
+        }
+        rt += 500;
+    }
+
+    // (c) Fast GPU timer (EXT_disjoint_timer_query_webgl2) on a 30Hz (33.3 ms) display ramps UP
+    //     and promotes batchSize to 262,144 on the next run instead of crushing ipf to 1!
+    const gpuTimerStore = makeStorage();
+    const gpuTimerCtrl = createAutoPerfController({
+        env: { ...DISCRETE_GPU_ENV, timerQuery: true },
+        storage: gpuTimerStore,
+    });
+    const gp1 = gpuTimerCtrl.beginRun({ targetPoints: 10_000_000, now: 1000 });
+    assert.equal(gp1.batchSize, 131_072);
+    let gt = 1000;
+    // Frame 0 warmup
+    gpuTimerCtrl.recordFrame({ batchesDone: 1, batchSize: gp1.batchSize, cpuWorkMs: 0.2, now: gt });
+    gt += 33.3;
+    // Frame 1: 4 batches took only 1.2 ms GPU on RTX 5080, 33.3 ms VSync interval
+    gpuTimerCtrl.recordGpuTime({ gpuMs: 1.2, batchesDone: 4, batchSize: gp1.batchSize });
+    gpuTimerCtrl.recordFrame({ batchesDone: 4, batchSize: gp1.batchSize, cpuWorkMs: 0.2, now: gt });
+    const ipfAfterGpuTimer = gpuTimerCtrl.getNextFrameSteps({ remainingBatches: 70, now: gt + 33.3 });
+    assert.ok(ipfAfterGpuTimer > 4, `fast GPU timer on 30Hz VSync must ramp ipf above 4, got ${ipfAfterGpuTimer}`);
+
+    // Feed a few more fast GPU samples so profile persists and promotes batchSize -> 262,144
+    for (let i = 0; i < 4; i++) {
+        gt += 33.3;
+        gpuTimerCtrl.recordGpuTime({ gpuMs: 2.0, batchesDone: 8, batchSize: gp1.batchSize });
+        gpuTimerCtrl.recordFrame({ batchesDone: 8, batchSize: gp1.batchSize, cpuWorkMs: 0.2, now: gt });
+    }
+    const gp2 = gpuTimerCtrl.beginRun({ targetPoints: 10_000_000, now: gt + 200 });
+    assert.equal(gp2.batchSize, 262_144, 'verified fast GPU (>100M/s) should promote batchSize to 262,144');
+    assert.ok(gp2.startIpf >= 4, `fast GPU should start with high startIpf, got ${gp2.startIpf}`);
+
+    // (d) Throttled gesture frames must NOT secretly ramp mCurrentIpf up to maxIpf
+    const throttleCtrl = createAutoPerfController({ env: DISCRETE_GPU_ENV, storage: makeStorage() });
+    const tp = throttleCtrl.beginRun({ targetPoints: 10_000_000, now: 1000 });
+    const initialIpf = tp.startIpf;
+    let tt = 1000;
+    for (let i = 0; i < 10; i++) {
+        throttleCtrl.recordFrame({ batchesDone: 1, batchSize: tp.batchSize, cpuWorkMs: 0.2, now: tt, throttled: true });
+        tt += 16.6;
+    }
+    assert.equal(throttleCtrl.getNextFrameSteps({ remainingBatches: 50, isInteracting: false, now: tt + 500 }),
+        initialIpf, 'throttled 1-batch frames must not silently ramp mCurrentIpf');
+
+    // (e) Real 400 ms stall (> old 250 ms cap) must NOT be ignored — must step down immediately
+    const stallCtrl = createAutoPerfController({ env: DISCRETE_GPU_ENV, storage: makeStorage() });
+    const sp = stallCtrl.beginRun({ targetPoints: 10_000_000, now: 1000 });
+    stallCtrl.recordFrame({ batchesDone: 1, batchSize: sp.batchSize, cpuWorkMs: 0.5, now: 1000 });
+    stallCtrl.recordFrame({ batchesDone: 4, batchSize: sp.batchSize, cpuWorkMs: 1.0, now: 1400 }); // 400 ms stall!
+    assert.equal(stallCtrl.getNextFrameSteps({ remainingBatches: 50, now: 1416 }), 1,
+        '400 ms frame stall must be caught (not dropped by MAX_VALID_GAP_MS) and step down to 1');
+
+    // (f) Cross-engine isolation: switching Auto CPU64 -> Auto GPU resets per-run telemetry cleanly
+    const switchCtrl = createAutoPerfController({ env: DISCRETE_GPU_ENV, storage: makeStorage() });
+    switchCtrl.setMode(PERF_MODE_AUTO_CPU);
+    const cp = switchCtrl.beginRun({ targetPoints: 10_000_000, now: 1000 });
+    switchCtrl.recordFrame({ batchesDone: 1, batchSize: cp.batchSize, cpuWorkMs: 4.0, now: 1000 });
+    switchCtrl.recordFrame({ batchesDone: 2, batchSize: cp.batchSize, cpuWorkMs: 8.0, now: 1016.7 });
+    assert.ok(switchCtrl.getTelemetry().ptsPerSec > 0);
+    switchCtrl.setMode(PERF_MODE_AUTO);
+    const gpAfterCpu = switchCtrl.beginRun({ targetPoints: 10_000_000, now: 1200 });
+    assert.equal(gpAfterCpu.useGPU, true);
+    assert.equal(switchCtrl.getTelemetry().ptsPerSec, 0, 'switching CPU64 -> GPU must reset stale CPU ptsPerSec');
 }
 
 // ═════════════════════════════════════════════════════════════════════════════

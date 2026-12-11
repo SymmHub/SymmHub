@@ -40,6 +40,26 @@ export function IteratorGPU() {
         mGpuConfig.needRestart = true;
     }
 
+    function disposeFBO(gl, target) {
+        if (!gl || !target) return;
+        if (target.textures && gl.deleteTexture) {
+            for (const t of target.textures) {
+                if (t) gl.deleteTexture(t);
+            }
+        } else if (target.texture && gl.deleteTexture) {
+            gl.deleteTexture(target.texture);
+        }
+        if (target.fbo && gl.deleteFramebuffer) {
+            gl.deleteFramebuffer(target.fbo);
+        }
+    }
+
+    function disposeDoubleFBO(gl, dbl) {
+        if (!dbl) return;
+        disposeFBO(gl, dbl.read);
+        disposeFBO(gl, dbl.write);
+    }
+
     function initBuffers(gl) {
         const { oldData } = mGpuConfig;
         const { iterations } = mIterParams;
@@ -47,6 +67,8 @@ export function IteratorGPU() {
         if (DEBUG) console.log(`${MYNAME}.initBuffers() batchSize:`, iterations.batchSize, 'newWidth:', newWidth);
 
         if (newWidth !== mGpuConfig.pointDataWidth) {
+            disposeDoubleFBO(gl, mGpuConfig.pointsData);
+            disposeFBO(gl, mGpuConfig.initialData);
             mGpuConfig.pointsData = createDoubleFBO(gl, newWidth, newWidth, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST);
             mGpuConfig.initialData = createFBO(gl, newWidth, newWidth, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST);
             mGpuConfig.pointDataWidth = newWidth;
