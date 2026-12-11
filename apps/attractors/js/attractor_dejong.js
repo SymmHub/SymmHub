@@ -1,140 +1,151 @@
-
 import {
     ParamFloat,
-    ParamInt,
     ParamFunc,
     EventDispatcher,
     AttPrograms,
+    searchChaoticParams,
+    mutateAttractorParams,
 } from './modules.js';
 
 const MYNAME = 'deJongAttractor';
-
 const DEBUG = false;
 
+const paramNames = ['a', 'b', 'c', 'd'];
+const DEFAULTS = { a: 3.0, b: 1.25, c: 1.58, d: 1.72 };
+const FORMULA  = 'x\u2032 = sin(a\u00B7y) \u2212 cos(b\u00B7x),  y\u2032 = sin(c\u00B7x) \u2212 cos(d\u00B7y)';
 
-const paramNames = ['a','b', 'c', 'd'];
+function DeJongAttractor() {
 
-function DeJongAttractor(){
+    const mEventDispatcher = new EventDispatcher();
+    const mConfig = { ...DEFAULTS };
 
-    let mEventDispatcher = new EventDispatcher();
-
-    //const pcount = 100000;
-    const mConfig = {
-        a: 3.0, 
-        b: 1.25, 
-        c: 1.58, 
-        d: 1.72,
-    };
-    
     let mParams;
     let myself = null;
-        
+
     initialize();
-    
-    function initialize(){
-        if(DEBUG) console.log(`${MYNAME}.initialize()`);
+
+    function initialize() {
+        if (DEBUG) console.log(`${MYNAME}.initialize()`);
         mParams = makeParams(mConfig, onParamChanged);
     }
-    
-        
-    function onRandomParams(){
-       mConfig.a = 3*(2*Math.random()-1);
-       mConfig.b = 3*(2*Math.random()-1);
-       mConfig.c = 3*(2*Math.random()-1);
-       mConfig.d = 3*(2*Math.random()-1);
-       mParams.a.updateDisplay();
-       mParams.b.updateDisplay();
-       mParams.c.updateDisplay();
-       mParams.d.updateDisplay();
-       onParamChanged();
-       
-    }
-        
-    function makeParams(cfg, onc){
-        let params = {
-            a: ParamFloat({obj:cfg, key:'a', onChange: onc}),
-            b: ParamFloat({obj:cfg, key:'b', onChange: onc}),
-            c: ParamFloat({obj:cfg, key:'c', onChange: onc}),
-            d: ParamFloat({obj:cfg, key:'d', onChange: onc}),            
 
-            random:     ParamFunc({func: onRandomParams, name: 'Random!'}),
-        }
-        return params;
+    function updateDisplays() {
+        for (const k of paramNames) mParams[k].updateDisplay();
     }
-    
-    function getUniforms(){
-        let {a,b,c,d} = mConfig;        
+
+    function randomize(lockedSet) {
+        const changed = searchChaoticParams({
+            config: mConfig,
+            paramNames,
+            lockedSet,
+            cpuIteratePoint,
+            maxTries: 32,
+            propose: (unlocked) => {
+                for (const k of unlocked) {
+                    mConfig[k] = Math.round(3 * (2 * Math.random() - 1) * 10000) / 10000;
+                }
+            },
+        });
+        if (!changed) return false;
+        updateDisplays();
+        onParamChanged();
+        return true;
+    }
+
+    function mutate(strength = 0.08, lockedSet = null) {
+        const changed = mutateAttractorParams({
+            config: mConfig,
+            paramNames,
+            lockedSet,
+            strength,
+            bounds: [-5, 5],
+            cpuIteratePoint,
+        });
+        if (!changed) return false;
+        updateDisplays();
+        onParamChanged();
+        return true;
+    }
+
+    function resetDefaults() {
+        Object.assign(mConfig, DEFAULTS);
+        updateDisplays();
+        onParamChanged();
+    }
+
+    function onRandomParams() {
+        randomize();
+    }
+
+    function makeParams(cfg, onc) {
         return {
-            u_a: a,
-            u_b: b,
-            u_c: c,
-            u_d: d,            
+            a:      ParamFloat({ obj: cfg, key: 'a', min: -5, max: 5, step: 0.0001, onChange: onc }),
+            b:      ParamFloat({ obj: cfg, key: 'b', min: -5, max: 5, step: 0.0001, onChange: onc }),
+            c:      ParamFloat({ obj: cfg, key: 'c', min: -5, max: 5, step: 0.0001, onChange: onc }),
+            d:      ParamFloat({ obj: cfg, key: 'd', min: -5, max: 5, step: 0.0001, onChange: onc }),
+            random: ParamFunc({ func: onRandomParams, name: 'Random!' }),
         };
     }
-    function cpuIteratePoint(pnt0, pnt1){
-        
-        let {a,b,c,d} = mConfig;        
-        let x = pnt0.x;
-        let y = pnt0.y;     
-        
-        let x1 = Math.sin(a * y) - Math.cos(b * x);
-        let y1 = Math.sin(c * x) - Math.cos(d * y);
-        
-        pnt1.x = x1;
-        pnt1.y = y1;
-                
+
+    function getUniforms() {
+        const { a, b, c, d } = mConfig;
+        return { u_a: a, u_b: b, u_c: c, u_d: d };
     }
-        
-    function addEventListener( evtType, listener ){        
-        if(DEBUG)console.log(`${MYNAME}.addEventListener()`, evtType);
-        mEventDispatcher.addEventListener( evtType, listener );      
-    };
- 
-    function scheduleRepaint(){ 
+
+    function cpuIteratePoint(pnt0, pnt1) {
+        const { a, b, c, d } = mConfig;
+        const x = pnt0.x;
+        const y = pnt0.y;
+        pnt1.x = Math.sin(a * y) - Math.cos(b * x);
+        pnt1.y = Math.sin(c * x) - Math.cos(d * y);
+    }
+
+    function addEventListener(evtType, listener) {
+        if (DEBUG) console.log(`${MYNAME}.addEventListener()`, evtType);
+        mEventDispatcher.addEventListener(evtType, listener);
+    }
+
+    function informListeners() {
+        mEventDispatcher.dispatchEvent({ type: 'attractorChanged', target: myself });
+    }
+
+    function onParamChanged() {
+        if (DEBUG) console.log(`${MYNAME}.onParamChanged()`);
         informListeners();
     }
 
-    function informListeners(){
-
-        mEventDispatcher.dispatchEvent({type: 'attractorChanged', target: myself});
-      
-    }
-
-    function onParamChanged(){
-
-        if(DEBUG)console.log(`${MYNAME}.onParamChanged()`);
-        scheduleRepaint();
-        
-    }
- 
-    function setParamValues(values){        
-        for(let i =0; i < values.length; i++){
-            let pname = paramNames[i];
-            if(mParams[pname]){
+    function setParamValues(values) {
+        for (let i = 0; i < values.length; i++) {
+            const pname = paramNames[i];
+            if (mParams[pname]) {
                 mConfig[pname] = values[i];
-                mParams[pname].updateDisplay();            
+                mParams[pname].updateDisplay();
             }
-        }        
+        }
         onParamChanged();
     }
-    
-    function getIteratorProgram(gl){
+
+    function getIteratorProgram(gl) {
         return AttPrograms.getProgram(gl, 'iteratorDeJong');
     }
-    
+
     myself = {
-        getParams:          ()=>mParams,
-        getClassName:       ()=>MYNAME,
-        addEventListener:   addEventListener,
-        cpuIteratePoint:    cpuIteratePoint,
-        getUniforms:        getUniforms,
-        setParamValues:     setParamValues,
-        getIteratorProgram: getIteratorProgram,
-    }
+        getParams:          () => mParams,
+        getParamNames:      () => paramNames,
+        getFormula:         () => FORMULA,
+        getClassName:       () => MYNAME,
+        addEventListener,
+        cpuIteratePoint,
+        getUniforms,
+        setParamValues,
+        randomize,
+        mutate,
+        resetDefaults,
+        getIteratorProgram,
+    };
     return myself;
 }
 
-
 export {
-    DeJongAttractor
-}
+    DeJongAttractor,
+};

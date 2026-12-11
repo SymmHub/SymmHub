@@ -1,54 +1,56 @@
-
-
 export {
-    ParamFloat, 
+    ParamFloat,
     ParamFunc,
-    ParamInt, 
+    ParamInt,
     ParamBool,
     ParamObj,
     ParamGroup,
     ParamChoice,
+    ParamUiFolder,
+    ParamUiRow,
+    UndoStack,
+    createParamValueUndo,
+    getParamValues,
     setParamValues,
     getParam,
     getHashParams,
     ObjectFactory,
     createParamUI,
     createInternalWindow,
+    showPopupMenu,
 } from '../../../lib/uilib/uilib.js';
 
 export {
     iPoint,
     TORADIANS,
-    
     cDiv,
-    cMul, 
+    cMul,
     cSub,
     cAdd,
     cPolar,
-    cAbs, 
-    cAbs2, 
+    cAbs,
+    cAbs2,
     cArg,
     cLog,
     cExp,
-    cPow, 
-    conj,    
+    cPow,
+    conj,
     mul,
     DataPacking,
-
 } from '../../../lib/invlib/invlib.js';
 
 export {
-    ShaderFragments as LibShaders
+    ShaderFragments as LibShaders,
 } from '../../../lib/shaders/shaders.js';
 
-
-export { 
+export {
     DatGUI,
-    EventDispatcher, 
+    EventDispatcher,
     InversiveNavigator,
-    SymRenderer, 
+    SymRenderer,
     ClassicUI,
     StudioUI,
+    WorkspaceUI,
     SimpleUI,
     pickUI,
     VisualizationManager,
@@ -57,61 +59,49 @@ export {
     VisualizationImage,
     ImageLayerFactory,
     ImageLayerUpgradeMapping,
-    createDoubleFBO, 
-    createFBO, 
+    createDoubleFBO,
+    createFBO,
     buildProgramsCached,
     programBuilder,
-    makeSamplesArray,    
+    makeSamplesArray,
     readPixelsFromBuffer,
     printBufferData,
     makePatternData,
-} from "../../../lib/symhublib/symhublib.js";
+} from '../../../lib/symhublib/symhublib.js';
 
-export { 
+export {
     GroupMakerFactory,
     FAST_MODE_NONE,
     buildFastFoldPlan,
     fastFoldPoint,
-} from "../../../lib/grouplib/grouplib.js";
-
-   
+} from '../../../lib/grouplib/grouplib.js';
 
 export {
-    CliffordAttractor,
-} from './attractor_clifford.js';
+    COLORING_TYPES,
+    MANDELBROT_TYPES,
+    ColoringTypes,
+    MandelbrotTypes,
+    upgradeAttractorParams,
+    AttractorUpgradeData,
+} from './AttractorUpgradeData.js';
 
 export {
-    DeJongAttractor,
-} from './attractor_dejong.js';
+    probeAttractorOrbit,
+    searchChaoticParams,
+    mutateAttractorParams,
+} from './attractor_explore_util.js';
 
-export {
-    ConradiAttractor,
-} from './attractor_conradi.js';
+export { CliffordAttractor }   from './attractor_clifford.js';
+export { DeJongAttractor }     from './attractor_dejong.js';
+export { ConradiAttractor }    from './attractor_conradi.js';
+export { FieldIconsAttractor } from './attractor_field_icons.js';
+export { MandelbrotAttractor } from './attractor_mandelbrot.js';
+export { TinkerbellAttractor } from './attractor_tinkerbell.js';
+export { AttractorsFactory }   from './AttractorsFactory.js';
 
-export {
-    FieldIconsAttractor,
-} from './attractor_field_icons.js';
-
-export {
-    MandelbrotAttractor,
-} from './attractor_mandelbrot.js';
-
-export {
-    TinkerbellAttractor,
-} from './attractor_tinkerbell.js';
-
-export {
-    AttractorsFactory
-} from './AttractorsFactory.js';
-
-export {
-    IteratedAttractorCreator
-} from './IteratedAttractors.js';
-
-
-export {
-    AttPrograms     
-} from './att_programs.js';
+export { createAttractorTransformTool } from './AttractorTransformTool.js';
+export { IteratedAttractorCreator }     from './IteratedAttractors.js';
+export { AttPrograms }                  from './att_programs.js';
 
 export {
     mulberry32,
@@ -129,26 +119,13 @@ export {
     getRandomPoints2D,
 } from './random_seeded.js';
 
+export { IteratorCPU }    from './iterator_cpu.js';
+export { IteratorGPU }    from './iterator_gpu.js';
+export { ParamsAnimator } from './ParamsAnimator.js';
+export { PointShapes }    from './PointShapes.js';
+export { createAttractorPanel } from './AttractorPanel.js';
 export {
-    IteratorCPU
-} from './iterator_cpu.js';
-
-export {
-    IteratorGPU
-} from './iterator_gpu.js';
-
-export {
-    ParamsAnimator
-    } from './ParamsAnimator.js';
-
-export {
-    PointShapes 
-} from './PointShapes.js';
-
-export {
-    createAttractorPanel,
-} from './AttractorPanel.js';
-
-export {
+    attractorsUI,
+    attractorsUIOptions,
     runAttractorApp,
 } from './attractors_app.js';

@@ -1,40 +1,36 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
     <head>
         <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <meta http-equiv="Cache-Control" content="no-cache">
-        <link rel="icon" type="image/x-icon" href="./css/icon_att.svg">
-        <title>Attractors KLM</title>
-        <meta name="description" content="Iterated Attractors with LKM Symmetry">
-        <link rel="stylesheet" href="css/thumbnails.css"/>
-        <link rel="stylesheet" href="css/index.css"/>
+        <link rel="icon" type="image/svg+xml" href="./css/icon_att.svg">
+        <title>SymChaos — Triangle Groups (KLM) Presets</title>
+        <meta name="description" content="SymChaos iterated attractor presets with KLM triangle group symmetry">
+        <link rel="stylesheet" href="./css/thumbnails.css"/>
+        <link rel="stylesheet" href="./css/index.css"/>
     </head>
-<body>   
-
-    <header>
-    <h1>Iterated Attractors with KLM Symmetry</h1>
-    </header>
-    <div class="container">
-        <div id='thumbnails'>
+    <body>
+        <header>
+            <h1>SymChaos — Triangle Groups (KLM)</h1>
+        </header>
+        <div class="container">
+            <div id="thumbnails"></div>
         </div>
-    </div>
-    <footer>
-   <a href='./index.html'>Attractors</a>
-   <a href='../../index.html'>SymmHub</a>
-    </footer>
-</body>
-<script type='module'>
-    import {
-        appendThumbnails
-    } from './js/appendThumbnails.js';
-    import {
-        presets 
-    } from './js/presets_klm.js';
-    
-     let list = document.getElementById('thumbnails');
-     let appPage = 'att_klm.html';
-     let presetsFolder = 'presets/klm/';
-     appendThumbnails(list, appPage, presetsFolder, presets);
-     
-    </script>              
+        <footer>
+            <a href="./index.html">SymChaos</a>
+            <a href="../../index.html">SymmHub</a>
+        </footer>
+        <script type="module">
+            import { appendThumbnails } from './js/appendThumbnails.js';
+            import { presets } from './js/presets_klm.js';
+
+            appendThumbnails(
+                document.getElementById('thumbnails'),
+                'att_klm.html',
+                'presets/klm/',
+                presets
+            );
+        </script>
+    </body>
 </html>

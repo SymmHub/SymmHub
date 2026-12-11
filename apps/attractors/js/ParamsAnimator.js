@@ -1,180 +1,151 @@
 import {
-
     ParamFloat,
     ParamGroup,
-    ParamBool, 
-    ParamFunc, 
+    ParamBool,
+    ParamFunc,
 } from './modules.js';
 
 const PI = Math.PI;
 const MYNAME = 'ParamsAnimator';
-const DEBUG = true;
+const DEBUG = false;
 const initialOffsets = [-1.85, -2.5, -1.05, 0.585, 0.5];
 
 const CODE_a = 'a'.charCodeAt(0);
 const CODE_A = 'A'.charCodeAt(0);
 
-export function ParamsAnimator(arg){
+export function ParamsAnimator(arg) {
 
-    
     let mParams;
-    
-    let mConfig = {
+
+    const mConfig = {
         isModified: true,
         count:      4,
         enabled:    false,
-        period:     10., // animation period in seconds 
-        fraction:   0,  // current fraction of period 
-        
-        values: [
-        ],
-        
+        period:     10.0,
+        fraction:   0,
+        values:     [],
     };
-    
+
     init(arg);
-    
-    function init(arg = {}){
-    
-        console.log(`${MYNAME}.init() `, arg);
-        mConfig.onChange = (arg.onChange)? arg.onChange: null;
-       
-        mConfig.count = (arg.count)? arg.count: 4;
+
+    function init(initArg = {}) {
+        if (DEBUG) console.log(`${MYNAME}.init() `, initArg);
+        mConfig.onChange = initArg.onChange || null;
+        mConfig.count = initArg.count || 4;
         mConfig.values = initValues(mConfig.count);
-        mConfig.paramSource = arg.paramSource;
-        mParams = makeParams(mConfig);       
+        mConfig.paramSource = initArg.paramSource;
+        mParams = makeParams(mConfig);
     }
-    
-    function setParamSource(paramSource){
+
+    function setParamSource(paramSource) {
         mConfig.paramSource = paramSource;
     }
 
-    function initValues(count){
-    
-        let values = [];
-        
-        for(let i = 0; i < count; i++){
-        
+    function initValues(count) {
+        const values = [];
+        for (let i = 0; i < count; i++) {
             values[i] = {
-                offset: initialOffsets[i], 
-                freq: 1,
-                phase: 0,
-                amplitude: 0, 
-                
-            }
+                offset:    initialOffsets[i] ?? 0,
+                freq:      1,
+                phase:     0,
+                amplitude: 0,
+            };
         }
         return values;
     }
-        
-    function makeParams(config){
-        let onc = onParamChanged;
-        let params = {
-            enabled:    ParamBool({obj: config, key: 'enabled', onChange: onc}),
-            period:     ParamFloat({obj: config, key: 'period', onChange: onc}), 
-            fraction:   ParamFloat({obj: config, key: 'fraction', onChange: onc}), 
-            copyOffsets: ParamFunc({func: onCopyOffsets, name:'copy offsets'}), 
-            //values: {},
+
+    function makeParams(config) {
+        const onc = onParamChanged;
+        const params = {
+            enabled:     ParamBool({ obj: config, key: 'enabled', onChange: onc }),
+            period:      ParamFloat({ obj: config, key: 'period', min: 0.1, max: 120, step: 0.1, onChange: onc }),
+            fraction:    ParamFloat({ obj: config, key: 'fraction', min: 0, max: 1, step: 0.001, onChange: onc }),
+            copyOffsets: ParamFunc({ func: onCopyOffsets, name: 'Copy current params' }),
         };
-        
-        if(DEBUG)console.log(`${MYNAME} paramsCount: `, config.count); 
-        let pargroup = {                               
-        };
-        for(let i=0; i < config.count; i++){        
-            let groupName = String.fromCharCode(CODE_A + i);
-            if(DEBUG)console.log(`${MYNAME} groupName:  `, groupName); 
+
+        const pargroup = {};
+        for (let i = 0; i < config.count; i++) {
+            const groupName = String.fromCharCode(CODE_A + i);
             pargroup[groupName] = makeValueParams(groupName, config.values[i], onc);
         }
 
-        params.params = ParamGroup({name:'animParams', params:pargroup}) 
+        params.params = ParamGroup({ name: 'animParams', params: pargroup });
         return params;
     }
-  
-    function onCopyOffsets(){
-        
-        console.log(`${MYNAME}.onCopyOffsets() `, mConfig);
-        const {paramSource} = mConfig;
-        console.log(`${MYNAME} paramSource: `, paramSource);
+
+    function onCopyOffsets() {
+        const { paramSource, count } = mConfig;
+        if (!paramSource || !paramSource.getParams) return;
         const params = paramSource.getParams();
-        const {count} = mConfig;
-        for(let i = 0; i < count; i++){
-            let pkey = String.fromCharCode(CODE_a+i);
-            if(params[pkey]){
-                let value = params[pkey].getValue();
-                let gkey = String.fromCharCode(CODE_A+i);
-                console.log(`${MYNAME}  ${pkey}: ${value}`);
-                let valuesGroup = mParams.params[gkey];
-                mConfig.values[i]['offset'] = value;
-                valuesGroup['offset'].updateDisplay();
-                console.log(`${MYNAME}  ${gkey}:`,valuesGroup);
+        for (let i = 0; i < count; i++) {
+            const pkey = String.fromCharCode(CODE_a + i);
+            if (params[pkey]) {
+                const value = params[pkey].getValue();
+                const gkey = String.fromCharCode(CODE_A + i);
+                const valuesGroup = mParams.params[gkey];
+                mConfig.values[i].offset = value;
+                if (valuesGroup && valuesGroup.offset) valuesGroup.offset.updateDisplay();
             }
-        }            
+        }
+        onParamChanged();
     }
-  
-    function makeValueParams(name, value, onchange){
-    
+
+    function makeValueParams(name, value, onchange) {
         return ParamGroup({
-            name: name,
+            name,
             params: {
-                offset:     ParamFloat({obj: value, key: 'offset', onChange:onchange}),
-                amplitude:  ParamFloat({obj: value, key: 'amplitude',onChange:onchange}),
-                freq:       ParamFloat({obj: value, key: 'freq',onChange:onchange}),
-                phase:      ParamFloat({obj: value, key: 'phase',onChange:onchange}),
-            }
-        });        
+                offset:    ParamFloat({ obj: value, key: 'offset', min: -8, max: 8, step: 0.001, onChange: onchange }),
+                amplitude: ParamFloat({ obj: value, key: 'amplitude', min: 0, max: 5, step: 0.001, onChange: onchange }),
+                freq:      ParamFloat({ obj: value, key: 'freq', min: 0, max: 10, step: 0.1, onChange: onchange }),
+                phase:     ParamFloat({ obj: value, key: 'phase', min: 0, max: 1, step: 0.01, onChange: onchange }),
+            },
+        });
     }
 
-    function onParamChanged(){
-       mConfig.isModified = true;
-       if(mConfig.onChange) mConfig.onChange();
+    function onParamChanged() {
+        mConfig.isModified = true;
+        if (mConfig.onChange) mConfig.onChange();
     }
 
-    function setTime(time){
-    
-        const t = time;
+    function setTime(time) {
         const config = mConfig;
-        let fraction = (time/config.period) % 1.;
+        const period = Math.max(0.001, config.period || 10);
+        let fraction = (time / period) % 1.0;
+        if (fraction < 0) fraction += 1.0;
         config.fraction = fraction;
         mConfig.isModified = true;
         mParams.fraction.updateDisplay();
     }
 
-    //
-    // calculate and return array of values of this animator 
-    // 
-    function getValues(){
+    function getValues() {
+        const config = mConfig;
+        if (!config.isModified) return config.lastValues;
 
-        let config = mConfig;
-        if(!config.isModified) return config.lastValues;
-        
-        let values = [];
-        
-        let t = config.fraction;//* config.period;
-        
-        for(let i = 0; i < config.count; i++){
-            let v = config.values[i];
-            values[i] = v.offset + v.amplitude * Math.sin(2*PI*(t*v.freq + v.phase));
+        const values = [];
+        const t = config.fraction;
+
+        for (let i = 0; i < config.count; i++) {
+            const v = config.values[i];
+            values[i] = v.offset + v.amplitude * Math.sin(2 * PI * (t * v.freq + v.phase));
         }
         config.isModified = false;
         config.lastValues = values;
-        return values;            
+        return values;
     }
-    
-    function getParams(){
+
+    function getParams() {
         return mParams;
     }
-    
-    const myself = {
-        init:           init,
-        setParamSource: setParamSource,
-        getParams:      getParams,
-        setTime:        setTime, 
-        getValues:      getValues, 
-        get enabled()   {return mConfig.enabled}, 
-        get isModified() {return mConfig.isModified},
-        getName:        () => MYNAME,
-        getClassName:   () => MYNAME,
 
+    return {
+        init,
+        setParamSource,
+        getParams,
+        setTime,
+        getValues,
+        get enabled()    { return mConfig.enabled; },
+        get isModified() { return mConfig.isModified; },
+        getName:         () => MYNAME,
+        getClassName:    () => MYNAME,
     };
-
-    return myself;
-    
 }

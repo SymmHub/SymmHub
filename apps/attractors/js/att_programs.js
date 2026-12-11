@@ -98,7 +98,7 @@ const iteratorMandelbrot = {
 }
 
 const iteratorFieldIcons = {
-    name: 'iteratorDeJong',
+    name: 'iteratorFieldIcons',
     vs: {frags:[iteratorVert]},
     fs: {frags:[colorizeFrag, complexFrag, iteratorFieldIconsFrag]},
 }
