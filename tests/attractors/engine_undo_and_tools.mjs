@@ -125,6 +125,9 @@ const {
     const runEvents = [];
     pat.addEventListener('runChanged', (e) => runEvents.push(!!e.running));
 
+    // Switch to manual mode to assert verbatim legacy iterPerBatch -> iterPerFrame restoration
+    pat.setPerfMode('manual');
+
     // Legacy preset load upgrades top-level coloring, symmetry.iterations, iterPerBatch, histWidth
     pat.setParamsMap({
         attractor: { className: 'CliffordAttractor-class', params: { a: -1.2, b: 1.5, c: -0.9, d: 1.1 } },

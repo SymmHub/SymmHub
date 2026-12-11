@@ -32,6 +32,17 @@ import {
     upgradeAttractorParams,
     createAttractorTransformTool,
     makePatternData,
+    PERF_MODE_AUTO,
+    PERF_MODE_AUTO_CPU,
+    PERF_MODE_MANUAL,
+    PERF_MODES,
+    QUALITY_PRESETS,
+    isAutoPerfMode,
+    isCpuOnlyAutoMode,
+    normalizePerfMode,
+    normalizeQualityPreset,
+    resolveTargetPoints,
+    createAutoPerfController,
 } from './modules.js';
 
 const MYNAME = 'IteratedAttractor';
@@ -60,10 +71,14 @@ const TONE_PRESETS = {
     },
 };
 
-const ITER_UNDO_KEYS = [
-    'bufferWidth', 'useGPU', 'accumulate', 'startCount', 'seed',
+const ITER_UNDO_KEYS_BASE = [
+    'bufferWidth', 'accumulate', 'startCount', 'seed',
     'cloudCenterX', 'cloudCenterY', 'cloudSizeX', 'cloudSizeY',
-    'iterPerFrame', 'batchSize', 'maxBatchCount', 'accumThreshold',
+    'accumThreshold',
+];
+const ITER_UNDO_KEYS_MANUAL = [
+    ...ITER_UNDO_KEYS_BASE,
+    'useGPU', 'iterPerFrame', 'batchSize', 'maxBatchCount',
 ];
 
 function formatPointCount(n) {
@@ -197,6 +212,8 @@ function IteratedAttractor() {
 
     const mConfig = {
         iterations: {
+            perfMode:       PERF_MODE_AUTO,
+            quality:        'Preset',
             useGPU:         false,
             isRunning:      true,
             accumulate:     true,
@@ -275,6 +292,73 @@ function IteratedAttractor() {
     let mIteratorGPU = null;
     let mIteratorCPU = null;
     let mIterator = null;
+    let mAutoPerf = null;
+    let mPresetTargetPoints = 10_000_000;
+    let mPointerHeld = false;
+    let mPointerBound = false;
+
+    function bindPointerTracker() {
+        if (mPointerBound || typeof window === 'undefined' || !window.addEventListener) return;
+        mPointerBound = true;
+        window.addEventListener('pointerdown', () => {
+            mPointerHeld = true;
+            if (mAutoPerf) mAutoPerf.markInteraction();
+        }, { passive: true, capture: true });
+        window.addEventListener('pointerup', () => {
+            mPointerHeld = false;
+        }, { passive: true, capture: true });
+        window.addEventListener('pointercancel', () => {
+            mPointerHeld = false;
+        }, { passive: true, capture: true });
+    }
+
+    function currentWorkload() {
+        return {
+            symmetryEnabled: !!mConfig.symmetry.enabled,
+            symmetryMaxIter: mConfig.symmetry.maxIter || 5,
+            useCrown:        !!mConfig.symmetry.useCrown,
+            pointSize:       mConfig.coloring.pointSize || 1,
+            bufferWidth:     mConfig.state.bufferWidth || 1000,
+        };
+    }
+
+    function applyAutoPlan({ preserveProgress = false } = {}) {
+        if (!mAutoPerf || !isAutoPerfMode(mConfig.iterations.perfMode)) return null;
+        const it = mConfig.iterations;
+        const plan = mAutoPerf.beginRun({
+            workload: currentWorkload(),
+            presetTargetPoints: mPresetTargetPoints,
+        });
+
+        const sameEngineAndBatch = preserveProgress
+            && it.useGPU === plan.useGPU
+            && it.batchSize === plan.batchSize
+            && plan.maxBatchCount >= (it.batchCount || 0);
+
+        own(() => {
+            it.useGPU        = plan.useGPU;
+            it.batchSize     = plan.batchSize;
+            it.maxBatchCount = plan.maxBatchCount;
+            it.iterPerFrame  = plan.startIpf;
+            if (mParams?.iterations) {
+                mParams.iterations.useGPU?.updateDisplay();
+                mParams.iterations.batchSize?.updateDisplay();
+                mParams.iterations.maxBatchCount?.updateDisplay();
+                mParams.iterations.iterPerFrame?.updateDisplay();
+            }
+        });
+
+        if (sameEngineAndBatch) {
+            if (it.batchCount < it.maxBatchCount) {
+                it.isRunning = true;
+                mConfig.state.needToRender = true;
+                mParams?.iterations?.isRunning?.updateDisplay();
+                dispatchRunChanged(true);
+                scheduleRepaint();
+            }
+        }
+        return { plan, preserved: sameEngineAndBatch };
+    }
 
     // ── Parameter Locks, Exploration History & Starred Favorites ─────────────
 
@@ -391,7 +475,10 @@ function IteratedAttractor() {
     function getUndoSnapshot() {
         const iterFull = mParams.iterations.getValue();
         const iterClean = {};
-        for (const k of ITER_UNDO_KEYS) {
+        const keys = isAutoPerfMode(mConfig.iterations.perfMode)
+            ? ITER_UNDO_KEYS_BASE
+            : ITER_UNDO_KEYS_MANUAL;
+        for (const k of keys) {
             if (k in iterFull) iterClean[k] = iterFull[k];
         }
         return {
@@ -528,7 +615,16 @@ function IteratedAttractor() {
         if (gl) {
             state.groupSampler = DataPacking.createGroupDataSampler(gl);
         }
+
+        mAutoPerf = createAutoPerfController({ gl });
+        mConfig.iterations.perfMode = mAutoPerf.getMode();
+        mConfig.iterations.quality  = mAutoPerf.getQuality();
+        bindPointerTracker();
+
         mParams = makeParams(mConfig);
+        if (isAutoPerfMode(mConfig.iterations.perfMode)) {
+            applyAutoPlan();
+        }
 
         mParamUndo = createParamValueUndo({
             getValue:  getUndoSnapshot,
@@ -614,6 +710,9 @@ function IteratedAttractor() {
 
     function restartIterator() {
         if (DEBUG) console.log(`${MYNAME}.restartIterator()`);
+        if (mAutoPerf && isAutoPerfMode(mConfig.iterations.perfMode)) {
+            applyAutoPlan();
+        }
         const { state } = mConfig;
         const iterParams = {
             histogram:    state.histogram,
@@ -723,15 +822,43 @@ function IteratedAttractor() {
         const wantAccum = iterations.isRunning && iterations.batchCount < iterations.maxBatchCount;
 
         if (wantStep || wantInitial || wantAccum) {
+            const autoActive = !!(mAutoPerf && isAutoPerfMode(iterations.perfMode));
+            let stepsOverride;
+            if (autoActive && !wantStep) {
+                const remaining = Math.max(1, iterations.maxBatchCount - iterations.batchCount);
+                stepsOverride = mAutoPerf.getNextFrameSteps({
+                    remainingBatches: remaining,
+                    isInteracting: mPointerHeld,
+                });
+                iterations.iterPerFrame = stepsOverride;
+            }
+
             const start = performance.now();
-            mIterator.updateHistogram({ singleStep: wantStep });
+            const batchesDone = mIterator.updateHistogram({
+                singleStep: wantStep,
+                stepsOverride,
+            }) || 0;
+            const cpuWorkMs = performance.now() - start;
+
             if (iterations.printTime) {
-                const duration = performance.now() - start;
-                console.log(`updateHistogram() time: ${duration.toFixed(4)} ms`);
+                console.log(`updateHistogram() time: ${cpuWorkMs.toFixed(4)} ms (${batchesDone} batches)`);
             }
             state.totalCount = mIterator.getPointsCount();
             mParams.iterations.batchCount.updateDisplay();
             mParams.iterations.avgDist.updateDisplay();
+
+            if (autoActive && !wantStep && batchesDone > 0) {
+                const fb = mAutoPerf.recordFrame({
+                    batchesDone,
+                    batchSize: iterations.batchSize,
+                    cpuWorkMs,
+                    hidden: typeof document !== 'undefined' && !!document.hidden,
+                });
+                if (fb.shouldFallbackToCPU) {
+                    onRestart();
+                    return;
+                }
+            }
 
             if (wantStep) {
                 state.singleStepPending = false;
@@ -1056,8 +1183,31 @@ function IteratedAttractor() {
             setRunning(want);
             dispatchRunChanged(want);
         };
+        const onPerfModeChange = () => {
+            const norm = normalizePerfMode(icfg.perfMode);
+            icfg.perfMode = norm;
+            if (mAutoPerf) mAutoPerf.setMode(norm);
+            if (isAutoPerfMode(norm)) {
+                applyAutoPlan();
+            }
+            onRestart();
+            notifyUI({ reason: 'perfMode' });
+        };
+        const onQualityChange = () => {
+            const norm = normalizeQualityPreset(icfg.quality);
+            icfg.quality = norm;
+            if (mAutoPerf) mAutoPerf.setQuality(norm);
+            if (isAutoPerfMode(icfg.perfMode)) {
+                const res = applyAutoPlan({ preserveProgress: true });
+                if (!res || !res.preserved) onRestart();
+            }
+            notifyUI({ reason: 'perfMode' });
+        };
         const onMaxBatchChange = () => {
             recordParamChange();
+            if (!isAutoPerfMode(icfg.perfMode)) {
+                mPresetTargetPoints = Math.max(1000, (icfg.batchSize || 10000) * (icfg.maxBatchCount || 1));
+            }
             if (icfg.batchCount < icfg.maxBatchCount) {
                 icfg.isRunning = true;
                 mConfig.state.needToRender = true;
@@ -1066,10 +1216,18 @@ function IteratedAttractor() {
             }
             notifyUI({ reason: 'iterations' });
         };
+        const onManualBatchSizeChange = () => {
+            if (!isAutoPerfMode(icfg.perfMode)) {
+                mPresetTargetPoints = Math.max(1000, (icfg.batchSize || 10000) * (icfg.maxBatchCount || 1));
+            }
+            onc();
+        };
 
         return ParamGroup({
             name: 'iterations',
             params: {
+                perfMode:       ParamChoice({ obj: icfg,   key: 'perfMode',       name: 'mode',            choice: PERF_MODES,      serializable: false, onChange: onPerfModeChange }),
+                quality:        ParamChoice({ obj: icfg,   key: 'quality',        name: 'quality',         choice: QUALITY_PRESETS, serializable: false, onChange: onQualityChange }),
                 bufferWidth:    ParamInt({   obj: sconfig, key: 'bufferWidth',    name: 'buffer width',    min: 128,  max: 4096,    onChange: onc }),
                 useGPU:         ParamBool({  obj: icfg,    key: 'useGPU',         name: 'GPU',             onChange: onc }),
                 isRunning:      ParamBool({  obj: icfg,    key: 'isRunning',      name: 'running',         onChange: onRunToggle }),
@@ -1081,7 +1239,7 @@ function IteratedAttractor() {
                 cloudSizeX:     ParamFloat({ obj: icfg,    key: 'cloudSizeX',     name: 'cloud W',         min: 0.01, max: 20,  step: 0.01, onChange: onc }),
                 cloudSizeY:     ParamFloat({ obj: icfg,    key: 'cloudSizeY',     name: 'cloud H',         min: 0.01, max: 20,  step: 0.01, onChange: onc }),
                 iterPerFrame:   ParamInt({   obj: icfg,    key: 'iterPerFrame',   name: 'batches / frame', min: 1,    max: 100,     onChange: onc }),
-                batchSize:      ParamInt({   obj: icfg,    key: 'batchSize',      name: 'batch size',      min: 100,  max: 1000000, onChange: onc }),
+                batchSize:      ParamInt({   obj: icfg,    key: 'batchSize',      name: 'batch size',      min: 100,  max: 1000000, onChange: onManualBatchSizeChange }),
                 maxBatchCount:  ParamInt({   obj: icfg,    key: 'maxBatchCount',  name: 'max batches',     min: 1,    max: 10000,   onChange: onMaxBatchChange }),
                 batchCount:     ParamInt({   obj: icfg,    key: 'batchCount',     name: 'batches',         readOnly: true }),
                 accumThreshold: ParamFloat({ obj: icfg,    key: 'accumThreshold', name: 'density cap',     min: 1,    max: 100000, step: 1, onChange: onc }),
@@ -1142,6 +1300,7 @@ function IteratedAttractor() {
     }
 
     function onRestart() {
+        if (mAutoPerf) mAutoPerf.markInteraction();
         mConfig.state.needToRender = true;
         mConfig.state.needToClear = true;
         mConfig.state.singleStepPending = false;
@@ -1158,6 +1317,17 @@ function IteratedAttractor() {
         mLoading++;
         own(() => {
             setParamValues(mParams, upgraded, initialize);
+
+            // Capture preset's intended target sample budget (batchSize * maxBatchCount)
+            const bs = mConfig.iterations.batchSize || 100000;
+            const mb = mConfig.iterations.maxBatchCount || 100;
+            mPresetTargetPoints = Math.max(500_000, Math.round(bs * mb));
+
+            // If in Auto or Auto (CPU 64-bit) mode, override execution knobs with hardware-optimal plan
+            if (mAutoPerf && isAutoPerfMode(mConfig.iterations.perfMode)) {
+                applyAutoPlan();
+            }
+
             // Reset live counters on document load so presets always converge cleanly
             mConfig.iterations.batchCount = 0;
             if (mParams?.iterations?.batchCount) mParams.iterations.batchCount.updateDisplay();
@@ -1200,16 +1370,82 @@ function IteratedAttractor() {
         const bc = it.batchCount || 0;
         const max = Math.max(1, it.maxBatchCount);
         const pts = formatPointCount(mConfig.state.totalCount);
+        const engTag = it.useGPU ? 'GPU' : (isCpuOnlyAutoMode(it.perfMode) ? 'CPU64' : 'CPU');
         if (mConfig.state.attAnimator?.enabled && it.isRunning) {
             return `Anim ${Math.round((mConfig.state.attAnimator.getParams().fraction.getValue() || 0) * 100)}%`;
         }
         if (bc >= max) {
-            return `${bc}/${max} \u00B7 ${pts} pts`;
+            return `${engTag} \u00B7 ${pts} pts`;
         }
         if (!it.isRunning) {
             return `Paused ${bc}/${max}`;
         }
-        return `${bc}/${max} \u00B7 ${pts} pts`;
+        return `${engTag} \u00B7 ${bc}/${max} \u00B7 ${pts} pts`;
+    }
+
+    function setPerfMode(mode) {
+        const norm = normalizePerfMode(mode);
+        mConfig.iterations.perfMode = norm;
+        if (mAutoPerf) mAutoPerf.setMode(norm);
+        if (mParams?.iterations?.perfMode) mParams.iterations.perfMode.updateDisplay();
+        if (isAutoPerfMode(norm)) {
+            applyAutoPlan();
+        }
+        onRestart();
+        notifyUI({ reason: 'perfMode' });
+        return norm;
+    }
+
+    function setQualityPreset(quality) {
+        const norm = normalizeQualityPreset(quality);
+        mConfig.iterations.quality = norm;
+        if (mAutoPerf) mAutoPerf.setQuality(norm);
+        if (mParams?.iterations?.quality) mParams.iterations.quality.updateDisplay();
+        if (isAutoPerfMode(mConfig.iterations.perfMode)) {
+            const res = applyAutoPlan({ preserveProgress: true });
+            if (!res || !res.preserved) onRestart();
+        }
+        notifyUI({ reason: 'perfMode' });
+        return norm;
+    }
+
+    function resetPerfProfile() {
+        if (!mAutoPerf) return;
+        mAutoPerf.resetProfile();
+        mAutoPerf.reProbe(mGL);
+        if (isAutoPerfMode(mConfig.iterations.perfMode)) {
+            applyAutoPlan();
+            onRestart();
+        }
+        notifyUI({ reason: 'perfMode' });
+    }
+
+    function getPerfTelemetry() {
+        const it = mConfig.iterations;
+        const base = mAutoPerf ? mAutoPerf.getTelemetry() : {
+            mode: it.perfMode,
+            quality: it.quality,
+            tier: 'unknown',
+            gpuCapable: false,
+            useGPU: !!it.useGPU,
+            engineLabel: it.useGPU ? 'GPU' : 'CPU',
+            engineReason: '',
+            targetPoints: mPresetTargetPoints,
+            emaMs: 0,
+            ptsPerSec: 0,
+        };
+        return {
+            ...base,
+            mode:          it.perfMode,
+            quality:       it.quality,
+            useGPU:        !!it.useGPU,
+            batchSize:     it.batchSize,
+            maxBatchCount: it.maxBatchCount,
+            iterPerFrame:  it.iterPerFrame,
+            targetPoints:  isAutoPerfMode(it.perfMode)
+                ? resolveTargetPoints(it.quality, mPresetTargetPoints)
+                : (it.batchSize * it.maxBatchCount),
+        };
     }
 
     myself = {
@@ -1247,7 +1483,13 @@ function IteratedAttractor() {
             isRunning:     !!mConfig.iterations.isRunning,
             isConverged:   isConverged(),
             isAnimating:   !!mConfig.state.attAnimator?.enabled,
+            perf:          getPerfTelemetry(),
         }),
+        getPerfTelemetry,
+        setPerfMode,
+        setQualityPreset,
+        resetPerfProfile,
+        getAutoPerf:      () => mAutoPerf,
         getStatusText,
         get canAnimate() { return true; },
 

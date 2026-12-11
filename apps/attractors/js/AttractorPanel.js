@@ -24,6 +24,12 @@ import {
     ParamUiFolder,
     ParamUiRow,
     showPopupMenu,
+    PERF_MODE_AUTO,
+    PERF_MODE_AUTO_CPU,
+    PERF_MODE_MANUAL,
+    QUALITY_PRESETS,
+    isAutoPerfMode,
+    isCpuOnlyAutoMode,
 } from './modules.js';
 
 const STYLE_ID = 'symchaos-attractor-panel-style';
@@ -153,6 +159,41 @@ const PANEL_CSS = `
 .symchaos-link-btn:hover {
     color: var(--accent, #0969da);
     background: var(--bg-hover, rgba(0, 0, 0, 0.05));
+}
+.symchaos-perf-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 18px;
+    padding: 0 6px;
+    margin-left: 5px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 999px;
+    background: var(--bg-chip, var(--bg-elevated, var(--bg-panel)));
+    color: var(--text-secondary);
+    font: 500 10px/1 var(--font-sans, system-ui, sans-serif);
+    cursor: pointer;
+    vertical-align: middle;
+}
+.symchaos-perf-pill:hover {
+    border-color: var(--accent);
+    color: var(--text-primary);
+    background: var(--bg-hover);
+}
+.symchaos-perf-pill--cpu64 {
+    border-color: var(--accent-border, var(--accent));
+    background: var(--bg-active);
+    color: var(--accent);
+}
+.symchaos-perf-telemetry {
+    padding: 5px 8px;
+    font: 11px/1.35 var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+    color: var(--text-secondary);
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--border-subtle);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 `;
 
@@ -417,16 +458,30 @@ export function createAttractorPanel(host) {
 
     transportRow.append(playBtn, stepBtn, restartBtn);
 
-    // Row 3: Live Convergence Progress Bar
+    // Row 3: Live Convergence Progress Bar + Quick Auto/CPU64 Mode Pill
     const progress = document.createElement('div');
     progress.className = 'studio-progress';
     const progressRow = document.createElement('div');
     progressRow.className = 'studio-progress__row';
+    const progressLeft = document.createElement('span');
+    progressLeft.style.display = 'inline-flex';
+    progressLeft.style.alignItems = 'center';
     const progressLabel = document.createElement('span');
     progressLabel.textContent = 'Convergence';
+    const perfPill = document.createElement('button');
+    perfPill.type = 'button';
+    perfPill.className = 'symchaos-perf-pill';
+    perfPill.textContent = 'Auto \u25BE';
+    perfPill.title = 'Iteration performance mode & quality (click to switch Auto GPU, Auto CPU 64-bit, or Manual)';
+    perfPill.setAttribute('aria-haspopup', 'menu');
+    keepCanvasFocus(perfPill);
+    perfPill.addEventListener('click', () => {
+        showPopupMenu({ anchor: perfPill, items: buildPerfMenuItems() });
+    });
+    progressLeft.append(progressLabel, perfPill);
     const progressVal = document.createElement('span');
     progressVal.textContent = '0 / 100';
-    progressRow.append(progressLabel, progressVal);
+    progressRow.append(progressLeft, progressVal);
     const track = document.createElement('div');
     track.className = 'studio-progress__track';
     const fill = document.createElement('div');
@@ -513,6 +568,48 @@ export function createAttractorPanel(host) {
             host.scheduleRepaint();
         });
         lockRow.appendChild(resetAttBtn);
+    }
+
+    function buildPerfMenuItems() {
+        const tel = pattern && pattern.getPerfTelemetry ? pattern.getPerfTelemetry() : null;
+        const curMode = tel ? tel.mode : PERF_MODE_AUTO;
+        const curQuality = tel ? tel.quality : 'Preset';
+        const items = [
+            { label: 'Performance Mode', disabled: true },
+            {
+                label: 'Auto (GPU / fastest)',
+                checked: curMode === PERF_MODE_AUTO,
+                action: () => { pattern.setPerfMode?.(PERF_MODE_AUTO); host.scheduleRepaint(); },
+            },
+            {
+                label: 'Auto \u2014 CPU 64-bit (double precision)',
+                checked: curMode === PERF_MODE_AUTO_CPU,
+                action: () => { pattern.setPerfMode?.(PERF_MODE_AUTO_CPU); host.scheduleRepaint(); },
+            },
+            {
+                label: 'Manual (explicit GPU / batch / iter)',
+                checked: curMode === PERF_MODE_MANUAL,
+                action: () => { pattern.setPerfMode?.(PERF_MODE_MANUAL); host.scheduleRepaint(); },
+            },
+        ];
+        if (isAutoPerfMode(curMode)) {
+            items.push({ separator: true });
+            items.push({ label: 'Target Quality', disabled: true });
+            for (const q of QUALITY_PRESETS) {
+                items.push({
+                    label: q,
+                    checked: curQuality === q,
+                    action: () => { pattern.setQualityPreset?.(q); host.scheduleRepaint(); },
+                });
+            }
+        }
+        items.push({ separator: true });
+        items.push({
+            label: 'Reset hardware calibration',
+            title: 'Clear learned throughput profile and re-probe WebGL capabilities',
+            action: () => { pattern.resetPerfProfile?.(); host.scheduleRepaint(); },
+        });
+        return items;
     }
 
     function buildHistoryMenuItems() {
@@ -641,21 +738,49 @@ export function createAttractorPanel(host) {
         // Pattern Box (closed — matches SymPix / SymSim)
         Object.assign(uiTree, buildPatternBoxParams(patParam?.patternTransform));
 
-        // Iterations & GPU (closed — debug buttons omitted)
+        // Iterations & GPU (closed — supports Auto, Auto CPU 64-bit, and Manual modes)
+        let iterModeRow = null;
+        let iterQualityRow = null;
+        let iterManualRows = [];
+        let perfTelemetryLi = null;
+
         if (pp.iterations) {
             const it = pp.iterations;
             const iterFolder = ParamUiFolder({ name: 'iterations & GPU', open: false });
             uiTree._iterFolder = iterFolder;
 
-            const engRow = ParamUiRow({ name: 'engine' });
-            uiTree._iterEngRow = iterFolder.contain(engRow);
-            if (it.useGPU)     uiTree.useGPU     = iterFolder.contain(engRow.contain(it.useGPU,     { label: 'GPU',        tooltip: 'Use WebGL GPU iterator (faster for large batches & crown folding)' }));
-            if (it.accumulate) uiTree.accumulate = iterFolder.contain(engRow.contain(it.accumulate, { label: 'accumulate', tooltip: 'Accumulate histogram across batches' }));
+            iterModeRow = ParamUiRow({
+                name: 'mode',
+                labelWidth: '4.2em',
+                menu: buildPerfMenuItems,
+                menuTooltip: 'Performance mode and calibration commands',
+            });
+            uiTree._iterModeRow = iterFolder.contain(iterModeRow);
+            if (it.perfMode) {
+                uiTree.perfMode = iterFolder.contain(iterModeRow.contain(it.perfMode, {
+                    tooltip: 'Auto tunes GPU/CPU, batch size, and batches/frame; Auto (CPU 64-bit) forces double-precision CPU with auto batch/speed',
+                }));
+            }
+
+            iterQualityRow = ParamUiRow({ name: 'quality', labelWidth: '4.2em', tooltip: 'Target accumulated samples in Auto modes' });
+            uiTree._iterQualityRow = iterFolder.contain(iterQualityRow);
+            if (it.quality) {
+                uiTree.quality = iterFolder.contain(iterQualityRow.contain(it.quality, {
+                    tooltip: 'Preset preserves loaded preset sample count; Fast/Standard/High/Ultra override total points',
+                }));
+            }
+
+            // Manual-only execution controls (hidden automatically in Auto modes)
+            const manualGpuRow = ParamUiRow({ name: 'engine', labelWidth: '4.2em' });
+            uiTree._iterManualGpuRow = iterFolder.contain(manualGpuRow);
+            if (it.useGPU) uiTree.useGPU = iterFolder.contain(manualGpuRow.contain(it.useGPU, { label: 'GPU', tooltip: 'Use WebGL GPU iterator (uncheck for 64-bit double-precision CPU)' }));
+            if (it.accumulate) uiTree.accumulate = iterFolder.contain(manualGpuRow.contain(it.accumulate, { label: 'accumulate', tooltip: 'Accumulate histogram across batches' }));
+
+            if (it.batchSize)     uiTree.batchSize     = iterFolder.contain(it.batchSize);
+            if (it.maxBatchCount) uiTree.maxBatchCount = iterFolder.contain(it.maxBatchCount);
+            if (it.iterPerFrame)  uiTree.iterPerFrame  = iterFolder.contain(it.iterPerFrame);
 
             if (it.bufferWidth)    uiTree.bufferWidth    = iterFolder.contain(it.bufferWidth);
-            if (it.batchSize)      uiTree.batchSize      = iterFolder.contain(it.batchSize);
-            if (it.maxBatchCount)  uiTree.maxBatchCount  = iterFolder.contain(it.maxBatchCount);
-            if (it.iterPerFrame)   uiTree.iterPerFrame   = iterFolder.contain(it.iterPerFrame);
             if (it.startCount)     uiTree.startCount     = iterFolder.contain(it.startCount);
             if (it.seed)           uiTree.seed           = iterFolder.contain(it.seed);
             if (it.accumThreshold) uiTree.accumThreshold = iterFolder.contain(it.accumThreshold);
@@ -672,6 +797,7 @@ export function createAttractorPanel(host) {
                 if (it.cloudSizeX) uiTree.cloudSizeX = iterFolder.contain(csRow.contain(it.cloudSizeX, { tooltip: 'Cloud width' }));
                 if (it.cloudSizeY) uiTree.cloudSizeY = iterFolder.contain(csRow.contain(it.cloudSizeY, { tooltip: 'Cloud height' }));
             }
+            iterManualRows = [manualGpuRow];
         }
 
         // Orbit Symmetry (closed — folding points into fundamental domain during iteration)
@@ -700,33 +826,115 @@ export function createAttractorPanel(host) {
             gui.__folders['attractor params'].open();
         }
         hideDuplicateRandomRow(gui);
+
+        // Inject live Auto telemetry line inside 'iterations & GPU' folder (right after quality row)
+        const iterFolderGui = gui.__folders && gui.__folders['iterations & GPU'];
+        if (iterFolderGui && iterFolderGui.__ul) {
+            perfTelemetryLi = document.createElement('li');
+            perfTelemetryLi.className = 'symchaos-perf-telemetry';
+            const uiRows = iterFolderGui.__ul.querySelectorAll('li.param-ui-row');
+            const refNode = uiRows[2] || null; // [0]=mode, [1]=quality, [2]=engine
+            iterFolderGui.__ul.insertBefore(perfTelemetryLi, refNode);
+        }
+
+        // Helper to show/hide manual-only iteration knobs vs auto-only quality/telemetry
+        function syncIterFolderVisibility(perfMode) {
+            const auto = isAutoPerfMode(perfMode);
+            if (iterQualityRow) iterQualityRow.setVisible(auto);
+            if (perfTelemetryLi) perfTelemetryLi.style.display = auto ? '' : 'none';
+            if (iterFolderGui && iterFolderGui.__controllers) {
+                const manualKeys = new Set(['batchSize', 'maxBatchCount', 'iterPerFrame']);
+                for (const c of iterFolderGui.__controllers) {
+                    if (c && manualKeys.has(c.property) && c.__li) {
+                        c.__li.style.display = auto ? 'none' : '';
+                    }
+                }
+            }
+            // In auto mode, hide only the GPU checkbox inside the engine row (keep accumulate visible)
+            if (iterManualRows.length && iterFolderGui && iterFolderGui.__ul) {
+                const gpuCheck = iterFolderGui.__ul.querySelector('.param-ui-row__check');
+                if (gpuCheck && gpuCheck.textContent && gpuCheck.textContent.trim() === 'GPU') {
+                    gpuCheck.style.display = auto ? 'none' : '';
+                }
+            }
+        }
+        win._syncIterFolderVisibility = syncIterFolderVisibility;
     } else if (patParam && patParam.createUI) {
         patParam.createUI(gui);
     }
 
     // ── 4. Live Sync Helpers ─────────────────────────────────────────────────
 
+    function formatBatchSizeShort(n) {
+        if (!Number.isFinite(n) || n <= 0) return '0';
+        if (n >= 1000) return `${Math.round(n / 1000)}k`;
+        return String(n);
+    }
+
+    function formatRate(ptsPerSec) {
+        if (!Number.isFinite(ptsPerSec) || ptsPerSec <= 0) return '';
+        if (ptsPerSec >= 1e6) return `${(ptsPerSec / 1e6).toFixed(1)}M/s`;
+        if (ptsPerSec >= 1e3) return `${Math.round(ptsPerSec / 1e3)}k/s`;
+        return `${Math.round(ptsPerSec)}/s`;
+    }
+
+    function syncPerfUI(perf) {
+        if (!perf) return;
+        const auto = isAutoPerfMode(perf.mode);
+        const cpu64 = isCpuOnlyAutoMode(perf.mode);
+
+        if (win._syncIterFolderVisibility) {
+            win._syncIterFolderVisibility(perf.mode);
+        }
+
+        if (cpu64) {
+            perfPill.textContent = 'Auto \u00B7 CPU64 \u25BE';
+        } else if (auto) {
+            perfPill.textContent = (perf.useGPU ? 'Auto \u00B7 GPU' : 'Auto \u00B7 CPU') + ' \u25BE';
+        } else {
+            perfPill.textContent = (perf.useGPU ? 'Manual \u00B7 GPU' : 'Manual \u00B7 CPU') + ' \u25BE';
+        }
+        perfPill.classList.toggle('symchaos-perf-pill--cpu64', cpu64);
+
+        const rateStr = formatRate(perf.ptsPerSec);
+        const summary = [
+            perf.engineLabel,
+            `${formatBatchSizeShort(perf.batchSize)} \u00D7 ${perf.iterPerFrame}/f`,
+            rateStr,
+        ].filter(Boolean).join(' \u00B7 ');
+        perfPill.title = `${summary}${perf.engineReason ? ` (${perf.engineReason})` : ''} — click to switch mode or quality`;
+
+        const iterFolderGui = gui && gui.__folders && gui.__folders['iterations & GPU'];
+        const telEl = iterFolderGui && iterFolderGui.__ul && iterFolderGui.__ul.querySelector('.symchaos-perf-telemetry');
+        if (telEl) {
+            telEl.textContent = summary;
+            telEl.title = `${perf.engineLabel} (${perf.engineReason || perf.tier}) | target ${formatPoints(perf.targetPoints)}`;
+        }
+    }
+
     function syncProgress() {
         if (!pattern || !pattern.getProgress) return;
-        const { batchCount, maxBatchCount, totalCount, isRunning, isConverged, isAnimating } = pattern.getProgress();
+        const { batchCount, maxBatchCount, totalCount, isRunning, isConverged, isAnimating, perf } = pattern.getProgress();
         const max = Math.max(1, maxBatchCount || 1);
         const cur = Math.max(0, batchCount || 0);
         const pct = Math.min(100, Math.round((cur / max) * 100));
 
         if (isAnimating && isRunning) {
-            progressLabel.textContent = 'Animating';
+            progressLabel.textContent = 'Anim';
         } else if (isConverged) {
             progressLabel.textContent = 'Converged';
         } else if (isRunning) {
-            progressLabel.textContent = 'Accumulating';
+            progressLabel.textContent = 'Running';
         } else {
             progressLabel.textContent = 'Paused';
         }
 
         const pts = formatPoints(totalCount);
-        progressVal.textContent = `${cur} / ${max} (${pct}%) \u00B7 ${pts}`;
+        progressVal.textContent = `${cur}/${max} (${pct}%) \u00B7 ${pts}`;
         fill.style.width = pct + '%';
         fill.classList.toggle('studio-progress__fill--done', !!isConverged && !isAnimating);
+
+        if (perf) syncPerfUI(perf);
 
         const running = host.isRunning ? host.isRunning() : !!isRunning;
         playBtn.textContent = running ? 'Pause' : (isConverged && !isAnimating ? 'Replay' : 'Play');

@@ -93,6 +93,17 @@ export function IteratorCPU() {
         mIterParams.iterations.avgDist = avgDist;
     }
 
+    function syncHistogramBuffers(histogram) {
+        const gl = mGL;
+        histogram.swap();
+        const copyProg = AttPrograms.getProgram(gl, 'gpuCopy');
+        copyProg.bind();
+        copyProg.setUniforms({ uSrc: histogram.read });
+        gl.viewport(0, 0, histogram.width, histogram.height);
+        gl.disable(gl.BLEND);
+        copyProg.blit(histogram.write);
+    }
+
     function updateHistogram(opt = {}) {
         const config = mCpuConfig;
         const { histogram, attractor, iterations, coloring, bufTrans, symmetry, group } = mIterParams;
@@ -116,6 +127,9 @@ export function IteratorCPU() {
             uPixelSizeFactor: (pointSize > 1.0) ? (1.0 / (pointSize * pointSize)) : 1.0,
         };
 
+        let batchesDone = 0;
+        let dirty = false;
+
         if (config.needRestart) {
             config.needRestart = false;
             config.pointsPerIteration = 0;
@@ -126,17 +140,30 @@ export function IteratorCPU() {
 
             appendPointToHistogram(histogram, accumulate, batchSize, accUni);
             config.pointsPerIteration = batchSize;
+            dirty = true;
         }
 
-        const steps = opt.singleStep ? 1 : Math.max(1, iterPerFrame | 0);
-        for (let k = 0; k < steps; k++) {
+        const requestedSteps = opt.singleStep
+            ? 1
+            : (Number.isFinite(opt.stepsOverride) ? Math.max(1, opt.stepsOverride | 0) : Math.max(1, iterPerFrame | 0));
+
+        for (let k = 0; k < requestedSteps; k++) {
             if (!opt.singleStep && iterations.batchCount >= iterations.maxBatchCount) {
-                return;
+                break;
             }
             iterate(attractor, group, symmetry, coloringTypeIdx, config.iterationsArray);
             appendPointToHistogram(histogram, accumulate, batchSize, accUni);
             iterations.batchCount++;
+            batchesDone++;
+            dirty = true;
         }
+
+        // Sync histogram.read <-> histogram.write once per frame instead of once per batch
+        if (dirty) {
+            syncHistogramBuffers(histogram);
+        }
+
+        return batchesDone;
     }
 
     function appendPointToHistogram(histogram, accumulate, batchSize, accUni) {
@@ -146,7 +173,7 @@ export function IteratorCPU() {
         cpuAcc.bind();
         cpuAcc.setUniforms(accUni);
         gl.bindBuffer(gl.ARRAY_BUFFER, mCpuConfig.posBuffer);
-        gl.bufferData(gl.ARRAY_BUFFER, mCpuConfig.float32Array, gl.STATIC_DRAW);
+        gl.bufferData(gl.ARRAY_BUFFER, mCpuConfig.float32Array, gl.DYNAMIC_DRAW);
 
         gl.enableVertexAttribArray(mCpuConfig.posLoc);
         gl.vertexAttribPointer(mCpuConfig.posLoc, 4, gl.FLOAT, false, 0, 0);
@@ -162,22 +189,17 @@ export function IteratorCPU() {
             mCpuConfig.pointsPerIteration += batchSize;
         } else {
             gl.disable(gl.BLEND);
+            gl.clearColor(0.0, 0.0, 0.0, 0.0);
             gl.clear(gl.COLOR_BUFFER_BIT);
             gl.enable(gl.BLEND);
             gl.blendFunc(gl.ONE, gl.ONE);
             gl.blendEquation(gl.FUNC_ADD);
+            cpuAcc.setUniforms({ uHistogram: histogram.read });
             mCpuConfig.pointsPerIteration = batchSize;
         }
         gl.drawArrays(gl.POINTS, 0, batchSize);
-        histogram.swap();
-
-        const copyProg = AttPrograms.getProgram(gl, 'gpuCopy');
-        copyProg.bind();
-        copyProg.setUniforms({ uSrc: histogram.read });
-        gl.viewport(0, 0, histogram.width, histogram.height);
-        gl.disable(gl.BLEND);
-        copyProg.blit(histogram.write);
-        histogram.swap();
+        gl.bindBuffer(gl.ARRAY_BUFFER, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
 
     function cpuPnt2fd(group, pnt) {
