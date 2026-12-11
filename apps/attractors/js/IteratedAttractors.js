@@ -1,95 +1,211 @@
-import {    
+import {
     EventDispatcher,
-    createDoubleFBO, 
-    createFBO, 
-    AttractorsFactory, 
+    createDoubleFBO,
+    AttractorsFactory,
     AttPrograms,
-    ParamFloat, 
-    ParamBool, 
+    ParamFloat,
+    ParamBool,
     ParamObj,
     ParamGroup,
     ParamFunc,
     ParamInt,
     ParamChoice,
-
-    iPoint, 
-    
-    mulberry32,
-    splitmix32,
-    lcg,
-    antti2,
-    qrand2x,
-    qrand2y,
-
-    TORADIANS, 
-    cDiv, 
-    cMul, 
-    cAdd, 
+    UndoStack,
+    createParamValueUndo,
+    getParamValues,
+    setParamValues,
+    TORADIANS,
+    cDiv,
+    cMul,
+    cAdd,
     cSub,
     cPolar,
-    cAbs, 
-    cArg, 
-    setParamValues,
-    
+    cAbs,
+    cArg,
     IteratorCPU,
     IteratorGPU,
-    
     ParamsAnimator,
     printBufferData,
-    DataPacking, 
+    DataPacking,
     PointShapes,
+    ColoringTypes,
+    upgradeAttractorParams,
+    createAttractorTransformTool,
     makePatternData,
-    
 } from './modules.js';
-
 
 const MYNAME = 'IteratedAttractor';
 const DEBUG = false;
-const PRINT_TIME = true;
 
-function IteratedAttractor(options){
-    
-    let mEventDispatcher = new EventDispatcher();
-    
-    
-    function addEventListener( evtType, listener ){        
-        if(DEBUG)console.log(`${MYNAME}.addEventListener()`, evtType);
-        mEventDispatcher.addEventListener( evtType, listener );      
-    };
-    
-    //
-    //  called when group was changed 
-    //
-    function setGroup(group) {
-        
-        if(false)console.log(`${MYNAME}.setGroup()`, group );
-        const {state} = mConfig;
-        
-        state.group = group;
-        // update sampler 
-        DataPacking.packGroupToSampler(mGL, state.groupSampler, group); 
-        if(false){
-            let groupData = DataPacking.packGroupToArray(group);
-            let str = DataPacking.groupDataToString(groupData);
-            console.log('groupData: ', str);
+const ICON_UNDO = new URL('../../../lib/symhublib/ui/res/btn_undo.svg', import.meta.url).pathname;
+const ICON_REDO = new URL('../../../lib/symhublib/ui/res/btn_redo.svg', import.meta.url).pathname;
+
+const MAX_HISTORY = 40;
+const STARRED_STORAGE_KEY = 'symchaos_starred_v1';
+
+const TONE_KEYS = new Set(['gamma', 'contrast', 'brightness', 'saturation', 'dynamicRange', 'invert']);
+
+const TONE_PRESETS = {
+    default: {
+        gamma: 2.2, contrast: 1.0, brightness: 0.3, saturation: 0.8, dynamicRange: 0.1, invert: false,
+    },
+    highContrast: {
+        gamma: 2.0, contrast: 1.8, brightness: 0.25, saturation: 1.1, dynamicRange: 0.12, invert: false,
+    },
+    softPastel: {
+        gamma: 2.4, contrast: 0.75, brightness: 0.45, saturation: 0.55, dynamicRange: 0.18, invert: false,
+    },
+    darkGlow: {
+        gamma: 2.2, contrast: 1.4, brightness: 0.35, saturation: 1.15, dynamicRange: 0.14, invert: true,
+    },
+};
+
+const ITER_UNDO_KEYS = [
+    'bufferWidth', 'useGPU', 'accumulate', 'startCount', 'seed',
+    'cloudCenterX', 'cloudCenterY', 'cloudSizeX', 'cloudSizeY',
+    'iterPerFrame', 'batchSize', 'maxBatchCount', 'accumThreshold',
+];
+
+function formatPointCount(n) {
+    if (!Number.isFinite(n) || n <= 0) return '0';
+    if (n >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
+    if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+    if (n >= 1e3) return `${Math.round(n / 1e3)}k`;
+    return String(Math.round(n));
+}
+
+function summarizeAttParams(attType, paramsObj) {
+    if (!paramsObj || typeof paramsObj !== 'object') return attType;
+    const nums = Object.entries(paramsObj)
+        .filter(([, v]) => typeof v === 'number' && Number.isFinite(v))
+        .slice(0, 4)
+        .map(([k, v]) => `${k}=${v.toFixed(2)}`);
+    return nums.length ? `${attType} (${nums.join(', ')})` : attType;
+}
+
+function clonePlain(obj) {
+    return JSON.parse(JSON.stringify(obj));
+}
+
+function loadStarredStorage() {
+    try {
+        if (typeof localStorage === 'undefined') return [];
+        const raw = localStorage.getItem(STARRED_STORAGE_KEY);
+        if (!raw) return [];
+        const arr = JSON.parse(raw);
+        return Array.isArray(arr) ? arr.filter(x => x && x.attType && x.params) : [];
+    } catch (_) {
+        return [];
+    }
+}
+
+function saveStarredStorage(list) {
+    try {
+        if (typeof localStorage === 'undefined') return;
+        localStorage.setItem(STARRED_STORAGE_KEY, JSON.stringify(list.slice(0, 50)));
+    } catch (_) { /* ignore storage quota errors */ }
+}
+
+function IteratedAttractor() {
+
+    const mEventDispatcher = new EventDispatcher();
+    const mListeners = new Set();
+    const mFlushers = new Set();
+
+    let mOwn = 0;
+    let mLoading = 0;
+    let mSyncingRun = false;
+    let mPendingUndoLabel = null;
+
+    function own(fn) {
+        mOwn++;
+        try { return fn(); } finally { mOwn--; }
+    }
+
+    function addEventListener(evtType, listener) {
+        if (DEBUG) console.log(`${MYNAME}.addEventListener()`, evtType);
+        mEventDispatcher.addEventListener(evtType, listener);
+    }
+
+    function addListener(fn) { mListeners.add(fn); }
+    function removeListener(fn) { mListeners.delete(fn); }
+
+    function notifyUI(info = {}) {
+        for (const fn of mListeners) {
+            try { fn(info); } catch (_) { /* ignore */ }
         }
-        onRestart();
-      
-    };
-            
-    let mConfig = {
-        
+    }
+
+    // ── Unified Undo/Redo Hub ────────────────────────────────────────────────
+
+    const mUndoStack = UndoStack({
+        onChange: () => {
+            mEventDispatcher.dispatchEvent({ type: 'undoChanged', target: myself });
+            notifyUI({ reason: 'undo' });
+        },
+    });
+    let mParamUndo = null;
+
+    function flushAllUndo() {
+        for (const fn of mFlushers) {
+            try { fn(); } catch (_) { /* ignore */ }
+        }
+    }
+
+    function pushUndo(entry) {
+        return mUndoStack.push(entry);
+    }
+
+    function undo() {
+        flushAllUndo();
+        return mUndoStack.undo();
+    }
+
+    function redo() {
+        flushAllUndo();
+        return mUndoStack.redo();
+    }
+
+    function getToolboxCommands() {
+        return [
+            {
+                name:     'undo',
+                icon:     ICON_UNDO,
+                title:    'undo (Ctrl+Z)',
+                getTitle: () => {
+                    const lbl = mUndoStack.undoLabel();
+                    return lbl ? `undo: ${lbl} (Ctrl+Z)` : 'undo (Ctrl+Z)';
+                },
+                action:   () => undo(),
+                enabled:  () => mUndoStack.canUndo(),
+            },
+            {
+                name:     'redo',
+                icon:     ICON_REDO,
+                title:    'redo (Ctrl+Y)',
+                getTitle: () => {
+                    const lbl = mUndoStack.redoLabel();
+                    return lbl ? `redo: ${lbl} (Ctrl+Y)` : 'redo (Ctrl+Y)';
+                },
+                action:   () => redo(),
+                enabled:  () => mUndoStack.canRedo(),
+            },
+        ];
+    }
+
+    // ── Configuration State ──────────────────────────────────────────────────
+
+    const mConfig = {
         iterations: {
-            useGPU:       false,
-            isRunning:    true,
-            //iterate:        true,         
+            useGPU:         false,
+            isRunning:      true,
             accumulate:     true,
             startCount:     15,
             seed:           12345,
-            cloudCenterX:   0.,
-            cloudCenterY:   0.,
-            cloudSizeX:     2.,
-            cloudSizeY:     2.,
+            cloudCenterX:   0.0,
+            cloudCenterY:   0.0,
+            cloudSizeX:     2.0,
+            cloudSizeY:     2.0,
             batchSize:      100000,
             iterPerFrame:   1,
             maxBatchCount:  100,
@@ -98,693 +214,1113 @@ function IteratedAttractor(options){
             accumThreshold: 1000,
             printTime:      false,
         },
-        
         attTrans: {
             absolute: true,
-            centerX:    0,
-            centerY:    0,
-            scale:      1,
-            angle:      0,
-        },     
-        
-        bufTrans: {  // transformation of buffer in the parent view 
-            centerX: 0,
-            centerY: 0,
-            scale: 1,
-            angle: 0,            
-            transScale: [1,0],   // transform to render attractor into buffer 
-            transCenter: [0,1],
+            centerX:  0,
+            centerY:  0,
+            scale:    1,
+            angle:    0,
+        },
+        bufTrans: {
+            centerX:     0,
+            centerY:     0,
+            scale:       1,
+            angle:       0,
+            transScale:  [1, 0],
+            transCenter: [0, 1],
         },
         coloring: {
-            gamma:      2.2,
-            contrast:   1, 
-            brightness: 0.3,
-            saturation: 0.8,
-            dynamicRange:0.1,
-            invert:         false,  
-            coloringType: 0, 
+            gamma:        2.2,
+            contrast:     1,
+            brightness:   0.3,
+            saturation:   0.8,
+            dynamicRange: 0.1,
+            invert:       false,
+            coloringType: ColoringTypes.getDefault(),
             colorSpeed:   1,
             colorPhase:   0,
             pointSize:    1,
-            colorSign:    1.,
+            colorSign:    1.0,
             jitter:       1.25,
             pointsAA:     false,
             pointShape:   PointShapes.getDefault(),
         },
         symmetry: {
-            enabled:    false,        
-            maxIter:    5, 
-            useCrown:   false, 
-            shellThickness: 0.01, 
+            enabled:        false,
+            maxIter:        5,
+            useCrown:       false,
+            shellThickness: 0.01,
         },
-        
-        state: { // current state data
-            histogram:      null,
-            group:          null,
-            attType:        null,   
-            attractor:      null,
-            attCreator:     null,
-            attAnimator:    null,
-            renderedBuffer: null,  
-            bufferWidth:    1000, //(1 << 10), // 20 
-            needToClear:    true,
-            needToRender:   true,
-            needToIterate:  true,
-            totalCount:     0,
+        state: {
+            histogram:         null,
+            group:             null,
+            attType:           null,
+            attractor:         null,
+            attCreator:        null,
+            attAnimator:       null,
+            renderedBuffer:    null,
+            bufferWidth:       1000,
+            oldBufferWidth:    0,
+            needToClear:       true,
+            needToRender:      true,
+            singleStepPending: false,
+            totalCount:        0,
         },
-        
-        
-        
     };
-    
+
     let mParams = null;
-    let myself = null; 
+    let myself = null;
     let mGL = null;
-    
-    
+
     let mIteratorGPU = null;
     let mIteratorCPU = null;
-    let mIterator = null;    
+    let mIterator = null;
+
+    // ── Parameter Locks, Exploration History & Starred Favorites ─────────────
+
+    const mLockedParams = new Set();
+    let mHistory = [];
+    let mHistoryIndex = -1;
+    let mStarred = loadStarredStorage();
+
+    function captureAttractorEntry() {
+        const { state } = mConfig;
+        if (!state.attractor) return null;
+        const p = getParamValues(state.attractor.getParams());
+        return {
+            attType: state.attType,
+            params:  clonePlain(p),
+            label:   summarizeAttParams(state.attType, p),
+        };
+    }
+
+    function sameAttractorEntry(a, b) {
+        if (!a || !b) return false;
+        return a.attType === b.attType && JSON.stringify(a.params) === JSON.stringify(b.params);
+    }
+
+    function recordHistoryEntry() {
+        const entry = captureAttractorEntry();
+        if (!entry) return;
+        if (mHistoryIndex >= 0 && sameAttractorEntry(mHistory[mHistoryIndex], entry)) return;
+        if (mHistoryIndex < mHistory.length - 1) {
+            mHistory = mHistory.slice(0, mHistoryIndex + 1);
+        }
+        mHistory.push({ ...entry, ts: Date.now() });
+        if (mHistory.length > MAX_HISTORY) {
+            mHistory.shift();
+        }
+        mHistoryIndex = mHistory.length - 1;
+        notifyUI({ reason: 'history' });
+    }
+
+    function applyAttractorEntry(entry, label = 'history') {
+        if (!entry || !entry.attType) return false;
+        withUndoStep(label, () => {
+            if (mConfig.state.attType !== entry.attType) {
+                mParams.attType.setValue(entry.attType);
+            }
+            if (entry.params && mConfig.state.attractor) {
+                setParamValues(mConfig.state.attractor.getParams(), entry.params, false);
+            }
+            onRestart();
+        });
+        notifyUI({ reason: 'history' });
+        return true;
+    }
+
+    function isParamLocked(key) { return mLockedParams.has(key); }
+
+    function setParamLocked(key, locked) {
+        if (locked) mLockedParams.add(key);
+        else mLockedParams.delete(key);
+        notifyUI({ reason: 'locks' });
+    }
+
+    function toggleParamLock(key) {
+        setParamLocked(key, !mLockedParams.has(key));
+        return mLockedParams.has(key);
+    }
+
+    function clearParamLocks() {
+        if (mLockedParams.size === 0) return;
+        mLockedParams.clear();
+        notifyUI({ reason: 'locks' });
+    }
+
+    function pruneLocksForCurrentAttractor() {
+        const names = new Set(mConfig.state.attractor?.getParamNames?.() || []);
+        for (const k of [...mLockedParams]) {
+            if (!names.has(k)) mLockedParams.delete(k);
+        }
+    }
+
+    function isCurrentStarred() {
+        const cur = captureAttractorEntry();
+        return !!cur && mStarred.some(s => sameAttractorEntry(s, cur));
+    }
+
+    function toggleStar() {
+        const cur = captureAttractorEntry();
+        if (!cur) return false;
+        const idx = mStarred.findIndex(s => sameAttractorEntry(s, cur));
+        if (idx >= 0) {
+            mStarred.splice(idx, 1);
+            saveStarredStorage(mStarred);
+            notifyUI({ reason: 'starred' });
+            return false;
+        }
+        mStarred.unshift({ ...cur, id: `star_${Date.now()}_${Math.random().toString(36).slice(2, 6)}` });
+        if (mStarred.length > 50) mStarred.length = 50;
+        saveStarredStorage(mStarred);
+        notifyUI({ reason: 'starred' });
+        return true;
+    }
+
+    function removeStarred(id) {
+        const idx = mStarred.findIndex(s => s.id === id);
+        if (idx < 0) return false;
+        mStarred.splice(idx, 1);
+        saveStarredStorage(mStarred);
+        notifyUI({ reason: 'starred' });
+        return true;
+    }
+
+    // ── Undo Snapshot & Restore ──────────────────────────────────────────────
+
+    function getUndoSnapshot() {
+        const iterFull = mParams.iterations.getValue();
+        const iterClean = {};
+        for (const k of ITER_UNDO_KEYS) {
+            if (k in iterFull) iterClean[k] = iterFull[k];
+        }
+        return {
+            attType:    mParams.attType.getValue(),
+            attractor:  mParams.attractor.getValue(),
+            attTrans:   mParams.attTrans.getValue(),
+            coloring:   mParams.coloring.getValue(),
+            symmetry:   mParams.symmetry.getValue(),
+            iterations: iterClean,
+            animation:  mParams.animation.getValue(),
+        };
+    }
+
+    function describeUndoOps(ops) {
+        if (mPendingUndoLabel) {
+            const lbl = mPendingUndoLabel;
+            mPendingUndoLabel = null;
+            return lbl;
+        }
+        if (!ops || !ops.length) return 'change';
+        const roots = [...new Set(ops.map(o => o.path[0]))];
+        if (roots.includes('attType')) {
+            const op = ops.find(o => o.path[0] === 'attType');
+            return op ? `type: ${op.after}` : 'attractor type';
+        }
+        if (roots.length === 1) {
+            switch (roots[0]) {
+                case 'attractor':  return `${mConfig.state.attType || 'attractor'} params`;
+                case 'attTrans':   return 'attractor transform';
+                case 'symmetry':   return 'orbit symmetry';
+                case 'iterations': return 'iterations';
+                case 'animation':  return 'animation';
+                case 'coloring': {
+                    const subKeys = ops.map(o => o.path[1]).filter(Boolean);
+                    const allTone = subKeys.length > 0 && subKeys.every(k => TONE_KEYS.has(k));
+                    return allTone ? 'tone mapping' : 'point coloring';
+                }
+            }
+        }
+        return roots.slice(0, 2).join(', ');
+    }
+
+    function applyUndoPart(part) {
+        if (!part || typeof part !== 'object') return;
+        let needsRestart = false;
+
+        own(() => {
+            // Switch attractor type before applying attractor params
+            if ('attType' in part) {
+                mParams.attType.setValue(part.attType);
+                needsRestart = true;
+            }
+            if ('attractor' in part) {
+                mParams.attractor.setValue(part.attractor, false);
+                needsRestart = true;
+            }
+            if ('attTrans' in part) {
+                mParams.attTrans.setValue(part.attTrans, false);
+                needsRestart = true;
+            }
+            if ('iterations' in part) {
+                mParams.iterations.setValue(part.iterations, false);
+                needsRestart = true;
+            }
+            if ('symmetry' in part) {
+                mParams.symmetry.setValue(part.symmetry, false);
+                needsRestart = true;
+            }
+            if ('animation' in part) {
+                mParams.animation.setValue(part.animation, false);
+                needsRestart = true;
+            }
+            if ('coloring' in part) {
+                mParams.coloring.setValue(part.coloring, false);
+                const colKeys = Object.keys(part.coloring || {});
+                if (colKeys.some(k => !TONE_KEYS.has(k))) {
+                    needsRestart = true;
+                }
+            }
+        });
+
+        if (needsRestart) onRestart();
+        else onRerender();
+        const restored = captureAttractorEntry();
+        if (restored) {
+            const matchIdx = mHistory.findIndex(h => sameAttractorEntry(h, restored));
+            if (matchIdx >= 0) mHistoryIndex = matchIdx;
+        }
+        notifyUI({ reason: 'undoApply' });
+    }
+
+    function recordParamChange(system = false, load = false) {
+        if (mParamUndo) mParamUndo.changed(system || mOwn > 0, load || mLoading > 0);
+    }
+
+    function withUndoStep(label, fn) {
+        if (mParamUndo) mParamUndo.flush();
+        mPendingUndoLabel = label;
+        const result = fn();
+        if (mParamUndo) {
+            mParamUndo.step();
+            mParamUndo.flush();
+        }
+        mPendingUndoLabel = null;
+        return result;
+    }
+
+    // ── Initialization & Group Handling ──────────────────────────────────────
+
+    function setGroup(group) {
+        const { state } = mConfig;
+        state.group = group;
+        if (mGL && state.groupSampler && group) {
+            DataPacking.packGroupToSampler(mGL, state.groupSampler, group);
+        }
+        onRestart();
+    }
 
     function init(glContext) {
+        mGL = glContext ? glContext.gl : null;
+        const gl = mGL;
+        const { state } = mConfig;
 
-        
-        mGL = glContext.gl;
-        let gl = mGL;
-        
-        const {state} = mConfig;
-        
         state.attCreator = AttractorsFactory();
         state.attType = state.attCreator.getDefaultName();
         state.attractor = state.attCreator.getObject(state.attType);
         state.attractor.addEventListener('attractorChanged', onAttractorChanged);
-        state.attAnimator = ParamsAnimator({count: 5, onChange: onAnimatorChanged, paramSource:state.attractor});
-                
-        state.groupSampler = DataPacking.createGroupDataSampler(gl);
+        state.attAnimator = ParamsAnimator({
+            count: 5,
+            onChange: onAnimatorChanged,
+            paramSource: state.attractor,
+        });
+
+        if (gl) {
+            state.groupSampler = DataPacking.createGroupDataSampler(gl);
+        }
         mParams = makeParams(mConfig);
 
-        if(DEBUG)console.log(`${MYNAME}.init() gl:`,gl);
-        
-        if(!mIteratorCPU){
-            mIteratorCPU = IteratorCPU();
+        mParamUndo = createParamValueUndo({
+            getValue:  getUndoSnapshot,
+            setValue:  applyUndoPart,
+            push:      (entry) => pushUndo(entry),
+            label:     '',
+            describe:  describeUndoOps,
+            onApplied: () => {
+                mEventDispatcher.dispatchEvent({ type: 'undoChanged', target: myself });
+                notifyUI({ reason: 'undoApply' });
+            },
+        });
+        mFlushers.add(() => { if (mParamUndo) mParamUndo.flush(); });
+
+        if (!mIteratorCPU) mIteratorCPU = IteratorCPU();
+        if (!mIteratorGPU) mIteratorGPU = IteratorGPU();
+
+        if (gl) {
+            initBuffers();
+            initIterators();
         }
-        if(!mIteratorGPU) {
-            mIteratorGPU = IteratorGPU();
-        }
-        
-        initBuffers();
-        
-        initIterators();
-                    
+
+        recordHistoryEntry();
     }
 
-    function initIterators(){
-        
+    function initIterators() {
         mIteratorCPU.init(mGL, mConfig);
-        mIteratorGPU.init(mGL, mConfig);        
-        
+        mIteratorGPU.init(mGL, mConfig);
     }
 
-    function initBuffers(){
-        
-        const {state} = mConfig;
-        let gl = mGL;
-        state.renderedBuffer = createImageBuffer(gl, state.bufferWidth);
-        state.histogram = createHistogramBuffer(gl, state.bufferWidth);
-        state.oldBufferWidth = state.bufferWidth;
+    function initBuffers() {
+        const { state } = mConfig;
+        const gl = mGL;
+        if (!gl) return;
+        const w = Math.max(64, Math.min(4096, state.bufferWidth | 0));
+        state.bufferWidth = w;
+        state.renderedBuffer = createImageBuffer(gl, w);
+        state.histogram = createHistogramBuffer(gl, w);
+        state.oldBufferWidth = w;
+        state.needToClear = true;
+        state.needToRender = true;
     }
 
-    //
-    //  it is called when we need to restart iterations 
-    //
-    function restart(){
-        
-        if(DEBUG) console.log(`${MYNAME}.restart()`);
-        const {state} = mConfig;
-        const iterParams = {
-            histogram:      state.histogram,
-            attractor:      state.attractor,
-            groupSampler:   state.groupSampler,
-            group:          state.group,
-            coloring:       mConfig.coloring,
-            iterations:     mConfig.iterations,
-            bufTrans:       mConfig.bufTrans,
-            symmetry:       mConfig.symmetry,
-            
+    // ── Playback & Convergence Lifecycle ─────────────────────────────────────
+
+    function dispatchRunChanged(running) {
+        if (mSyncingRun) return;
+        mSyncingRun = true;
+        try {
+            mEventDispatcher.dispatchEvent({ type: 'runChanged', running: !!running, target: myself });
+        } finally {
+            mSyncingRun = false;
         }
-        
-        if(mConfig.iterations.useGPU){
-            mIterator =  mIteratorGPU;
+    }
+
+    function setRunning(running) {
+        const want = !!running;
+        const it = mConfig.iterations;
+        const { state } = mConfig;
+        const converged = (it.batchCount || 0) >= Math.max(1, it.maxBatchCount || 1);
+
+        if (want) {
+            if (converged && !state.attAnimator.enabled) {
+                state.needToClear = true;
+                it.batchCount = 0;
+                if (mParams?.iterations?.batchCount) mParams.iterations.batchCount.updateDisplay();
+            }
+            it.isRunning = true;
+            state.needToRender = true;
         } else {
-            mIterator =  mIteratorCPU;
+            it.isRunning = false;
+            if (!state.singleStepPending) state.needToRender = false;
         }
-        
-        mConfig.iterations.batchCount = 0;
-        mParams.iterations.batchCount.updateDisplay();
-        mIterator.restart(iterParams);
-        
+        if (mParams?.iterations?.isRunning) mParams.iterations.isRunning.updateDisplay();
+        notifyUI({ reason: 'run' });
+        if (want) scheduleRepaint();
     }
-    
-    
-    function clearHistogram(gl, buffer){
-        
+
+    function isConverged() {
+        const it = mConfig.iterations;
+        return (it.batchCount || 0) >= Math.max(1, it.maxBatchCount || 1);
+    }
+
+    function restartIterator() {
+        if (DEBUG) console.log(`${MYNAME}.restartIterator()`);
+        const { state } = mConfig;
+        const iterParams = {
+            histogram:    state.histogram,
+            attractor:    state.attractor,
+            groupSampler: state.groupSampler,
+            group:        state.group,
+            coloring:     mConfig.coloring,
+            iterations:   mConfig.iterations,
+            bufTrans:     mConfig.bufTrans,
+            symmetry:     mConfig.symmetry,
+        };
+
+        mIterator = mConfig.iterations.useGPU ? mIteratorGPU : mIteratorCPU;
+        mConfig.iterations.batchCount = 0;
+        if (mParams?.iterations?.batchCount) mParams.iterations.batchCount.updateDisplay();
+        if (mIterator) mIterator.restart(iterParams);
+    }
+
+    function clearHistogram(gl, buffer) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, buffer.fbo);
         gl.disable(gl.BLEND);
         gl.clearColor(0.0, 0.0, 0.0, 0.0);
         gl.clear(gl.COLOR_BUFFER_BIT);
     }
 
-    function render(arg){
-        if(DEBUG)console.log(`${MYNAME}.render()`, arg);
-        const {state} = mConfig;
-        if(state.attAnimator.enabled){
-        
-            state.attAnimator.setTime(arg.animationTime);
-            let values = mConfig.state.attAnimator.getValues();
-            state.attractor.setParamValues(values);
+    function render(arg) {
+        if (DEBUG) console.log(`${MYNAME}.render()`, arg);
+        const { state } = mConfig;
+        if (state.attAnimator && state.attAnimator.enabled) {
+            own(() => {
+                state.attAnimator.setTime(arg.animationTime);
+                const values = state.attAnimator.getValues();
+                state.attractor.setParamValues(values);
+            });
         }
     }
 
-    function getSimBuffer(options){
-        
+    function getSimBuffer(options) {
+        if (options && options.patternTransConfig) {
+            const bufTrans = mConfig.bufTrans;
+            const patTrans = options.patternTransConfig;
 
-        if(options.patternTransConfig){
-        
-            // buffer was possible moved         
-            let bufTrans = mConfig.bufTrans;
-            let patTrans = options.patternTransConfig;
-            
-            if( patTrans.centerX != bufTrans.centerX || 
-                patTrans.centerY != bufTrans.centerY ||
-                patTrans.scale   != bufTrans.scale ||
-                patTrans.angle   != bufTrans.angle) {
-                
-                // buffer moved, need to re-render 
-                bufTrans.centerX    = patTrans.centerX;
-                bufTrans.centerY    = patTrans.centerY;
-                bufTrans.scale      = patTrans.scale;
-                bufTrans.angle      = patTrans.angle;
+            if (patTrans.centerX !== bufTrans.centerX ||
+                patTrans.centerY !== bufTrans.centerY ||
+                patTrans.scale   !== bufTrans.scale   ||
+                patTrans.angle   !== bufTrans.angle) {
+                bufTrans.centerX = patTrans.centerX;
+                bufTrans.centerY = patTrans.centerY;
+                bufTrans.scale   = patTrans.scale;
+                bufTrans.angle   = patTrans.angle;
                 mConfig.state.needToRender = true;
-                mConfig.state.needToClear = true;
-                if(DEBUG)console.log(`${MYNAME} patTrans changed`);
+                mConfig.state.needToClear  = true;
+                if (!mConfig.iterations.isRunning) {
+                    mConfig.iterations.isRunning = true;
+                    if (mParams?.iterations?.isRunning) mParams.iterations.isRunning.updateDisplay();
+                    dispatchRunChanged(true);
+                }
             }
         }
-        
-        
-        if(mConfig.state.oldBufferWidth != mConfig.state.bufferWidth)
+
+        if (mConfig.state.oldBufferWidth !== mConfig.state.bufferWidth) {
             initBuffers();
-        
-        if(mConfig.state.needToRender) {
-            renderBuffer(options);            
         }
-        
-        if(mConfig.iterations.isRunning) 
+
+        if (mConfig.state.needToRender) {
+            renderBuffer(options);
+        }
+
+        const stillWorking = mConfig.iterations.isRunning && (
+            !isConverged() || !!mConfig.state.attAnimator?.enabled
+        );
+        if (stillWorking) {
             scheduleRepaint();
+        }
         return mConfig.state.renderedBuffer;
     }
-     
-    function getPatternData(options){
 
-        return makePatternData({mainBuffer: getSimBuffer(options)});
-
+    function getPatternData(options) {
+        return makePatternData({ mainBuffer: getSimBuffer(options) });
     }
-     
-    
-    let debugCount = 0;
-    
-    function renderBuffer(options){
-        
-        if(debugCount -- > 0) console.log(`${MYNAME}.renderBuffer()`, options);
 
-        let gl = mGL;
-                    
-        const {state, coloring} = mConfig;
-        
-        if(state.attAnimator.enabled && state.attAnimator.isModified){        
-            let values = mConfig.state.attAnimator.getValues();
-            state.attractor.setParamValues(values);
+    function renderBuffer() {
+        const gl = mGL;
+        if (!gl) return;
+        const { state, coloring, iterations } = mConfig;
+
+        if (state.attAnimator && state.attAnimator.enabled && state.attAnimator.isModified) {
+            own(() => {
+                const values = state.attAnimator.getValues();
+                state.attractor.setParamValues(values);
+            });
         }
 
-        if(state.needToClear){
-            
-            if(DEBUG)console.log(`${MYNAME}.clearHistogram()`);
+        if (state.needToClear) {
             clearHistogram(gl, state.histogram.write);
             state.histogram.swap();
             clearHistogram(gl, state.histogram.write);
-            restart();
+            restartIterator();
             state.needToClear = false;
             state.totalCount = 0;
         }
-        
+
         initAttTransforms();
 
-        
-        if(false)console.log(`${MYNAME}.render() gl: `, gl, buffer);
-        
-        
-        let cfg = mConfig;
-        let {iterations} = mConfig;
-        
-        if(state.totalCount == 0 || iterations.batchCount < iterations.maxBatchCount){
-            
+        const wantStep = !!state.singleStepPending;
+        const wantInitial = state.totalCount === 0;
+        const wantAccum = iterations.isRunning && iterations.batchCount < iterations.maxBatchCount;
+
+        if (wantStep || wantInitial || wantAccum) {
             const start = performance.now();
-            mIterator.updateHistogram();
-            if(cfg.iterations.printTime) {
-                if(false) mGL.finish(); 
+            mIterator.updateHistogram({ singleStep: wantStep });
+            if (iterations.printTime) {
                 const duration = performance.now() - start;
                 console.log(`updateHistogram() time: ${duration.toFixed(4)} ms`);
             }
             state.totalCount = mIterator.getPointsCount();
-            
-            //iterations.batchCount is updated by mIterator
             mParams.iterations.batchCount.updateDisplay();
             mParams.iterations.avgDist.updateDisplay();
-         } else {
+
+            if (wantStep) {
+                state.singleStepPending = false;
+                state.needToRender = false;
+            } else if (!iterations.isRunning) {
+                state.needToRender = false;
+            } else if (iterations.batchCount >= iterations.maxBatchCount && !state.attAnimator.enabled) {
+                state.needToRender = false;
+                iterations.isRunning = false;
+                mParams.iterations.isRunning.updateDisplay();
+                dispatchRunChanged(false);
+                notifyUI({ reason: 'converged' });
+            }
+        } else if (!state.attAnimator.enabled) {
             state.needToRender = false;
-         }
-        
-        
-        if(true){
-        
-            let buffer = state.renderedBuffer.read;
-            let histRenderer = AttPrograms.getProgram(gl, 'histogramRenderer');        
-            gl.viewport(0, 0, buffer.width, buffer.height);  
-                    
-            histRenderer.bind();
-            const {bufferWidth} = state;
-            const {gamma,contrast,brightness,saturation,dynamicRange,invert, pointSize} = coloring;
-            let histUni = {
-                src:            state.histogram.read,
-                scale:          state.totalCount / (bufferWidth*bufferWidth),
-                gamma:          gamma,
-                contrast:       contrast,
-                brightness:     brightness,
-                saturation:     saturation,
-                dynamicRange:   dynamicRange,
-                invert:         invert, 
-            };
-            
-            histRenderer.setUniforms(histUni);
-            gl.disable(gl.BLEND); 
-            //if(DEBUG) console.log(`${MYNAME} histRenderer.blit()`);
-            histRenderer.blit(buffer);
-        }        
-                       
-    } // render()
+            if (iterations.isRunning && iterations.batchCount >= iterations.maxBatchCount) {
+                iterations.isRunning = false;
+                mParams.iterations.isRunning.updateDisplay();
+                dispatchRunChanged(false);
+                notifyUI({ reason: 'converged' });
+            }
+        }
 
+        // Blit histogram with current tone mapping into renderedBuffer
+        const buffer = state.renderedBuffer.read;
+        const histRenderer = AttPrograms.getProgram(gl, 'histogramRenderer');
+        gl.viewport(0, 0, buffer.width, buffer.height);
 
-    //
-    //
-    //
-    function initAttTransforms(){
-    
+        histRenderer.bind();
+        const { bufferWidth } = state;
+        const { gamma, contrast, brightness, saturation, dynamicRange, invert } = coloring;
+        histRenderer.setUniforms({
+            src:          state.histogram.read,
+            scale:        Math.max(1e-9, state.totalCount / (bufferWidth * bufferWidth)),
+            gamma,
+            contrast,
+            brightness,
+            saturation,
+            dynamicRange,
+            invert,
+        });
+        gl.disable(gl.BLEND);
+        histRenderer.blit(buffer);
+    }
+
+    function initAttTransforms() {
         const cfg = mConfig;
-        
-        let attTrans = cfg.attTrans;
-        
-        let attScale = cPolar(attTrans.scale, attTrans.angle * TORADIANS);
-        let attCenter = [attTrans.centerX,attTrans.centerY];
-        
+        const attTrans = cfg.attTrans;
+        const attScale = cPolar(attTrans.scale, attTrans.angle * TORADIANS);
+        const attCenter = [attTrans.centerX, attTrans.centerY];
+
         const bufTrans = cfg.bufTrans;
-        let bufCenter = [bufTrans.centerX, bufTrans.centerY];
-        let bufScale = cPolar(bufTrans.scale, bufTrans.angle*TORADIANS);
-        
+        const bufCenter = [bufTrans.centerX, bufTrans.centerY];
+        const bufScale = cPolar(bufTrans.scale, bufTrans.angle * TORADIANS);
+
         let transScale = attScale;
         let transCenter = attCenter;
-        if(attTrans.absolute) {
+        if (attTrans.absolute) {
             transScale = cDiv(attScale, bufScale);
-            transCenter = cDiv(cSub(attCenter, bufCenter),bufScale);                
+            transCenter = cDiv(cSub(attCenter, bufCenter), bufScale);
         }
-        
-        //
-        // save the transformation to use for symmetrization step 
-        //
+
         cfg.bufTrans.transScale  = transScale;
         cfg.bufTrans.transCenter = transCenter;
     }
-        
-    function informListeners(){
 
-
-        mEventDispatcher.dispatchEvent({type: 'imageChanged', target: myself});
-      
+    function informListeners() {
+        mEventDispatcher.dispatchEvent({ type: 'imageChanged', target: myself });
     }
 
-    function scheduleRepaint(){
-        
+    function scheduleRepaint() {
         informListeners();
-
     }
 
-    function onAnimatorChanged(){
-        if(true)console.log(`${MYNAME}.onAnimatorChanged()`); 
+    function onAnimatorChanged() {
+        recordParamChange();
         mConfig.state.needToRender = true;
+        if (mConfig.state.attAnimator.enabled && !mConfig.iterations.isRunning) {
+            mConfig.iterations.isRunning = true;
+            if (mParams?.iterations?.isRunning) mParams.iterations.isRunning.updateDisplay();
+            dispatchRunChanged(true);
+        }
         informListeners();
+        notifyUI({ reason: 'animator' });
     }
-    
-    function onAttractorChanged(){
-        
-        if(DEBUG)console.log(`${MYNAME}.onAttractorChanged()`); 
-        scheduleRepaint();
+
+    function onAttractorChanged() {
+        recordParamChange();
         onRestart();
+        notifyUI({ reason: 'attractor' });
     }
-    
-    function onSingleStep(){
-        mConfig.state.needToIterate = true;
+
+    function singleStep() {
+        const it = mConfig.iterations;
+        if (it.isRunning) {
+            it.isRunning = false;
+            if (mParams?.iterations?.isRunning) mParams.iterations.isRunning.updateDisplay();
+            dispatchRunChanged(false);
+        }
+        mConfig.state.singleStepPending = true;
+        mConfig.state.needToRender = true;
         scheduleRepaint();
+        notifyUI({ reason: 'step' });
     }
 
-    function onPrintHistogram(){
-        let hist = mConfig.state.histogram.read;        
-        printBufferData(mGL, hist);
-    }
-
-    function onPrintBuffer(){
-        let buf = mConfig.state.renderedBuffer.read;        
-        printBufferData(mGL, buf);
-    }
-    
-    
-    //
-    //  convert on user request between absolute and relative transform
-    //
-    function onConvertTransformAbs2Rel(){
-    
-        // Ca - absolute center 
-        // Sa - absolute scale 
-        //
-        // Cr - relative center
-        // Sr - relative scale
-        // 
-        // Cb - buffer center
-        // Sb - buffer scale 
-        // 
-        // relative to absolute transform
-        // Sa = Sb * Sr
-        // Ca = Sb * Cr + Cb;
-        //
-        // absolute to relative transform
-        // Sra = Sa/Sb
-        // Cra = (Ca - Cb)/Sb;
-        const {attTrans, bufTrans} = mConfig;
-        console.log(`${MYNAME} onConvertTransform()`, attTrans.absolute);
-        // attractor transform params
-        let Sa = cPolar(attTrans.scale, attTrans.angle * TORADIANS);
-        let Ca = [attTrans.centerX,attTrans.centerY];   
-        
-        // buffer transform params     
-        let Sb = cPolar(bufTrans.scale, bufTrans.angle*TORADIANS);        
-        let Cb = [bufTrans.centerX, bufTrans.centerY];
-        console.log('bufTrans:', bufTrans);
-        attTrans.absolute = !attTrans.absolute;
-        console.log('attTrans.absolute:', attTrans.absolute);
-
-        let sa, ca;
-        if(attTrans.absolute){
-            console.log('convert to absolute');
-            // relative to absolute transform
-            // sa = Sb * Sa
-            // ca = Sb * Ca + Cb;
-            sa = cMul(Sb,Sa);
-            ca = cAdd(cMul(Sb, Ca), Cb);   
-            console.log('Sa:', Sa, 'Ca:', Ca);
-            console.log('Sb:', Sb, 'Cb:', Cb);
-            console.log('sa:', sa, 'ca:', ca);   
-        } else {
-            console.log('convert to relative');
-            // absolute to relative  
-            // sa = Sa/Sb
-            // ca = (Ca - Cb)/Sb;              
-            sa = cDiv(Sa,Sb);
-            ca = cDiv(cSub(Ca, Cb), Sb);
-            console.log('Sa:', Sa, 'Ca:', Ca);
-            console.log('Sb:', Sb, 'Cb:', Cb);
-            console.log('sa:', sa, 'ca:', ca);   
+    function onPrintHistogram() {
+        if (mGL && mConfig.state.histogram) {
+            printBufferData(mGL, mConfig.state.histogram.read);
         }
-        attTrans.centerX = ca[0];
-        attTrans.centerY = ca[1];
-        attTrans.scale = cAbs(sa);
-        attTrans.angle = cArg(sa)/TORADIANS;
-        let par = mParams.attTrans;
-        par.centerX.updateDisplay();
-        par.centerY.updateDisplay();
-        par.scale.updateDisplay();
-        par.angle.updateDisplay();
-        par.absolute.updateDisplay();
-        
-        onAttractorChanged();
-         
     }
-    
-    //
-    //
-    //
-    function makeParams(cfg){
-                
-        if(DEBUG)console.log(`${MYNAME}.makeParams() `);
-        let onc = onRerender;
-        let onres = onRestart;
-        let {state} = cfg;
-        let params = {
-            attType:        ParamChoice({obj: state, key: 'attType', choice: state.attCreator.getNames(), onChange: onAttTypeChanged}),
-            attractor:      ParamObj({name:'attractor params', obj: state.attractor}),
-            animation:      ParamObj({name:'attractor animation', obj: state.attAnimator}),
-            attTrans:       makeAttTransParams(cfg.attTrans, onres),
-            iterations:     makeIterationsParams(cfg.iterations, onres),
-            symmetry:       makeSymmetryParams(cfg.symmetry, onres),            
-            coloring:       makeColoringParams(cfg.coloring),
+
+    function onPrintBuffer() {
+        if (mGL && mConfig.state.renderedBuffer) {
+            printBufferData(mGL, mConfig.state.renderedBuffer.read);
         }
-        return params;
-        
     }
-    
-    
-    function makeColoringParams(ccfg){
-    
-        let onc = onRerender;
-        let onres = onRestart;
-    
-        return ParamGroup({
-            name:   'coloring',
-            params: {
-                gamma:          ParamFloat({obj:ccfg,key:'gamma', onChange:onc}),
-                contrast:       ParamFloat({obj:ccfg,key:'contrast', onChange:onc}),
-                brightness:     ParamFloat({obj:ccfg,key:'brightness', onChange:onc}),
-                saturation:     ParamFloat({obj:ccfg,key:'saturation', onChange:onc}),
-                dynamicRange:   ParamFloat({obj:ccfg,key:'dynamicRange', onChange:onc}),
-                invert:         ParamBool({obj:ccfg,key:'invert', onChange:onc}),   
-                            
-                coloringType:   ParamInt({obj:ccfg,key:'coloringType', onChange:onres}),
-                colorSpeed:     ParamFloat({obj:ccfg,key:'colorSpeed', onChange:onres}),
-                colorPhase:     ParamFloat({obj:ccfg,key:'colorPhase', onChange:onres}),
-                pointSize:      ParamFloat({obj:ccfg,key:'pointSize', onChange:onres}),
-                colorSign:      ParamFloat({obj:ccfg,key:'colorSign', onChange:onres}),
-                jitter:         ParamFloat({obj:ccfg,key:'jitter',   onChange:onres}),
-                pointsAA:       ParamFloat({obj:ccfg,key:'pointsAA', onChange:onres}),
-                pointShape:    ParamChoice({obj: ccfg, key:'pointShape', choice:PointShapes.getNames(), onChange: onres}),
-            },            
+
+    function onConvertTransformAbs2Rel() {
+        withUndoStep('convert abs \u2194 rel', () => {
+            const { attTrans, bufTrans } = mConfig;
+            const Sa = cPolar(attTrans.scale, attTrans.angle * TORADIANS);
+            const Ca = [attTrans.centerX, attTrans.centerY];
+            const Sb = cPolar(bufTrans.scale, bufTrans.angle * TORADIANS);
+            const Cb = [bufTrans.centerX, bufTrans.centerY];
+
+            attTrans.absolute = !attTrans.absolute;
+            let sa, ca;
+            if (attTrans.absolute) {
+                sa = cMul(Sb, Sa);
+                ca = cAdd(cMul(Sb, Ca), Cb);
+            } else {
+                sa = cDiv(Sa, Sb);
+                ca = cDiv(cSub(Ca, Cb), Sb);
+            }
+            attTrans.centerX = ca[0];
+            attTrans.centerY = ca[1];
+            attTrans.scale = cAbs(sa);
+            attTrans.angle = cArg(sa) / TORADIANS;
+
+            const par = mParams.attTrans;
+            par.centerX.updateDisplay();
+            par.centerY.updateDisplay();
+            par.scale.updateDisplay();
+            par.angle.updateDisplay();
+            par.absolute.updateDisplay();
+
+            onRestart();
         });
-    
+        notifyUI({ reason: 'attTrans' });
     }
 
-    function makeAttTransParams(tcfg, onc){
-        
-        return ParamGroup({
-            name:   'attractor transform',
-            params: {        
-                absolute:       ParamBool({obj:tcfg, key: 'absolute', onChange: onc}),
-                abs2rel:        ParamFunc({func: onConvertTransformAbs2Rel,name: 'abs<->rel'}),
-                centerX:        ParamFloat({obj:tcfg, key: 'centerX', onChange: onc}),
-                centerY:        ParamFloat({obj:tcfg, key: 'centerY', onChange: onc}),
-                scale:          ParamFloat({obj:tcfg, key: 'scale', onChange: onc}),
-                angle:          ParamFloat({obj:tcfg, key: 'angle', name:'angle(deg)', onChange: onc}),                
-                }
-            });
-    
+    function setAttTrans(patch, { fromTool = false } = {}) {
+        const t = mConfig.attTrans;
+        let changed = false;
+        for (const k of ['absolute', 'centerX', 'centerY', 'scale', 'angle']) {
+            if (k in patch && patch[k] !== t[k]) {
+                t[k] = patch[k];
+                if (mParams?.attTrans?.[k]) mParams.attTrans[k].updateDisplay();
+                changed = true;
+            }
+        }
+        if (!changed) return;
+        recordParamChange(false);
+        if (!fromTool && mParamUndo) mParamUndo.step();
+        onRestart();
+        notifyUI({ reason: 'attTrans' });
     }
-    
-    function makeIterationsParams(icfg, onc){
-        let sconfig = mConfig.state;
+
+    function resetAttTrans() {
+        withUndoStep('reset attractor transform', () => {
+            const t = mConfig.attTrans;
+            t.centerX = 0;
+            t.centerY = 0;
+            t.scale = 0.35;
+            t.angle = 0;
+            for (const k of ['centerX', 'centerY', 'scale', 'angle']) {
+                mParams.attTrans[k].updateDisplay();
+            }
+            onRestart();
+        });
+        notifyUI({ reason: 'attTrans' });
+    }
+
+    function centerAttTrans() {
+        withUndoStep('center attractor', () => {
+            mConfig.attTrans.centerX = 0;
+            mConfig.attTrans.centerY = 0;
+            mParams.attTrans.centerX.updateDisplay();
+            mParams.attTrans.centerY.updateDisplay();
+            onRestart();
+        });
+        notifyUI({ reason: 'attTrans' });
+    }
+
+    function applyTonePreset(presetId = 'default') {
+        const preset = TONE_PRESETS[presetId] || TONE_PRESETS.default;
+        withUndoStep(`tone: ${presetId}`, () => {
+            Object.assign(mConfig.coloring, preset);
+            for (const k of Object.keys(preset)) {
+                if (mParams.coloring[k]) mParams.coloring[k].updateDisplay();
+            }
+            onRerender();
+        });
+        notifyUI({ reason: 'coloring' });
+    }
+
+    function randomize() {
+        const att = mConfig.state.attractor;
+        if (!att) return false;
+        let ok = false;
+        withUndoStep(`randomize ${mConfig.state.attType}`, () => {
+            if (typeof att.randomize === 'function') {
+                ok = att.randomize(mLockedParams);
+            } else {
+                const rnd = att.getParams?.()?.random;
+                if (rnd && rnd.call) { rnd.call(); ok = true; }
+            }
+        });
+        if (ok) recordHistoryEntry();
+        return ok;
+    }
+
+    function mutate(strength) {
+        const att = mConfig.state.attractor;
+        if (!att || typeof att.mutate !== 'function') return false;
+        let ok = false;
+        withUndoStep(`mutate ${mConfig.state.attType}`, () => {
+            ok = att.mutate(strength, mLockedParams);
+        });
+        if (ok) recordHistoryEntry();
+        return ok;
+    }
+
+    function resetAttractor() {
+        const att = mConfig.state.attractor;
+        if (!att || typeof att.resetDefaults !== 'function') return;
+        withUndoStep(`reset ${mConfig.state.attType}`, () => {
+            att.resetDefaults();
+        });
+        recordHistoryEntry();
+    }
+
+    // ── Parameter Tree ───────────────────────────────────────────────────────
+
+    function makeParams(cfg) {
+        if (DEBUG) console.log(`${MYNAME}.makeParams()`);
+        const { state } = cfg;
+        return {
+            attType:    ParamChoice({ obj: state, key: 'attType', name: 'attractor', choice: state.attCreator.getNames(), onChange: onAttTypeChanged }),
+            attractor:  ParamObj({ name: 'attractor params', obj: state.attractor }),
+            animation:  ParamObj({ name: 'attractor animation', obj: state.attAnimator }),
+            attTrans:   makeAttTransParams(cfg.attTrans, onUserRestartParam),
+            iterations: makeIterationsParams(cfg.iterations, onUserRestartParam),
+            symmetry:   makeSymmetryParams(cfg.symmetry, onUserRestartParam),
+            coloring:   makeColoringParams(cfg.coloring),
+        };
+    }
+
+    function makeColoringParams(ccfg) {
+        const onc = onUserToneParam;
+        const onres = onUserRestartParam;
+
+        const coloringTypeParam = ParamChoice({
+            obj: ccfg,
+            key: 'coloringType',
+            name: 'mode',
+            choice: ColoringTypes.getNames(),
+            onChange: onres,
+        });
+        const origColoringSet = coloringTypeParam.setValue;
+        coloringTypeParam.setValue = (v) => origColoringSet(ColoringTypes.normalize(v));
+
+        const pointsAAParam = ParamBool({
+            obj: ccfg,
+            key: 'pointsAA',
+            name: 'anti-alias',
+            onChange: onres,
+        });
+        const origAASet = pointsAAParam.setValue;
+        pointsAAParam.setValue = (v) => origAASet(Boolean(v));
+
+        return ParamGroup({
+            name: 'coloring',
+            params: {
+                gamma:        ParamFloat({ obj: ccfg, key: 'gamma',        min: 0.2,   max: 5.0,   step: 0.01,  onChange: onc }),
+                contrast:     ParamFloat({ obj: ccfg, key: 'contrast',     min: 0.0,   max: 5.0,   step: 0.01,  onChange: onc }),
+                brightness:   ParamFloat({ obj: ccfg, key: 'brightness',   min: -2.0,  max: 2.0,   step: 0.01,  onChange: onc }),
+                saturation:   ParamFloat({ obj: ccfg, key: 'saturation',   min: 0.0,   max: 3.0,   step: 0.01,  onChange: onc }),
+                dynamicRange: ParamFloat({ obj: ccfg, key: 'dynamicRange', name: 'dynamic range', min: 0.005, max: 2.0, step: 0.005, onChange: onc }),
+                invert:       ParamBool({  obj: ccfg, key: 'invert',       onChange: onc }),
+
+                coloringType: coloringTypeParam,
+                colorSpeed:   ParamFloat({ obj: ccfg, key: 'colorSpeed',   name: 'color speed', min: 0.0,   max: 5.0,   step: 0.01, onChange: onres }),
+                colorPhase:   ParamFloat({ obj: ccfg, key: 'colorPhase',   name: 'color phase', min: -6.3,  max: 6.3,   step: 0.01, onChange: onres }),
+                pointSize:    ParamFloat({ obj: ccfg, key: 'pointSize',    name: 'point size',  min: 0.25,  max: 20.0,  step: 0.1,  onChange: onres }),
+                colorSign:    ParamFloat({ obj: ccfg, key: 'colorSign',    name: 'color sign',  min: -2.0,  max: 2.0,   step: 0.01, onChange: onres }),
+                jitter:       ParamFloat({ obj: ccfg, key: 'jitter',       min: 0.0,   max: 5.0,   step: 0.05, onChange: onres }),
+                pointsAA:     pointsAAParam,
+                pointShape:   ParamChoice({ obj: ccfg, key: 'pointShape',  name: 'point shape', choice: PointShapes.getNames(), onChange: onres }),
+            },
+        });
+    }
+
+    function makeAttTransParams(tcfg, onc) {
+        return ParamGroup({
+            name: 'attractor transform',
+            params: {
+                absolute: ParamBool({  obj: tcfg, key: 'absolute', onChange: onc }),
+                abs2rel:  ParamFunc({  func: onConvertTransformAbs2Rel, name: 'abs\u2194rel' }),
+                centerX:  ParamFloat({ obj: tcfg, key: 'centerX', min: -20, max: 20, step: 0.001, onChange: onc }),
+                centerY:  ParamFloat({ obj: tcfg, key: 'centerY', min: -20, max: 20, step: 0.001, onChange: onc }),
+                scale:    ParamFloat({ obj: tcfg, key: 'scale',   min: 0.001, max: 20, step: 0.001, onChange: onc }),
+                angle:    ParamFloat({ obj: tcfg, key: 'angle',   name: 'angle (deg)', min: -360, max: 360, step: 0.1, onChange: onc }),
+            },
+        });
+    }
+
+    function makeIterationsParams(icfg, onc) {
+        const sconfig = mConfig.state;
+        const onRunToggle = () => {
+            const want = !!icfg.isRunning;
+            setRunning(want);
+            dispatchRunChanged(want);
+        };
+        const onMaxBatchChange = () => {
+            recordParamChange();
+            if (icfg.batchCount < icfg.maxBatchCount) {
+                icfg.isRunning = true;
+                mConfig.state.needToRender = true;
+                dispatchRunChanged(true);
+                scheduleRepaint();
+            }
+            notifyUI({ reason: 'iterations' });
+        };
+
         return ParamGroup({
             name: 'iterations',
             params: {
-                bufferWidth:    ParamInt({obj:sconfig, key:'bufferWidth', onChange:onc}),
-                useGPU:         ParamBool({obj:icfg,key:'useGPU', onChange:onc}),   
-                isRunning:      ParamBool({obj:icfg,key:'isRunning', onChange:onc}),   
-                //iterate:        ParamBool({obj:icfg,key:'iterate', onChange:onc}),   
-                accumulate:     ParamBool({obj:icfg,key:'accumulate', onChange:onc}),   
-                startCount:     ParamInt({obj:icfg, key:'startCount', onChange: onc}), 
-                seed:           ParamInt({obj:icfg, key:'seed', onChange: onc}), 
-                cloudCenterX:   ParamFloat({obj:icfg, key:'cloudCenterX', onChange: onc}), 
-                cloudCenterY:   ParamFloat({obj:icfg, key:'cloudCenterY', onChange: onc}), 
-                cloudSizeX:     ParamFloat({obj:icfg, key:'cloudSizeX', onChange: onc}), 
-                cloudSizeY:     ParamFloat({obj:icfg, key:'cloudSizeY', onChange: onc}),                 
-                iterPerFrame:   ParamInt({obj:icfg, key:'iterPerFrame', onChange:onc}),
-                batchSize:      ParamInt({obj:icfg, key:'batchSize', onChange:onc}),
-                maxBatchCount:  ParamInt({obj:icfg, key:'maxBatchCount', onChange:onc}),
-                batchCount:     ParamInt({obj:icfg, key:'batchCount'}),
-                accumThreshold: ParamFloat({obj:icfg, key:'accumThreshold', onChange:onc}),
-                avgDist:        ParamFloat({obj:icfg, key:'avgDist'}), 
-                makeStep:       ParamFunc({func:onSingleStep, name:'single step!'}),
-                printHist:      ParamFunc({func:onPrintHistogram, name:'Print Histogram!'}),
-                printBufer:     ParamFunc({func:onPrintBuffer, name:'Print Buffer!'}),
-                printTime:      ParamBool({obj:icfg, key:'printTime'}),
-            }
-            
-            
+                bufferWidth:    ParamInt({   obj: sconfig, key: 'bufferWidth',    name: 'buffer width',    min: 128,  max: 4096,    onChange: onc }),
+                useGPU:         ParamBool({  obj: icfg,    key: 'useGPU',         name: 'GPU',             onChange: onc }),
+                isRunning:      ParamBool({  obj: icfg,    key: 'isRunning',      name: 'running',         onChange: onRunToggle }),
+                accumulate:     ParamBool({  obj: icfg,    key: 'accumulate',     onChange: onc }),
+                startCount:     ParamInt({   obj: icfg,    key: 'startCount',     name: 'warmup steps',    min: 0,    max: 500,     onChange: onc }),
+                seed:           ParamInt({   obj: icfg,    key: 'seed',           min: 0,    max: 1000000, onChange: onc }),
+                cloudCenterX:   ParamFloat({ obj: icfg,    key: 'cloudCenterX',   name: 'cloud X',         min: -10,  max: 10,  step: 0.01, onChange: onc }),
+                cloudCenterY:   ParamFloat({ obj: icfg,    key: 'cloudCenterY',   name: 'cloud Y',         min: -10,  max: 10,  step: 0.01, onChange: onc }),
+                cloudSizeX:     ParamFloat({ obj: icfg,    key: 'cloudSizeX',     name: 'cloud W',         min: 0.01, max: 20,  step: 0.01, onChange: onc }),
+                cloudSizeY:     ParamFloat({ obj: icfg,    key: 'cloudSizeY',     name: 'cloud H',         min: 0.01, max: 20,  step: 0.01, onChange: onc }),
+                iterPerFrame:   ParamInt({   obj: icfg,    key: 'iterPerFrame',   name: 'batches / frame', min: 1,    max: 100,     onChange: onc }),
+                batchSize:      ParamInt({   obj: icfg,    key: 'batchSize',      name: 'batch size',      min: 100,  max: 1000000, onChange: onc }),
+                maxBatchCount:  ParamInt({   obj: icfg,    key: 'maxBatchCount',  name: 'max batches',     min: 1,    max: 10000,   onChange: onMaxBatchChange }),
+                batchCount:     ParamInt({   obj: icfg,    key: 'batchCount',     name: 'batches',         readOnly: true }),
+                accumThreshold: ParamFloat({ obj: icfg,    key: 'accumThreshold', name: 'density cap',     min: 1,    max: 100000, step: 1, onChange: onc }),
+                avgDist:        ParamFloat({ obj: icfg,    key: 'avgDist',        name: 'avg dist' }),
+                makeStep:       ParamFunc({  func: singleStep,       name: 'Single step' }),
+                printHist:      ParamFunc({  func: onPrintHistogram, name: 'Print Histogram!' }),
+                printBufer:     ParamFunc({  func: onPrintBuffer,    name: 'Print Buffer!' }),
+                printTime:      ParamBool({  obj: icfg,    key: 'printTime' }),
+            },
         });
-        
     }
-    
-    function makeSymmetryParams(cfg, onchange){
-                
+
+    function makeSymmetryParams(cfg, onchange) {
         return ParamGroup({
             name: 'symmetry',
             params: {
-                enabled:    ParamBool({obj: cfg, key: 'enabled', onChange: onchange}),
-                maxIter:    ParamInt({obj: cfg, key: 'maxIter', onChange: onchange}),
-                useCrown:   ParamBool({obj: cfg, key: 'useCrown', onChange: onchange}),
-                shellThickness: ParamFloat({obj: cfg, key: 'shellThickness', onChange: onchange}),
-                //testSymm:   ParamFunc({func:onTestSymm, name:'test symm!'}),
-            }
+                enabled:        ParamBool({  obj: cfg, key: 'enabled',        name: 'fold orbit',    onChange: onchange }),
+                maxIter:        ParamInt({   obj: cfg, key: 'maxIter',        name: 'max fold iter', min: 1, max: 100, onChange: onchange }),
+                useCrown:       ParamBool({  obj: cfg, key: 'useCrown',       name: 'crown',         onChange: onchange }),
+                shellThickness: ParamFloat({ obj: cfg, key: 'shellThickness', name: 'crown shell',   min: 0, max: 1, step: 0.005, onChange: onchange }),
+            },
         });
-        
-    }  // makeSymmetryParams()
-    
-    function onAttTypeChanged(){
-        if(DEBUG)console.log(`${MYNAME}.onAttTypeChanged()`, mConfig.state.attType);
-        const {state} = mConfig; 
-        let newAtt = state.attCreator.getObject(mConfig.state.attType);
-        if(DEBUG)console.log(`${MYNAME}.onAttTypeChanged() new attractor: `, newAtt);
-        
-        
+    }
+
+    function onAttTypeChanged() {
+        if (DEBUG) console.log(`${MYNAME}.onAttTypeChanged()`, mConfig.state.attType);
+        const { state } = mConfig;
+        const newAtt = state.attCreator.getObject(mConfig.state.attType);
+
         mParams.attractor.replaceObj(newAtt);
         state.attractor = newAtt;
-        state.attAnimator.setParamSource(newAtt);        
-        state.attractor.addEventListener('attractorChanged', onAttractorChanged);        
+        state.attAnimator.setParamSource(newAtt);
+        state.attractor.addEventListener('attractorChanged', onAttractorChanged);
+        pruneLocksForCurrentAttractor();
+        recordParamChange();
         onRestart();
-        
+        if (mOwn === 0 && mLoading === 0) {
+            recordHistoryEntry();
+        }
+        notifyUI({ reason: 'attType' });
     }
-        
-    function onRerender(){
+
+    function onUserToneParam() {
+        recordParamChange();
+        onRerender();
+        notifyUI({ reason: 'coloring' });
+    }
+
+    function onUserRestartParam() {
+        recordParamChange();
+        onRestart();
+        notifyUI({ reason: 'param' });
+    }
+
+    function onRerender() {
         mConfig.state.needToRender = true;
         scheduleRepaint();
     }
 
-    function onRestart(){
-        
+    function onRestart() {
         mConfig.state.needToRender = true;
-        mConfig.state.needToClear = true;        
+        mConfig.state.needToClear = true;
+        mConfig.state.singleStepPending = false;
+        mConfig.iterations.isRunning = true;
+        if (mParams?.iterations?.isRunning) mParams.iterations.isRunning.updateDisplay();
+        dispatchRunChanged(true);
         scheduleRepaint();
     }
-    
-    function setParamsMap(pmap, initialize=false) {
-    
-        if(true) console.log(`${MYNAME}.setParamsMap()`, pmap, initialize); 
-        
-        if(pmap.attTransform) {
-            // rename wrong key
-            pmap.attTrans = pmap.attTransform;
-            delete pmap.attTransform;
+
+    function setParamsMap(pmap, initialize = false) {
+        if (DEBUG) console.log(`${MYNAME}.setParamsMap()`, pmap, initialize);
+        const upgraded = upgradeAttractorParams(pmap);
+
+        mLoading++;
+        own(() => {
+            setParamValues(mParams, upgraded, initialize);
+            // Reset live counters on document load so presets always converge cleanly
+            mConfig.iterations.batchCount = 0;
+            if (mParams?.iterations?.batchCount) mParams.iterations.batchCount.updateDisplay();
+            mConfig.state.needToClear = true;
+            mConfig.state.needToRender = true;
+            mConfig.state.singleStepPending = false;
+            mConfig.state.totalCount = 0;
+            pruneLocksForCurrentAttractor();
+        });
+        mLoading--;
+
+        if (initialize) {
+            mUndoStack.clear();
+            if (mParamUndo) {
+                mParamUndo.changed(true, true);
+                mParamUndo.flush();
+            }
+            mHistory = [];
+            mHistoryIndex = -1;
+            recordHistoryEntry();
+        } else if (mParamUndo) {
+            mParamUndo.changed(true, false);
+            mParamUndo.flush();
         }
-        
-        if(!pmap.attTrans) {
-            updateAttTransform(pmap);
-        } 
-        
-        //upgrade attractor type param 
-        if(!pmap.attType){
-            let defType = mConfig.state.attCreator.getDefaultName();
-            // insert attType before attractor parameters 
-            let mapUpd = {attType: defType, ...pmap};
-            pmap = mapUpd;
-            console.warn(`${MYNAME}.setParamsMap() adding missing attType: ` + pmap.attType + ', current attType: ' + mConfig.state.attType);
+
+        if (mConfig.iterations.isRunning) {
+            dispatchRunChanged(true);
         }
-        
-        setParamValues(mParams, pmap, initialize);
-        
+        scheduleRepaint();
+        notifyUI({ reason: 'load' });
     }
-    
-    function updateAttTransform(pmap){
-    
-        if(DEBUG){
-            console.log(`${MYNAME}.updateAttTrans()`, pmap); 
-            console.log(`${MYNAME}. histCenterX:`,pmap.histCenterX);
-            console.log(`${MYNAME}. histCenterY:`,pmap.histCenterY);
-            console.log(`${MYNAME}. histWidth:`,  pmap.histWidth);
-        }
-        let scale = 2./pmap.histWidth;
-        pmap.attTrans = {
-            absolute:   false,
-            scale:      scale,
-            angle:      0,
-            centerX:    -scale*pmap.histCenterX,
-            centerY:    -scale*pmap.histCenterY,
-            };
-            
+
+    function createUITool(ctx) {
+        return [createAttractorTransformTool(myself, ctx)];
     }
-    
-    
+
+    function getStatusText() {
+        const it = mConfig.iterations;
+        if (!it || !it.maxBatchCount) return '';
+        const bc = it.batchCount || 0;
+        const max = Math.max(1, it.maxBatchCount);
+        const pts = formatPointCount(mConfig.state.totalCount);
+        if (mConfig.state.attAnimator?.enabled && it.isRunning) {
+            return `Anim ${Math.round((mConfig.state.attAnimator.getParams().fraction.getValue() || 0) * 100)}%`;
+        }
+        if (bc >= max) {
+            return `${bc}/${max} \u00B7 ${pts} pts`;
+        }
+        if (!it.isRunning) {
+            return `Paused ${bc}/${max}`;
+        }
+        return `${bc}/${max} \u00B7 ${pts} pts`;
+    }
+
     myself = {
-        getName         : () => MYNAME,
-        addEventListener: addEventListener, 
-        setGroup        : setGroup, 
-        init            : init,
-        getParams:  ()=>{return mParams;},
-        render:         render,
-        getSimBuffer    : getSimBuffer,
-        getPatternData  : getPatternData,
-        setParamsMap    : setParamsMap,
-        randomize       : () => {
-            const rnd = mConfig.state.attractor?.getParams?.()?.random;
-            if (rnd && rnd.call) rnd.call();
-        },
-        restart         : () => onRestart(),
-        getProgress     : () => ({
+        getName:          () => MYNAME,
+        addEventListener,
+        addListener,
+        removeListener,
+        setGroup,
+        init,
+        getParams:        () => mParams,
+        getAttractor:     () => mConfig.state.attractor,
+        getAttType:       () => mConfig.state.attType,
+        getAttTransConfig: () => mConfig.attTrans,
+        setAttTrans,
+        resetAttTrans,
+        centerAttTrans,
+        convertAttTransAbsRel: onConvertTransformAbs2Rel,
+        applyTonePreset,
+        render,
+        getSimBuffer,
+        getPatternData,
+        setParamsMap,
+        createUITool,
+
+        // Playback & stepping
+        setRunning,
+        singleStep,
+        restart:          () => onRestart(),
+        isRunning:        () => !!mConfig.iterations.isRunning,
+        isConverged,
+        getProgress:      () => ({
             batchCount:    mConfig.iterations.batchCount || 0,
-            maxBatchCount: mConfig.iterations.maxBatchCount || 0,
+            maxBatchCount: mConfig.iterations.maxBatchCount || 1,
             totalCount:    mConfig.state.totalCount || 0,
+            isRunning:     !!mConfig.iterations.isRunning,
+            isConverged:   isConverged(),
+            isAnimating:   !!mConfig.state.attAnimator?.enabled,
         }),
-        getStatusText   : () => {
-            const it = mConfig.iterations;
-            if (!it || !it.maxBatchCount) return '';
-            const bc = Math.min(it.batchCount || 0, it.maxBatchCount);
-            return `${bc}/${it.maxBatchCount} batches`;
+        getStatusText,
+        get canAnimate() { return true; },
+
+        // Exploration: randomize, mutate, reset, locks, history, starred
+        randomize,
+        mutate,
+        resetAttractor,
+        isParamLocked,
+        setParamLocked,
+        toggleParamLock,
+        clearParamLocks,
+        getLockedParams:  () => [...mLockedParams],
+        getHistory:       () => mHistory.slice(),
+        getHistoryIndex:  () => mHistoryIndex,
+        canHistoryBack:   () => mHistoryIndex > 0,
+        canHistoryForward: () => mHistoryIndex >= 0 && mHistoryIndex < mHistory.length - 1,
+        historyBack:      () => {
+            if (mHistoryIndex <= 0) return false;
+            mHistoryIndex--;
+            return applyAttractorEntry(mHistory[mHistoryIndex], 'previous attractor');
         },
-        get canAnimate() {return true;},
+        historyForward:   () => {
+            if (mHistoryIndex < 0 || mHistoryIndex >= mHistory.length - 1) return false;
+            mHistoryIndex++;
+            return applyAttractorEntry(mHistory[mHistoryIndex], 'next attractor');
+        },
+        selectHistory:    (idx) => {
+            if (idx < 0 || idx >= mHistory.length) return false;
+            mHistoryIndex = idx;
+            return applyAttractorEntry(mHistory[idx], 'history attractor');
+        },
+        isCurrentStarred,
+        toggleStar,
+        getStarred:       () => mStarred.slice(),
+        applyStarred:     (id) => {
+            const entry = mStarred.find(s => s.id === id);
+            if (!entry) return false;
+            const ok = applyAttractorEntry(entry, 'starred attractor');
+            if (ok) recordHistoryEntry();
+            return ok;
+        },
+        removeStarred,
+
+        // Unified Undo/Redo interface (consumed by SymRenderer, SymmetryUndo, TopBarPart)
+        pushUndo,
+        undo,
+        redo,
+        canUndo:          () => mUndoStack.canUndo(),
+        canRedo:          () => mUndoStack.canRedo(),
+        undoLabel:        () => mUndoStack.undoLabel(),
+        redoLabel:        () => mUndoStack.redoLabel(),
+        addUndoFlush:     (fn) => { if (typeof fn === 'function') mFlushers.add(fn); },
+        getToolboxCommands,
     };
     return myself;
-    
-} // function IteratedAttractor 
-    
-    
-    
-function createHistogramBuffer(gl, width){
-        
-    const filtering = gl.NEAREST;
-    const format = gl.RGBA, intFormat = gl.RGBA32F, texType = gl.FLOAT;        
-    return createDoubleFBO( gl, width, width, intFormat, format, texType, filtering );
+}
 
+function createHistogramBuffer(gl, width) {
+    const filtering = gl.NEAREST;
+    const format = gl.RGBA, intFormat = gl.RGBA32F, texType = gl.FLOAT;
+    return createDoubleFBO(gl, width, width, intFormat, format, texType, filtering);
 }
 
 function createImageBuffer(gl, width) {
-
-  const filtering = gl.LINEAR;
-  const format = gl.RGBA, intFormat = gl.RGBA32F, texType = gl.FLOAT;              
-  return createDoubleFBO( gl, width, width, intFormat, format, texType, filtering );
-
+    const filtering = gl.LINEAR;
+    const format = gl.RGBA, intFormat = gl.RGBA32F, texType = gl.FLOAT;
+    return createDoubleFBO(gl, width, width, intFormat, format, texType, filtering);
 }
 
-    
-//
-//  factory of iterated attracrtors 
-//
 const IteratedAttractorCreator = {
-    //
-    create:         ()=> {return IteratedAttractor();},
-    getName:        () => {return `${MYNAME}-factory`;},
-    getClassName:   ()=>{return MYNAME;}
-    
-}
-    
-export {IteratedAttractorCreator}
+    create:       () => IteratedAttractor(),
+    getName:      () => `${MYNAME}-factory`,
+    getClassName: () => MYNAME,
+};
+
+export { IteratedAttractorCreator };
