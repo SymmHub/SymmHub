@@ -67,6 +67,8 @@ export {
     readPixelsFromBuffer,
     printBufferData,
     makePatternData,
+    collectWebGLInfo,
+    detectDeviceTier,
 } from '../../../lib/symhublib/symhublib.js';
 
 export {
@@ -98,6 +100,24 @@ export { FieldIconsAttractor } from './attractor_field_icons.js';
 export { MandelbrotAttractor } from './attractor_mandelbrot.js';
 export { TinkerbellAttractor } from './attractor_tinkerbell.js';
 export { AttractorsFactory }   from './AttractorsFactory.js';
+
+export {
+    PERF_MODE_AUTO,
+    PERF_MODE_AUTO_CPU,
+    PERF_MODE_MANUAL,
+    PERF_MODES,
+    QUALITY_PRESETS,
+    QUALITY_POINTS,
+    isAutoPerfMode,
+    isCpuOnlyAutoMode,
+    normalizePerfMode,
+    normalizeQualityPreset,
+    resolveTargetPoints,
+    probeHardwareCapabilities,
+    computeWorkloadCost,
+    planAutoRun,
+    createAutoPerfController,
+} from './AttractorAutoPerf.js';
 
 export { createAttractorTransformTool } from './AttractorTransformTool.js';
 export { IteratedAttractorCreator }     from './IteratedAttractors.js';
