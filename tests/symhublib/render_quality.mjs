@@ -116,6 +116,86 @@ for (const [cssW, cssH, dpr] of [[3840, 2000, 1], [2560, 1333, 1.5], [1920, 1000
     check(sc.getScale() === 1 && !sc.hasPending(), 'reset restores 1.0');
 }
 
+// 7b. Adaptive resolution recovery: restores 100% hi-res when frames speed up or during idle, with anti-oscillation backoff
+{
+    const sc = createAdaptiveScaler({
+        slowMs: 45,
+        slowFramesNeeded: 4,
+        stepFactor: 0.78,
+        minScale: 0.25,
+        fastMs: 25,
+        superFastMs: 19,
+        fastFramesNeeded: 10,
+        recoveryCooldownMs: 2000,
+        stepUpGapMs: 500,
+        relapseWindowMs: 6000,
+        idleProbeIntervalMs: 2000,
+    });
+
+    // Transient slowdown drops scale down two notches (1.0 -> 0.55 -> ~0.30)
+    let t = 1000;
+    check(sc.recordFrame(700, true, t) === true, 'severe spike steps down immediately');
+    sc.applyPending();
+    check(sc.getScale() === 0.55, `downscaled to 0.55 (got ${sc.getScale()})`);
+
+    // Fast frames BEFORE recovery cooldown must NOT step up prematurely
+    for (let i = 0; i < 10; i++) {
+        t += 16;
+        check(sc.recordFrame(16, true, t) === false, 'does not recover before cooldown');
+    }
+    check(sc.getScale() === 0.55, 'scale stays 0.55 during cooldown');
+
+    // Once cooldown elapses, sustained 60 FPS frames step back up to 1.0!
+    t = 3200; // > 1000 + 2000ms cooldown
+    let recovered = false;
+    for (let step = 0; step < 30; step++) {
+        t += 120; // > stepUpGapMs across steps
+        if (sc.recordFrame(16, true, t)) {
+            sc.applyPending();
+            if (sc.getScale() === 1) { recovered = true; break; }
+        }
+    }
+    check(recovered && sc.getScale() === 1, `sustained fast frames must recover to 1.0 (got ${sc.getScale()})`);
+
+    // Relapse protection: if a step-up probe frame is still slow, revert immediately & double cooldown
+    sc.reset();
+    t = 1000;
+    sc.recordFrame(700, true, t);
+    sc.applyPending();
+    check(sc.getScale() === 0.55, 'dropped to 0.55');
+    check(sc.getStats().recoveryCooldownMs === 2000, 'initial cooldown is 2000ms');
+
+    // Idle probe after cooldown steps 0.55 -> 0.705
+    t = 3500;
+    check(sc.tryIdleRecover(t) === true, 'tryIdleRecover steps up after idle cooldown');
+    sc.applyPending();
+    check(sc.getScale() > 0.65 && sc.getScale() < 0.75, `idle probe stepped up to ${sc.getScale()}`);
+
+    // First probe frame is still slow (80 ms > 45 ms): immediately reverts to 0.55 and doubles cooldown!
+    t += 80;
+    check(sc.recordFrame(80, true, t) === true, 'slow probe frame reverts immediately');
+    sc.applyPending();
+    check(sc.getScale() === 0.55, `reverted back to 0.55 (got ${sc.getScale()})`);
+    check(sc.getStats().recoveryCooldownMs === 4000, `cooldown doubled to 4000ms (got ${sc.getStats().recoveryCooldownMs})`);
+
+    // Must NOT probe again at +2500ms (now needs 4000ms backoff)
+    check(sc.tryIdleRecover(t + 2500) === false, 'respects exponential backoff cooldown');
+
+    // Once external load clears and 4000ms passes, idle probe succeeds and climbs all the way to 1.0
+    t += 4200;
+    check(sc.tryIdleRecover(t) === true, 'probes again after backoff');
+    sc.applyPending();
+    check(sc.recordFrame(16, true, t + 16) === false, 'fast probe frame keeps higher scale');
+    t += 1200;
+    check(sc.tryIdleRecover(t) === true, 'second idle probe steps up again');
+    sc.applyPending();
+    sc.recordFrame(16, true, t + 16);
+    t += 1200;
+    check(sc.tryIdleRecover(t) === true, 'third idle probe snaps to 1.0');
+    sc.applyPending();
+    check(sc.getScale() === 1, `idle recovery restored 1.0 (got ${sc.getScale()})`);
+}
+
 // 8. collectWebGLInfo safely reads mock GL context
 {
     const mockGL = {

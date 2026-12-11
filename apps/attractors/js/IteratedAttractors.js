@@ -296,20 +296,123 @@ function IteratedAttractor() {
     let mPresetTargetPoints = 10_000_000;
     let mPointerHeld = false;
     let mPointerBound = false;
+    let mNeedsFullRestartAfterDrag = false;
+    let mSteppedThisFrame = false;
+
+    // Non-blocking hardware GPU timer (EXT_disjoint_timer_query_webgl2) for AutoPerf
+    let mGpuTimerExt = null;
+    const mGpuTimerPending = [];
+    const mGpuTimerFree = [];
+    let mGpuTimerRunId = 0;
+
+    // Honest wall-clock throughput tracking for Manual mode telemetry
+    let mManualLastTs = 0;
+    let mManualWallPts = 0;
+    let mManualWallMs = 0;
+
+    function initGpuTimer(gl) {
+        mGpuTimerExt = null;
+        mGpuTimerPending.length = 0;
+        mGpuTimerFree.length = 0;
+        if (gl && typeof gl.getExtension === 'function' && typeof gl.createQuery === 'function') {
+            try {
+                mGpuTimerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2') || null;
+            } catch (_) {
+                mGpuTimerExt = null;
+            }
+        }
+    }
+
+    function pollGpuTimer() {
+        const gl = mGL;
+        const ext = mGpuTimerExt;
+        if (!gl || !ext || mGpuTimerPending.length === 0) return;
+        let disjoint = false;
+        try { disjoint = !!gl.getParameter(ext.GPU_DISJOINT_EXT); } catch (_) { disjoint = true; }
+        let k = 0;
+        for (; k < mGpuTimerPending.length; k++) {
+            const p = mGpuTimerPending[k];
+            let avail = false;
+            try { avail = !!gl.getQueryParameter(p.query, gl.QUERY_RESULT_AVAILABLE); } catch (_) { avail = false; }
+            if (!avail) break;
+            if (!disjoint && p.runId === mGpuTimerRunId && mAutoPerf) {
+                try {
+                    const ns = gl.getQueryParameter(p.query, gl.QUERY_RESULT);
+                    if (Number.isFinite(ns) && ns > 0) {
+                        mAutoPerf.recordGpuTime({
+                            gpuMs: ns / 1e6,
+                            batchesDone: p.batchesDone,
+                            batchSize: p.batchSize,
+                        });
+                    }
+                } catch (_) { /* ignore */ }
+            }
+            mGpuTimerFree.push(p.query);
+        }
+        if (k > 0) mGpuTimerPending.splice(0, k);
+        while (mGpuTimerPending.length > 32) {
+            mGpuTimerFree.push(mGpuTimerPending.shift().query);
+        }
+    }
+
+    function beginGpuTimerQuery() {
+        const gl = mGL;
+        const ext = mGpuTimerExt;
+        if (!gl || !ext) return null;
+        try {
+            // Clear disjoint flag before starting and verify no nested query is active
+            gl.getParameter(ext.GPU_DISJOINT_EXT);
+            const q = mGpuTimerFree.pop() || gl.createQuery();
+            gl.beginQuery(ext.TIME_ELAPSED_EXT, q);
+            return q;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function endGpuTimerQuery(query, batchesDone, batchSize) {
+        const gl = mGL;
+        const ext = mGpuTimerExt;
+        if (!gl || !ext || !query) return;
+        try {
+            gl.endQuery(ext.TIME_ELAPSED_EXT);
+            if (batchesDone > 0) {
+                mGpuTimerPending.push({ query, batchesDone, batchSize, runId: mGpuTimerRunId });
+            } else {
+                mGpuTimerFree.push(query);
+            }
+        } catch (_) {
+            mGpuTimerFree.push(query);
+        }
+    }
+
+    function finishPointerDrag() {
+        mPointerHeld = false;
+        if (mNeedsFullRestartAfterDrag) {
+            mNeedsFullRestartAfterDrag = false;
+            onRestart();
+        }
+    }
+
+    function isInteractiveDragTarget(target) {
+        if (!target) return false;
+        const tag = target.tagName;
+        if (tag === 'CANVAS') return true;
+        if (tag === 'INPUT' && target.type === 'range') return true;
+        if (target.closest && target.closest('.slider, .dg .c')) return true;
+        return false;
+    }
 
     function bindPointerTracker() {
         if (mPointerBound || typeof window === 'undefined' || !window.addEventListener) return;
         mPointerBound = true;
-        window.addEventListener('pointerdown', () => {
+        window.addEventListener('pointerdown', (e) => {
+            if (!isInteractiveDragTarget(e?.target)) return;
             mPointerHeld = true;
             if (mAutoPerf) mAutoPerf.markInteraction();
         }, { passive: true, capture: true });
-        window.addEventListener('pointerup', () => {
-            mPointerHeld = false;
-        }, { passive: true, capture: true });
-        window.addEventListener('pointercancel', () => {
-            mPointerHeld = false;
-        }, { passive: true, capture: true });
+        window.addEventListener('pointerup', finishPointerDrag, { passive: true, capture: true });
+        window.addEventListener('pointercancel', finishPointerDrag, { passive: true, capture: true });
     }
 
     function currentWorkload() {
@@ -614,6 +717,7 @@ function IteratedAttractor() {
 
         if (gl) {
             state.groupSampler = DataPacking.createGroupDataSampler(gl);
+            initGpuTimer(gl);
         }
 
         mAutoPerf = createAutoPerfController({ gl });
@@ -710,6 +814,10 @@ function IteratedAttractor() {
 
     function restartIterator() {
         if (DEBUG) console.log(`${MYNAME}.restartIterator()`);
+        mGpuTimerRunId++;
+        mManualLastTs = 0;
+        mManualWallPts = 0;
+        mManualWallMs = 0;
         if (mAutoPerf && isAutoPerfMode(mConfig.iterations.perfMode)) {
             applyAutoPlan();
         }
@@ -740,6 +848,7 @@ function IteratedAttractor() {
 
     function render(arg) {
         if (DEBUG) console.log(`${MYNAME}.render()`, arg);
+        mSteppedThisFrame = false;
         const { state } = mConfig;
         if (state.attAnimator && state.attAnimator.enabled) {
             own(() => {
@@ -763,6 +872,8 @@ function IteratedAttractor() {
                 bufTrans.centerY = patTrans.centerY;
                 bufTrans.scale   = patTrans.scale;
                 bufTrans.angle   = patTrans.angle;
+                if (mPointerHeld && mAutoPerf) mAutoPerf.markInteraction();
+                mSteppedThisFrame = false;
                 mConfig.state.needToRender = true;
                 mConfig.state.needToClear  = true;
                 if (!mConfig.iterations.isRunning) {
@@ -774,10 +885,11 @@ function IteratedAttractor() {
         }
 
         if (mConfig.state.oldBufferWidth !== mConfig.state.bufferWidth) {
+            mSteppedThisFrame = false;
             initBuffers();
         }
 
-        if (mConfig.state.needToRender) {
+        if (mConfig.state.needToRender && !mSteppedThisFrame) {
             renderBuffer(options);
         }
 
@@ -794,10 +906,13 @@ function IteratedAttractor() {
         return makePatternData({ mainBuffer: getSimBuffer(options) });
     }
 
-    function renderBuffer() {
+    function renderBuffer(options = {}) {
         const gl = mGL;
         if (!gl) return;
         const { state, coloring, iterations } = mConfig;
+
+        // Collect any completed async GPU timer queries from previous frames
+        pollGpuTimer();
 
         if (state.attAnimator && state.attAnimator.enabled && state.attAnimator.isModified) {
             own(() => {
@@ -822,7 +937,22 @@ function IteratedAttractor() {
         const wantAccum = iterations.isRunning && iterations.batchCount < iterations.maxBatchCount;
 
         if (wantStep || wantInitial || wantAccum) {
+            // Prevent redundant stepping if getPatternData() is invoked again synchronously in the same frame
+            mSteppedThisFrame = true;
+            if (typeof queueMicrotask === 'function') {
+                queueMicrotask(() => { mSteppedThisFrame = false; });
+            } else {
+                Promise.resolve().then(() => { mSteppedThisFrame = false; });
+            }
+
             const autoActive = !!(mAutoPerf && isAutoPerfMode(iterations.perfMode));
+            const isCpuDragPreview = !!(
+                mPointerHeld &&
+                !iterations.useGPU &&
+                autoActive &&
+                !wantStep &&
+                state.totalCount === 0
+            );
             let stepsOverride;
             if (autoActive && !wantStep) {
                 const remaining = Math.max(1, iterations.maxBatchCount - iterations.batchCount);
@@ -833,12 +963,32 @@ function IteratedAttractor() {
                 iterations.iterPerFrame = stepsOverride;
             }
 
+            // Time steady-state GPU iteration batches asynchronously (skip warmup frame 0 and TimingPanel active)
+            const canTimeGpu = !!(
+                autoActive &&
+                iterations.useGPU &&
+                !wantInitial &&
+                !wantStep &&
+                !isCpuDragPreview &&
+                !options?.gpuTimerBusy
+            );
+            const gpuQuery = canTimeGpu ? beginGpuTimerQuery() : null;
+
             const start = performance.now();
             const batchesDone = mIterator.updateHistogram({
                 singleStep: wantStep,
                 stepsOverride,
+                preview: isCpuDragPreview,
             }) || 0;
             const cpuWorkMs = performance.now() - start;
+
+            if (gpuQuery) {
+                endGpuTimerQuery(gpuQuery, batchesDone, iterations.batchSize);
+            }
+
+            if (isCpuDragPreview) {
+                mNeedsFullRestartAfterDrag = true;
+            }
 
             if (iterations.printTime) {
                 console.log(`updateHistogram() time: ${cpuWorkMs.toFixed(4)} ms (${batchesDone} batches)`);
@@ -847,17 +997,29 @@ function IteratedAttractor() {
             mParams.iterations.batchCount.updateDisplay();
             mParams.iterations.avgDist.updateDisplay();
 
-            if (autoActive && !wantStep && batchesDone > 0) {
+            const hidden = typeof document !== 'undefined' && !!document.hidden;
+            if (autoActive && !wantStep && !isCpuDragPreview && batchesDone > 0) {
                 const fb = mAutoPerf.recordFrame({
                     batchesDone,
                     batchSize: iterations.batchSize,
                     cpuWorkMs,
-                    hidden: typeof document !== 'undefined' && !!document.hidden,
+                    hidden,
+                    throttled: mPointerHeld,
                 });
                 if (fb.shouldFallbackToCPU) {
                     onRestart();
                     return;
                 }
+            } else if (!autoActive && !wantStep && batchesDone > 0 && !hidden) {
+                const nowTs = performance.now();
+                if (mManualLastTs > 0) {
+                    const dt = nowTs - mManualLastTs;
+                    if (dt > 0 && dt < 3000) {
+                        mManualWallPts += batchesDone * iterations.batchSize;
+                        mManualWallMs += dt;
+                    }
+                }
+                mManualLastTs = nowTs;
             }
 
             if (wantStep) {
@@ -1021,6 +1183,7 @@ function IteratedAttractor() {
             }
         }
         if (!changed) return;
+        if (fromTool && mAutoPerf) mAutoPerf.markInteraction();
         recordParamChange(false);
         if (!fromTool && mParamUndo) mParamUndo.step();
         onRestart();
@@ -1205,9 +1368,6 @@ function IteratedAttractor() {
         };
         const onMaxBatchChange = () => {
             recordParamChange();
-            if (!isAutoPerfMode(icfg.perfMode)) {
-                mPresetTargetPoints = Math.max(1000, (icfg.batchSize || 10000) * (icfg.maxBatchCount || 1));
-            }
             if (icfg.batchCount < icfg.maxBatchCount) {
                 icfg.isRunning = true;
                 mConfig.state.needToRender = true;
@@ -1217,9 +1377,6 @@ function IteratedAttractor() {
             notifyUI({ reason: 'iterations' });
         };
         const onManualBatchSizeChange = () => {
-            if (!isAutoPerfMode(icfg.perfMode)) {
-                mPresetTargetPoints = Math.max(1000, (icfg.batchSize || 10000) * (icfg.maxBatchCount || 1));
-            }
             onc();
         };
 
@@ -1295,12 +1452,13 @@ function IteratedAttractor() {
     }
 
     function onRerender() {
+        mSteppedThisFrame = false;
         mConfig.state.needToRender = true;
         scheduleRepaint();
     }
 
     function onRestart() {
-        if (mAutoPerf) mAutoPerf.markInteraction();
+        mSteppedThisFrame = false;
         mConfig.state.needToRender = true;
         mConfig.state.needToClear = true;
         mConfig.state.singleStepPending = false;
@@ -1422,6 +1580,7 @@ function IteratedAttractor() {
 
     function getPerfTelemetry() {
         const it = mConfig.iterations;
+        const auto = isAutoPerfMode(it.perfMode);
         const base = mAutoPerf ? mAutoPerf.getTelemetry() : {
             mode: it.perfMode,
             quality: it.quality,
@@ -1433,16 +1592,29 @@ function IteratedAttractor() {
             targetPoints: mPresetTargetPoints,
             emaMs: 0,
             ptsPerSec: 0,
+            computePtsPerSec: 0,
+            lastGpuMs: 0,
+            lastCpuMs: 0,
+            hasGpuTimer: false,
         };
+        const manualPtsPerSec = (mManualWallMs > 0 && mManualWallPts > 0)
+            ? (mManualWallPts / mManualWallMs) * 1000
+            : 0;
+        const engineLabel = auto
+            ? base.engineLabel
+            : (it.useGPU ? `GPU (${base.tier})` : 'CPU 64-bit');
         return {
             ...base,
             mode:          it.perfMode,
             quality:       it.quality,
             useGPU:        !!it.useGPU,
+            engineLabel,
             batchSize:     it.batchSize,
             maxBatchCount: it.maxBatchCount,
-            iterPerFrame:  it.iterPerFrame,
-            targetPoints:  isAutoPerfMode(it.perfMode)
+            iterPerFrame:  auto ? base.iterPerFrame : it.iterPerFrame,
+            ptsPerSec:     auto ? base.ptsPerSec : manualPtsPerSec,
+            computePtsPerSec: auto ? base.computePtsPerSec : 0,
+            targetPoints:  auto
                 ? resolveTargetPoints(it.quality, mPresetTargetPoints)
                 : (it.batchSize * it.maxBatchCount),
         };

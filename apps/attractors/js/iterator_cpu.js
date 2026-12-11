@@ -1,10 +1,6 @@
 import {
     AttPrograms,
     qrand2,
-    cAdd,
-    cSub,
-    cDiv,
-    cMul,
     iPoint,
     FAST_MODE_NONE,
     buildFastFoldPlan,
@@ -71,17 +67,55 @@ export function IteratorCPU() {
         mCpuConfig.needRestart = true;
     }
 
-    function iterate(attractor, group, symmetry, coloringTypeIdx, array) {
+    function iterate(attractor, group, symmetry, coloringTypeIdx, array, activeLen = array.length) {
         let avgDist = 0;
         const pnt0 = { x: 0, y: 0 };
         const pnt1 = { x: 0, y: 0 };
-        for (let i = 0; i < array.length; i += 4) {
+        const len = Math.min(array.length, activeLen);
+
+        // Hoist symmetry fold plan & complex affine coefficients outside the hot per-point loop
+        const doFold = !!(symmetry.enabled && group);
+        let foldPlan = null;
+        let useFastFold = false;
+        let foldOpt = null;
+        let maxIter = symmetry.maxIter;
+        let sr = 1, si = 0, cr = 0, ci = 0, invScaleSq = 1;
+        const pb = [0, 0];
+        if (doFold) {
+            const { transScale, transCenter } = mIterParams.bufTrans;
+            sr = transScale[0];
+            si = transScale[1];
+            cr = transCenter[0];
+            ci = transCenter[1];
+            const denom = sr * sr + si * si;
+            invScaleSq = denom > 0 ? (1.0 / denom) : 1.0;
+            foldPlan = buildFastFoldPlan(group);
+            useFastFold = !!(foldPlan && foldPlan.mode !== FAST_MODE_NONE);
+            if (useFastFold) {
+                foldOpt = { plan: foldPlan, maxResidualSteps: maxIter };
+            }
+        }
+
+        for (let i = 0; i < len; i += 4) {
             pnt0.x = array[i];
             pnt0.y = array[i + 1];
             attractor.cpuIteratePoint(pnt0, pnt1);
-            if (symmetry.enabled && group) cpuPnt2fd(group, pnt1);
-            const x1 = pnt1.x;
-            const y1 = pnt1.y;
+            let x1 = pnt1.x;
+            let y1 = pnt1.y;
+            if (doFold) {
+                pb[0] = sr * x1 - si * y1 + cr;
+                pb[1] = sr * y1 + si * x1 + ci;
+                let folded;
+                if (useFastFold) {
+                    folded = fastFoldPoint(group, pb, foldOpt).p;
+                } else {
+                    folded = group.toFundDomain({ pnt: iPoint(pb), maxIterations: maxIter }).pnt.v;
+                }
+                const dx = folded[0] - cr;
+                const dy = folded[1] - ci;
+                x1 = (dx * sr + dy * si) * invScaleSq;
+                y1 = (dy * sr - dx * si) * invScaleSq;
+            }
             const val = computePointColorValue(coloringTypeIdx, pnt0.x, pnt0.y, x1, y1);
             avgDist += val;
             array[i]     = x1;
@@ -89,7 +123,7 @@ export function IteratorCPU() {
             array[i + 2] = val;
             array[i + 3] = i >> 2;
         }
-        avgDist /= Math.max(1, array.length / 4);
+        avgDist /= Math.max(1, len / 4);
         mIterParams.iterations.avgDist = avgDist;
     }
 
@@ -134,6 +168,21 @@ export function IteratorCPU() {
             config.needRestart = false;
             config.pointsPerIteration = 0;
 
+            // Fast interactive drag preview on CPU: iterate a compact Float64 subset with
+            // lighter warmup so dragging stays 60 FPS and never triggers resolution drops.
+            if (opt.preview) {
+                const previewBatch = Math.min(batchSize, 4096);
+                const previewLen = previewBatch * 4;
+                const previewWarmup = Math.min(startCount, 6);
+                for (let k = 0; k < previewWarmup; k++) {
+                    iterate(attractor, group, symmetry, coloringTypeIdx, config.iterationsArray, previewLen);
+                }
+                appendPointToHistogram(histogram, false, previewBatch, accUni);
+                config.pointsPerIteration = previewBatch;
+                syncHistogramBuffers(histogram);
+                return 0;
+            }
+
             for (let k = 0; k < startCount; k++) {
                 iterate(attractor, group, symmetry, coloringTypeIdx, config.iterationsArray);
             }
@@ -168,12 +217,15 @@ export function IteratorCPU() {
 
     function appendPointToHistogram(histogram, accumulate, batchSize, accUni) {
         const gl = mGL;
-        prepareFloat32Array();
+        prepareFloat32Array(batchSize);
         const cpuAcc = AttPrograms.getProgram(gl, mCpuConfig.accumulator);
         cpuAcc.bind();
         cpuAcc.setUniforms(accUni);
         gl.bindBuffer(gl.ARRAY_BUFFER, mCpuConfig.posBuffer);
-        gl.bufferData(gl.ARRAY_BUFFER, mCpuConfig.float32Array, gl.DYNAMIC_DRAW);
+        const view = (batchSize * 4 < mCpuConfig.float32Array.length)
+            ? mCpuConfig.float32Array.subarray(0, batchSize * 4)
+            : mCpuConfig.float32Array;
+        gl.bufferData(gl.ARRAY_BUFFER, view, gl.DYNAMIC_DRAW);
 
         gl.enableVertexAttribArray(mCpuConfig.posLoc);
         gl.vertexAttribPointer(mCpuConfig.posLoc, 4, gl.FLOAT, false, 0, 0);
@@ -202,27 +254,13 @@ export function IteratorCPU() {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
 
-    function cpuPnt2fd(group, pnt) {
-        const { transScale, transCenter } = mIterParams.bufTrans;
-        const pb = cAdd(cMul(transScale, [pnt.x, pnt.y]), transCenter);
-
-        const plan = buildFastFoldPlan(group);
-        let folded;
-        if (plan && plan.mode !== FAST_MODE_NONE) {
-            const res = fastFoldPoint(group, pb, { plan, maxResidualSteps: mIterParams.symmetry.maxIter });
-            folded = res.p;
+    function prepareFloat32Array(batchSize) {
+        const len = batchSize ? Math.min(mCpuConfig.iterationsArray.length, batchSize * 4) : mCpuConfig.iterationsArray.length;
+        if (len < mCpuConfig.iterationsArray.length) {
+            mCpuConfig.float32Array.set(mCpuConfig.iterationsArray.subarray(0, len));
         } else {
-            const ipnt = iPoint(pb);
-            const res = group.toFundDomain({ pnt: ipnt, maxIterations: mIterParams.symmetry.maxIter });
-            folded = res.pnt.v;
+            mCpuConfig.float32Array.set(mCpuConfig.iterationsArray);
         }
-        const v = cDiv(cSub(folded, transCenter), transScale);
-        pnt.x = v[0];
-        pnt.y = v[1];
-    }
-
-    function prepareFloat32Array() {
-        mCpuConfig.float32Array.set(mCpuConfig.iterationsArray);
     }
 
     function initRandomPoints(array) {
