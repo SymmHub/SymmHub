@@ -6,6 +6,7 @@ export {
     ParamObj,
     ParamGroup,
     ParamChoice,
+    ParamString,
     ParamUiFolder,
     ParamUiRow,
     UndoStack,
@@ -83,6 +84,10 @@ export {
     FAST_MODE_NONE,
     buildFastFoldPlan,
     fastFoldPoint,
+    buildSubgroupDomain,
+    subgroupDomainTable,
+    packSubgroupDomainToSampler,
+    cosetTableProblems,
 } from '../../../lib/grouplib/grouplib.js';
 
 export {
@@ -144,6 +149,23 @@ export {
     computeAutoPatternBox,
 } from './AttractorBoxFit.js';
 
+export {
+    COLOR_RULE_OFF,
+    COLOR_RULE_LAST_FOLD,
+    COLOR_RULE_SUBGROUP_DOMAIN,
+    COLOR_RULES,
+    MAX_LAYERS,
+    LAYER_GUTTER,
+    LAYER_MEMORY_LIMIT,
+    normalizeCosets,
+    colorRuleOf,
+    layerGrid,
+    layerCellOrigin,
+    layerUniforms,
+    layerGridText,
+    createAttractorColorSym,
+} from './AttractorColorSym.js';
+
 export { createAttractorTransformTool } from './AttractorTransformTool.js';
 export { IteratedAttractorCreator }     from './IteratedAttractors.js';
 export { AttPrograms }                  from './att_programs.js';
@@ -164,7 +186,7 @@ export {
     getRandomPoints2D,
 } from './random_seeded.js';
 
-export { IteratorCPU }    from './iterator_cpu.js';
+export { IteratorCPU, iterateCpuBatch } from './iterator_cpu.js';
 export { IteratorGPU }    from './iterator_gpu.js';
 export { ParamsAnimator } from './ParamsAnimator.js';
 export { PointShapes }    from './PointShapes.js';

@@ -7,6 +7,7 @@ import {
     fastFoldPoint,
     PointShapes,
     ColoringTypes,
+    layerUniforms,
 } from './modules.js';
 
 const MYNAME = 'IteratorCPU';
@@ -21,6 +22,124 @@ function computePointColorValue(coloringTypeIdx, x0, y0, x1, y1) {
     }
 }
 
+/**
+ * One step of the CPU iterator over a batch of points: the map, then, with the fold on, the
+ * fold into the fundamental domain F of the group.
+ *
+ *   arg = {
+ *     attractor        cpuIteratePoint(p0, p1)
+ *     group            the simulation's group (the box's coordinates), null without symmetry
+ *     symmetry         { enabled, maxIter }
+ *     colorSym         AttractorColorSym's state, null for the plain fold
+ *     bufTrans         { transScale, transCenter }: attractor -> group coordinates
+ *     coloringTypeIdx
+ *     array            Float64Array, 4 numbers a point: x, y, the colour value, w
+ *     classes          Uint8Array, the class of each point (with colour on)
+ *     activeLen        the numbers of array to step (default all)
+ *     plan             the fold plan (default buildFastFoldPlan(group))
+ *   }
+ *
+ * With colour on (docs/symchaos_color_symmetry_plan.md) the fold is on, it reads the class of
+ * the tile of the subgroup the point came from (fastFoldPoint with the class table), and w and
+ * classes hold it; without colour w is the point's number. With the rule 'subgroup domain' a
+ * point of class c is first moved into the c-th tile of the subgroup's domain, z = T_c(x),
+ * and the map applies to z. Returns the mean colour value.
+ */
+export function iterateCpuBatch(arg) {
+    const { attractor, group, symmetry, bufTrans, coloringTypeIdx, array } = arg;
+    const classes = arg.classes || null;
+    const activeLen = Number.isFinite(arg.activeLen) ? arg.activeLen : array.length;
+    let avgDist = 0;
+    const pnt0 = { x: 0, y: 0 };
+    const pnt1 = { x: 0, y: 0 };
+    const len = Math.min(array.length, activeLen);
+
+    // colour on folds, whatever the fold switch says
+    const cs = (arg.colorSym && group && classes) ? arg.colorSym : null;
+
+    // Hoist symmetry fold plan & complex affine coefficients outside the hot per-point loop
+    const doFold = !!((symmetry.enabled || cs) && group);
+    let foldPlan = null;
+    let useFastFold = false;
+    let foldOpt = null;
+    let maxIter = symmetry.maxIter;
+    let sr = 1, si = 0, cr = 0, ci = 0, invScaleSq = 1;
+    const pb = [0, 0];
+    if (doFold) {
+        const { transScale, transCenter } = bufTrans;
+        sr = transScale[0];
+        si = transScale[1];
+        cr = transCenter[0];
+        ci = transCenter[1];
+        const denom = sr * sr + si * si;
+        invScaleSq = denom > 0 ? (1.0 / denom) : 1.0;
+        foldPlan = arg.plan || buildFastFoldPlan(group);
+        useFastFold = !!(foldPlan && foldPlan.mode !== FAST_MODE_NONE);
+        if (cs) {
+            // the fold with the class: fastFoldPoint folds with or without a fast plan
+            foldOpt = { plan: foldPlan, subNext: cs.next, maxResidualSteps: maxIter };
+        } else if (useFastFold) {
+            foldOpt = { plan: foldPlan, maxResidualSteps: maxIter };
+        }
+    }
+    const cells = (cs && cs.moveToCell) ? cs.cells : null;
+
+    for (let i = 0; i < len; i += 4) {
+        pnt0.x = array[i];
+        pnt0.y = array[i + 1];
+        if (cells) {
+            const c = classes[i >> 2];
+            if (c > 0) {
+                // the second rule: z = T_c(x), in the group's coordinates (T_0 is the identity)
+                const bx = sr * pnt0.x - si * pnt0.y + cr;
+                const by = sr * pnt0.y + si * pnt0.x + ci;
+                const z = cells[c].transform(iPoint([bx, by, 0, 0])).v;
+                const dx = z[0] - cr;
+                const dy = z[1] - ci;
+                pnt0.x = (dx * sr + dy * si) * invScaleSq;
+                pnt0.y = (dy * sr - dx * si) * invScaleSq;
+            }
+        }
+        attractor.cpuIteratePoint(pnt0, pnt1);
+        let x1 = pnt1.x;
+        let y1 = pnt1.y;
+        let cls = 0;
+        if (doFold) {
+            pb[0] = sr * x1 - si * y1 + cr;
+            pb[1] = sr * y1 + si * x1 + ci;
+            let folded;
+            if (cs) {
+                const res = fastFoldPoint(group, pb, foldOpt);
+                folded = res.p;
+                cls = res.cls;
+            } else if (useFastFold) {
+                folded = fastFoldPoint(group, pb, foldOpt).p;
+            } else {
+                folded = group.toFundDomain({ pnt: iPoint(pb), maxIterations: maxIter }).pnt.v;
+            }
+            const dx = folded[0] - cr;
+            const dy = folded[1] - ci;
+            x1 = (dx * sr + dy * si) * invScaleSq;
+            y1 = (dy * sr - dx * si) * invScaleSq;
+        }
+        const val = computePointColorValue(coloringTypeIdx, pnt0.x, pnt0.y, x1, y1);
+        avgDist += val;
+        array[i]     = x1;
+        array[i + 1] = y1;
+        array[i + 2] = val;
+        if (cs) {
+            classes[i >> 2] = cls;
+            array[i + 3] = cls;
+        } else {
+            array[i + 3] = i >> 2;
+        }
+    }
+    return avgDist / Math.max(1, len / 4);
+}
+
+// the grid of the plain histogram, when the engine gives none
+const ONE_CELL = { n: 1, cols: 1, rows: 1, cell: 1, pitch: 1 };
+
 export function IteratorCPU() {
 
     let mGL = null;
@@ -31,6 +150,7 @@ export function IteratorCPU() {
         accumulator:        'accumulator',
         iterationsArray:    null,
         float32Array:       null,
+        classArray:         null,    // the class of each point, with colour on (AttractorColorSym.js)
         posBuffer:          null,
         posLoc:             null,
         pointsPerIteration: 0,
@@ -57,6 +177,10 @@ export function IteratorCPU() {
             mCpuConfig.iterationsArray = new iterArrayType(asize);
             mCpuConfig.float32Array = new Float32Array(asize);
         }
+        const count = mCpuConfig.iterationsArray.length >> 2;
+        if (!mCpuConfig.classArray || mCpuConfig.classArray.length !== count) {
+            mCpuConfig.classArray = new Uint8Array(count);
+        }
     }
 
     function restart(iterParams) {
@@ -64,67 +188,27 @@ export function IteratorCPU() {
         mIterParams = iterParams;
         cpuInitArrays();
         initRandomPoints(mCpuConfig.iterationsArray);
+        // a fresh point is in F, of class 0 (with colour on the fourth number is the class)
+        mCpuConfig.classArray.fill(0);
+        if (iterParams.colorSym) {
+            const a = mCpuConfig.iterationsArray;
+            for (let j = 3; j < a.length; j += 4) a[j] = 0;
+        }
         mCpuConfig.needRestart = true;
     }
 
     function iterate(attractor, group, symmetry, coloringTypeIdx, array, activeLen = array.length) {
-        let avgDist = 0;
-        const pnt0 = { x: 0, y: 0 };
-        const pnt1 = { x: 0, y: 0 };
-        const len = Math.min(array.length, activeLen);
-
-        // Hoist symmetry fold plan & complex affine coefficients outside the hot per-point loop
-        const doFold = !!(symmetry.enabled && group);
-        let foldPlan = null;
-        let useFastFold = false;
-        let foldOpt = null;
-        let maxIter = symmetry.maxIter;
-        let sr = 1, si = 0, cr = 0, ci = 0, invScaleSq = 1;
-        const pb = [0, 0];
-        if (doFold) {
-            const { transScale, transCenter } = mIterParams.bufTrans;
-            sr = transScale[0];
-            si = transScale[1];
-            cr = transCenter[0];
-            ci = transCenter[1];
-            const denom = sr * sr + si * si;
-            invScaleSq = denom > 0 ? (1.0 / denom) : 1.0;
-            foldPlan = buildFastFoldPlan(group);
-            useFastFold = !!(foldPlan && foldPlan.mode !== FAST_MODE_NONE);
-            if (useFastFold) {
-                foldOpt = { plan: foldPlan, maxResidualSteps: maxIter };
-            }
-        }
-
-        for (let i = 0; i < len; i += 4) {
-            pnt0.x = array[i];
-            pnt0.y = array[i + 1];
-            attractor.cpuIteratePoint(pnt0, pnt1);
-            let x1 = pnt1.x;
-            let y1 = pnt1.y;
-            if (doFold) {
-                pb[0] = sr * x1 - si * y1 + cr;
-                pb[1] = sr * y1 + si * x1 + ci;
-                let folded;
-                if (useFastFold) {
-                    folded = fastFoldPoint(group, pb, foldOpt).p;
-                } else {
-                    folded = group.toFundDomain({ pnt: iPoint(pb), maxIterations: maxIter }).pnt.v;
-                }
-                const dx = folded[0] - cr;
-                const dy = folded[1] - ci;
-                x1 = (dx * sr + dy * si) * invScaleSq;
-                y1 = (dy * sr - dx * si) * invScaleSq;
-            }
-            const val = computePointColorValue(coloringTypeIdx, pnt0.x, pnt0.y, x1, y1);
-            avgDist += val;
-            array[i]     = x1;
-            array[i + 1] = y1;
-            array[i + 2] = val;
-            array[i + 3] = i >> 2;
-        }
-        avgDist /= Math.max(1, len / 4);
-        mIterParams.iterations.avgDist = avgDist;
+        mIterParams.iterations.avgDist = iterateCpuBatch({
+            attractor,
+            group,
+            symmetry,
+            colorSym:  mIterParams.colorSym || null,
+            bufTrans:  mIterParams.bufTrans,
+            coloringTypeIdx,
+            array,
+            classes:   mCpuConfig.classArray,
+            activeLen,
+        });
     }
 
     function syncHistogramBuffers(histogram) {
@@ -159,6 +243,8 @@ export function IteratorCPU() {
             uTransCenter:     transCenter,
             uHistThreshold:   accumThreshold,
             uPixelSizeFactor: (pointSize > 1.0) ? (1.0 / (pointSize * pointSize)) : 1.0,
+            // the cells of the classes (colour symmetry); one cell is the plain histogram
+            ...layerUniforms(mIterParams.layers || ONE_CELL),
         };
 
         let batchesDone = 0;

@@ -842,6 +842,10 @@ export function createAttractorPanel(host) {
             if (sym.useCrown) uiTree.symUseCrown = symFolder.contain(symRow.contain(sym.useCrown, { label: 'crown',      tooltip: 'Also splat nearby crown generator copies (GPU mode)' }));
             if (sym.maxIter)        uiTree.symMaxIter = symFolder.contain(sym.maxIter);
             if (sym.shellThickness) uiTree.symShell   = symFolder.contain(sym.shellThickness);
+            // colour symmetry (AttractorColorSym.js): the rule, the subgroup's cosets, its status
+            if (sym.colorRule)   uiTree.symColorRule   = symFolder.contain(sym.colorRule);
+            if (sym.cosets)      uiTree.symCosets      = symFolder.contain(sym.cosets);
+            if (sym.colorStatus) uiTree.symColorStatus = symFolder.contain(sym.colorStatus);
         }
 
         // Parameter Animation (closed)

@@ -10,7 +10,25 @@ uniform float saturation;
 uniform float dynamicRange;
 uniform bool invert;
 
+// colour symmetry (AttractorColorSym.layerGrid): a cell of the histogram for each class
+uniform int  uLayerCount;      // the cells; one is the plain histogram
+uniform int  uLayerCols;       // the columns of their grid
+uniform vec2 uLayerCell;       // a cell's size in texels
+uniform vec2 uLayerPitch;      // from a cell to the next, texels
+
 out vec4 outColor;
+
+// the histogram at tc: the plain one, or the sum of the cells at the texel of tc
+vec4 histogramAt(vec2 tc){
+    if(uLayerCount <= 1) return texture(src, tc);
+    ivec2 t = clamp(ivec2(tc*uLayerCell), ivec2(0), ivec2(uLayerCell) - 1);
+    vec4 sum = vec4(0.);
+    for(int c = 0; c < uLayerCount; c++){
+        ivec2 org = ivec2(c % uLayerCols, c / uLayerCols) * ivec2(uLayerPitch);
+        sum += texelFetch(src, org + t, 0);
+    }
+    return sum;
+}
 
 
 
@@ -42,7 +60,7 @@ void main () {
     //outColor = vec4(1.,0.,0.,1.);
     //return;
     
-    vec4 state = texture(src, texCoord);
+    vec4 state = histogramAt(texCoord);
     float density = state.r / scale;
 
     float v = (density == 0.0) ? (-20.0) : (log(density)/log(1000.0));

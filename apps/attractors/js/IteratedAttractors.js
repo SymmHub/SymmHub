@@ -10,6 +10,7 @@ import {
     ParamFunc,
     ParamInt,
     ParamChoice,
+    ParamString,
     UndoStack,
     createParamValueUndo,
     getParamValues,
@@ -49,6 +50,12 @@ import {
     convertLegacyAttTransToGroup,
     isVisualSymmetryEnabled,
     computeAutoPatternBox,
+    COLOR_RULE_OFF,
+    COLOR_RULES,
+    colorRuleOf,
+    createAttractorColorSym,
+    layerGrid,
+    layerUniforms,
 } from './modules.js';
 
 const MYNAME = 'IteratedAttractor';
@@ -274,9 +281,13 @@ function IteratedAttractor() {
             maxIter:        5,
             useCrown:       false,
             shellThickness: 0.01,
+            // colour symmetry (AttractorColorSym.js): the rule and the subgroup's coset permutations
+            colorRule:      COLOR_RULE_OFF,
+            cosets:         '',
         },
         state: {
             histogram:         null,
+            layers:            null,   // the grid of the histogram's cells (AttractorColorSym.layerGrid)
             group:             null,
             attType:           null,
             attractor:         null,
@@ -299,6 +310,10 @@ function IteratedAttractor() {
     let mIteratorGPU = null;
     let mIteratorCPU = null;
     let mIterator = null;
+    // colour symmetry: the class of the points (AttractorColorSym.js), and its status line
+    const mColorSym = createAttractorColorSym();
+    const mColorStatus = { status: COLOR_RULE_OFF };
+    let mMaxTextureSize = 16384;
     let mAutoPerf = null;
     let mPresetTargetPoints = 10_000_000;
     let mPointerHeld = false;
@@ -864,7 +879,9 @@ function IteratedAttractor() {
         if (gl) {
             state.groupSampler = DataPacking.createGroupDataSampler(gl);
             initGpuTimer(gl);
+            mMaxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) || mMaxTextureSize;
         }
+        mColorSym.init(gl);
 
         mAutoPerf = createAutoPerfController({ gl });
         mConfig.iterations.perfMode = mAutoPerf.getMode();
@@ -912,7 +929,10 @@ function IteratedAttractor() {
         const w = Math.max(64, Math.min(4096, state.bufferWidth | 0));
         state.bufferWidth = w;
         state.renderedBuffer = createImageBuffer(gl, w);
-        state.histogram = createHistogramBuffer(gl, w);
+        // one cell until the restart lays out the cells of the classes (ensureHistogramLayout)
+        disposeDoubleFBO(gl, state.histogram);
+        state.layers = layerGrid({ n: 1, width: w });
+        state.histogram = createHistogramBuffer(gl, w, w);
         state.oldBufferWidth = w;
         state.needToClear = true;
         state.needToRender = true;
@@ -968,8 +988,17 @@ function IteratedAttractor() {
             applyAutoPlan();
         }
         const { state } = mConfig;
+        // the subgroup's domain from the group the points are folded by (null: the plain fold),
+        // and the histogram's cells, one a class
+        const colorSym = mColorSym.update(mConfig.symmetry, state.group, {
+            width:          state.bufferWidth,
+            maxTextureSize: mMaxTextureSize,
+        });
+        updateColorStatus();
+        ensureHistogramLayout(colorSym ? colorSym.grid : layerGrid({ n: 1, width: state.bufferWidth }));
         const iterParams = {
             histogram:    state.histogram,
+            layers:       state.layers,
             attractor:    state.attractor,
             groupSampler: state.groupSampler,
             group:        state.group,
@@ -977,12 +1006,26 @@ function IteratedAttractor() {
             iterations:   mConfig.iterations,
             bufTrans:     mConfig.bufTrans,
             symmetry:     mConfig.symmetry,
+            colorSym,
         };
 
         mIterator = mConfig.iterations.useGPU ? mIteratorGPU : mIteratorCPU;
         mConfig.iterations.batchCount = 0;
         if (mParams?.iterations?.batchCount) mParams.iterations.batchCount.updateDisplay();
         if (mIterator) mIterator.restart(iterParams);
+    }
+
+    /** the histogram with the cells of the grid: a new pair when its size changes (cleared) */
+    function ensureHistogramLayout(grid) {
+        const { state } = mConfig;
+        const gl = mGL;
+        state.layers = grid;
+        const h = state.histogram;
+        if (!gl || (h && h.width === grid.texWidth && h.height === grid.texHeight)) return;
+        disposeDoubleFBO(gl, h);
+        state.histogram = createHistogramBuffer(gl, grid.texWidth, grid.texHeight);
+        clearHistogram(gl, state.histogram.read);
+        clearHistogram(gl, state.histogram.write);
     }
 
     function clearHistogram(gl, buffer) {
@@ -1202,11 +1245,13 @@ function IteratedAttractor() {
         gl.viewport(0, 0, buffer.width, buffer.height);
 
         histRenderer.bind();
-        const { bufferWidth } = state;
+        // the plain picture: the sum of the cells (one cell with colour off), at the cell's texels
+        const grid = state.layers || layerGrid({ n: 1, width: state.bufferWidth });
         const { gamma, contrast, brightness, saturation, dynamicRange, invert } = coloring;
+        histRenderer.setUniforms(layerUniforms(grid));
         histRenderer.setUniforms({
             src:          state.histogram.read,
-            scale:        Math.max(1e-9, state.totalCount / (bufferWidth * bufferWidth)),
+            scale:        Math.max(1e-9, state.totalCount / (grid.cell * grid.cell)),
             gamma,
             contrast,
             brightness,
@@ -1635,15 +1680,35 @@ function IteratedAttractor() {
     }
 
     function makeSymmetryParams(cfg, onchange) {
+        let enabledParam = null;
+        // colour on folds: the fold switch is set with the rule
+        const onColorRule = () => {
+            if (colorRuleOf(cfg) !== COLOR_RULE_OFF && !cfg.enabled) {
+                cfg.enabled = true;
+                if (enabledParam) enabledParam.updateDisplay();
+            }
+            onchange();
+        };
+        enabledParam = ParamBool({ obj: cfg, key: 'enabled', name: 'fold orbit', onChange: onchange });
         return ParamGroup({
             name: 'symmetry',
             params: {
-                enabled:        ParamBool({  obj: cfg, key: 'enabled',        name: 'fold orbit',    onChange: onchange }),
+                enabled:        enabledParam,
                 maxIter:        ParamInt({   obj: cfg, key: 'maxIter',        name: 'max fold iter', min: 1, max: 100, onChange: onchange }),
                 useCrown:       ParamBool({  obj: cfg, key: 'useCrown',       name: 'crown',         onChange: onchange }),
                 shellThickness: ParamFloat({ obj: cfg, key: 'shellThickness', name: 'crown shell',   min: 0, max: 1, step: 0.005, onChange: onchange }),
+                // colour symmetry (AttractorColorSym.js); the chooser of subgroups comes later
+                colorRule:      ParamChoice({ obj: cfg, key: 'colorRule', name: 'colour', choice: COLOR_RULES, onChange: onColorRule }),
+                cosets:         ParamString({ obj: cfg, key: 'cosets', name: 'cosets', onChange: onchange }),
+                colorStatus:    ParamString({ obj: mColorStatus, key: 'status', name: 'subgroup', readOnly: true, serializable: false }),
             },
         });
+    }
+
+    /** the status line of the colour symmetry, after the iterator's restart */
+    function updateColorStatus() {
+        mColorStatus.status = mColorSym.status();
+        if (mParams?.symmetry?.colorStatus) mParams.symmetry.colorStatus.updateDisplay();
     }
 
     function onAttTypeChanged() {
@@ -1958,10 +2023,20 @@ function IteratedAttractor() {
     return myself;
 }
 
-function createHistogramBuffer(gl, width) {
+function createHistogramBuffer(gl, width, height = width) {
     const filtering = gl.NEAREST;
     const format = gl.RGBA, intFormat = gl.RGBA32F, texType = gl.FLOAT;
-    return createDoubleFBO(gl, width, width, intFormat, format, texType, filtering);
+    return createDoubleFBO(gl, width, height, intFormat, format, texType, filtering);
+}
+
+/** frees the textures and framebuffers of a pair from createDoubleFBO */
+function disposeDoubleFBO(gl, dbl) {
+    if (!gl || !dbl) return;
+    for (const fbo of [dbl.read, dbl.write]) {
+        if (!fbo) continue;
+        for (const t of (fbo.textures || [fbo.texture])) if (t) gl.deleteTexture(t);
+        if (fbo.fbo) gl.deleteFramebuffer(fbo.fbo);
+    }
 }
 
 function createImageBuffer(gl, width) {
