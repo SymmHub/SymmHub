@@ -21,7 +21,18 @@ uniform sampler2D uPointsData; // poiunts data stored in sampler (if(uUseGpu)
 uniform bool uUseGpu;          // flag to use pointsData stored in  uPointsData 
 uniform float uHistThreshold;  // max accumulation threshold 
 uniform bool uUsePointsAA;     // whether to render antialised points 
-  
+
+// colour symmetry (AttractorColorSym.layerGrid): the histogram holds a cell of the pattern box
+// for each class of the points; one cell is the plain histogram
+uniform int  uLayerCount;      // the cells
+uniform int  uLayerCols;       // the columns of their grid
+uniform vec2 uLayerCell;       // a cell's size in texels
+uniform vec2 uLayerPitch;      // from a cell to the next, texels (the cell and the gutter)
+
+// the texel of the lower left corner of the cell of class c
+ivec2 layerOrigin(int c){
+    return ivec2(c % uLayerCols, c / uLayerCols) * ivec2(uLayerPitch);
+}
 
 void main () {    
 
@@ -43,8 +54,31 @@ void main () {
     vec2 pntHist = 0.5*(pntClip + 1.); 
     vec2 res = vec2(textureSize(uHistogram, 0));
     ivec2 iPntHist = ivec2(pntHist*res);    
-    
-    if(texelFetch(uHistogram,iPntHist,0).x >= uHistThreshold){
+    float hits;
+    if(uLayerCount > 1){
+        // the cells: a hit outside the pattern box is dropped (one cell clips it; here it
+        // would land in a neighbour)
+        if(abs(pntClip.x) > 1. || abs(pntClip.y) > 1.){
+            gl_Position = vec4(-2,-2,0,0);
+            gl_PointSize = 1.;
+            return;
+        }
+        // the class the fold wrote in w (a point not folded yet is of class 0)
+        int cls = int(pntData.w);
+        if(cls < 0 || cls >= uLayerCount) cls = 0;
+        // the cap is on the sum of the cells at the texel
+        iPntHist = min(ivec2(pntHist*uLayerCell), ivec2(uLayerCell) - 1);
+        hits = 0.;
+        for(int c = 0; c < uLayerCount; c++){
+            hits += texelFetch(uHistogram, layerOrigin(c) + iPntHist, 0).x;
+        }
+        // the hit at its place in the cell of its class
+        gl_Position.xy = 2.*(vec2(layerOrigin(cls)) + pntHist*uLayerCell)/res - 1.;
+    } else {
+        hits = texelFetch(uHistogram,iPntHist,0).x;
+    }
+
+    if(hits >= uHistThreshold){
         // too many points hit this pixel already 
         // move point outside of screen 
         gl_Position = vec4(-2,-2,0,0);

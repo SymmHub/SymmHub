@@ -6,6 +6,7 @@ import {
     getRandomPoints2D,
     PointShapes,
     ColoringTypes,
+    layerUniforms,
 } from './modules.js';
 
 const MYNAME = 'IteratorGPU';
@@ -23,6 +24,7 @@ export function IteratorGPU() {
         pointsData:         null,
         initialData:        null,
         oldData:            {},
+        classValid:         false,   // w of the points holds their class (colour on, after a fold)
     };
     let mGL = null;
     let mIterParams = null;
@@ -101,6 +103,8 @@ export function IteratorGPU() {
         const pointMaker = qrand2(seed);
         const options = { cloudSizeX, cloudSizeY, cloudCenterX, cloudCenterY };
         const coord = getRandomPoints2D(new Float32Array(4 * pointsDataCount), pointMaker, pointsDataCount, options);
+        // the fourth number is the class of the point (colour symmetry): a fresh point is of class 0
+        for (let j = 3; j < coord.length; j += 4) coord[j] = 0;
 
         gl.bindTexture(gl.TEXTURE_2D, pData.texture);
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
@@ -118,6 +122,7 @@ export function IteratorGPU() {
         gl.disable(gl.BLEND);
         copyProg.blit(pointsData.write);
         pointsData.swap();
+        mGpuConfig.classValid = false;
     }
 
     function syncHistogramBuffers(histogram) {
@@ -160,6 +165,8 @@ export function IteratorGPU() {
             uTransCenter:     transCenter,
             uHistThreshold:   accumThreshold,
             uPixelSizeFactor: (pointSize > 1.0) ? (1.0 / (pointSize * pointSize)) : 1.0,
+            // the cells of the classes (colour symmetry); one cell is the plain histogram
+            ...layerUniforms(mIterParams.layers || ONE_CELL),
         };
         const symUni = {
             uGroupData:   groupSampler,
@@ -167,6 +174,9 @@ export function IteratorGPU() {
             uTransCenter: transCenter,
             uMaxIter:     symmetry.maxIter,
         };
+        // colour on (AttractorColorSym.js): the fold reads the class, the subgroup's domain in uSubData
+        const colorSym = mIterParams.colorSym || null;
+        if (colorSym) symUni.uSubData = colorSym.sampler;
         const coloringUni = {
             u_coloringType: ColoringTypes.getIndex(coloringType),
         };
@@ -212,8 +222,19 @@ export function IteratorGPU() {
         if (DEBUG) console.log(`${MYNAME}.iterate()`);
         const gl = mGL;
         const { attractor } = mIterParams;
+        const colorSym = (mIterParams.colorSym && mIterParams.group) ? mIterParams.colorSym : null;
         gl.disable(gl.BLEND);
         gl.viewport(0, 0, pointsData.width, pointsData.height);
+
+        if (colorSym && colorSym.moveToCell && mGpuConfig.classValid) {
+            // the second rule: a point of class c moves into the c-th tile of the subgroup's domain
+            const cellProg = AttPrograms.getProgram(gl, 'subgroupCell');
+            cellProg.bind();
+            cellProg.setUniforms(symUni);
+            cellProg.setUniforms({ uPointsData: pointsData.read });
+            cellProg.blit(pointsData.write);
+            pointsData.swap();
+        }
 
         const iterProg = attractor.getIteratorProgram(gl);
         iterProg.bind();
@@ -223,7 +244,16 @@ export function IteratorGPU() {
         iterProg.blit(pointsData.write);
         pointsData.swap();
 
-        if (mIterParams.symmetry.enabled) {
+        if (colorSym) {
+            // colour on folds, whatever the fold switch says, and writes the class in w
+            const classProg = AttPrograms.getProgram(gl, 'symmetrizationClass');
+            classProg.bind();
+            classProg.setUniforms(symUni);
+            classProg.setUniforms({ uPointsData: pointsData.read });
+            classProg.blit(pointsData.write);
+            pointsData.swap();
+            mGpuConfig.classValid = true;
+        } else if (mIterParams.symmetry.enabled) {
             const symProg = AttPrograms.getProgram(gl, 'symmetrization');
             symProg.bind();
             symProg.setUniforms(symUni);
@@ -268,7 +298,8 @@ export function IteratorGPU() {
 
         gl.drawArrays(gl.POINTS, 0, batchSize);
 
-        if (mIterParams.symmetry.useCrown && mIterParams.group) {
+        // the crown knows one cell only (with the cells of the classes: phase E of the plan)
+        if (mIterParams.symmetry.useCrown && mIterParams.group && (accUni.uLayerCount | 0) <= 1) {
             appendCrownPoints(histogram, pointsData, accUni, indexBuffer, batchSize);
         }
 
@@ -310,6 +341,9 @@ export function IteratorGPU() {
         getPointsCount: () => mGpuConfig.pointsPerIteration,
     };
 }
+
+// the grid of the plain histogram, when the engine gives none
+const ONE_CELL = { n: 1, cols: 1, rows: 1, cell: 1, pitch: 1 };
 
 function makeIndexBuffer(gl, array) {
     const buffer = gl.createBuffer();

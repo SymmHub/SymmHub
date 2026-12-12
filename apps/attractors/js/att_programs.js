@@ -13,6 +13,7 @@ const MYNAME = 'att_programs';
 const complexFrag = {obj:LibShaders, id:'complex'};
 const isplaneFrag = {obj:LibShaders, id: 'isplane'};
 const inversiveSamplerFrag = {obj:LibShaders, id: 'inversiveSampler'};
+const subgroupFoldFrag = {obj:LibShaders, id: 'subgroupFold'};
 
 
 const attUtils              = {obj:AttShaders, id:'utils'};
@@ -38,6 +39,9 @@ const copyVert              = {obj:AttShaders, id:'copy_vert' };
 const copyFrag              = {obj:AttShaders, id:'copy_frag' };
 const symmetrizationVert    = {obj:AttShaders, id:'symmetrization_vert' };
 const symmetrizationFrag    = {obj:AttShaders, id:'symmetrization_frag' };
+const symClassPre           = {obj:AttShaders, id:'symmetrization_class_pre' };
+const symClassFrag          = {obj:AttShaders, id:'symmetrization_class_frag' };
+const subgroupCellFrag      = {obj:AttShaders, id:'subgroup_cell_frag' };
 const coloring_hue          = {obj:AttShaders, id:'coloring_hue' };
 
 
@@ -114,7 +118,23 @@ const symmetrization = {
     name: 'symmetrization',
     vs: {frags:[symmetrizationVert]},
     //vs: {frags:[blitVert]},
-    fs: {frags:[isplaneFrag, inversiveSamplerFrag, complexFrag, symmetrizationFrag]},    
+    fs: {frags:[isplaneFrag, inversiveSamplerFrag, complexFrag, symmetrizationFrag]},
+}
+
+// colour symmetry (AttractorColorSym.js): the fold with the class of the point's tile, and the
+// move of the second rule into the domain of the subgroup; the plain fold is not compiled
+const symmetrizationClass = {
+    name: 'symmetrizationClass',
+    defines: '#define NO_PLAIN_FOLD 1\n',
+    vs: {frags:[symmetrizationVert]},
+    fs: {frags:[isplaneFrag, inversiveSamplerFrag, complexFrag, symClassPre, subgroupFoldFrag, symClassFrag]},
+}
+
+const subgroupCell = {
+    name: 'subgroupCell',
+    defines: '#define NO_PLAIN_FOLD 1\n',
+    vs: {frags:[symmetrizationVert]},
+    fs: {frags:[isplaneFrag, inversiveSamplerFrag, complexFrag, symClassPre, subgroupFoldFrag, subgroupCellFrag]},
 }
 
 
@@ -131,5 +151,7 @@ export const AttPrograms = programBuilder({
     iteratorFieldIcons,
     gpuCopy,
     symmetrization,
+    symmetrizationClass,
+    subgroupCell,
 }, false);
 

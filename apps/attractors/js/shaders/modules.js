@@ -54,6 +54,12 @@ import {
 } from './symmetrization.glsl.mjs';
 
 import {
+    symmetrization_class_pre,
+    symmetrization_class_frag,
+    subgroup_cell_frag,
+} from './symmetrization_class.glsl.mjs';
+
+import {
     colorize_frag,
 } from './colorize.glsl.mjs';
 
@@ -86,5 +92,8 @@ export const Shaders = {
     copy_frag,
     symmetrization_vert,
     symmetrization_frag,
+    symmetrization_class_pre,
+    symmetrization_class_frag,
+    subgroup_cell_frag,
     coloring_hue,
 };

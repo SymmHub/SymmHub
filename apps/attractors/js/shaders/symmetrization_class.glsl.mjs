@@ -1,0 +1,69 @@
+//
+//  colour symmetry (docs/symchaos_color_symmetry_plan.md, AttractorColorSym.js): the fold of
+//  the points with the class of the tile of a subgroup H they land in, and the move of the
+//  second rule into the domain of H. Both use the library's subgroupFold chunk (the overlay's
+//  subgroup symmetry runs the same code) and the subgroup's domain in uSubData.
+//
+//  A point of the points texture: x, y, the colour value, and in w the class. The six
+//  iterator shaders write 1 there; with colour on the fold writes the class, read back by
+//  the move of the next step (the second rule) and, from phase B on, by the accumulator.
+//
+
+// the samplers of the subgroupFold chunk, declared before it
+export const symmetrization_class_pre =
+/*glsl*/`
+uniform sampler2D uGroupData;   // the group G (DataPacking.packGroupToSampler)
+uniform sampler2D uSubData;     // the domain of H (SubgroupDomain.packSubgroupDomain)
+`;
+
+//  the fold into F by G as symmetrization_frag does it (the same sides in the same order,
+//  no fast fold: SymChaos packs none), the class from 0, written in w
+export const symmetrization_class_frag =
+/*glsl*/`
+uniform sampler2D uPointsData;
+uniform vec2 uTransScale;
+uniform vec2 uTransCenter;
+uniform int uMaxIter;
+
+out vec4 outPnt;
+
+void main(){
+
+    vec4 p0 = texelFetch(uPointsData, ivec2(gl_FragCoord.xy), 0);
+
+    // the point in the group's coordinates
+    vec3 p = vec3(cMul(uTransScale, p0.xy) + uTransCenter, 0.);
+    float scale = 1.;
+    int cls = 0;
+    int inDomain = 0;
+    subFoldSteps(p, scale, cls, inDomain, uMaxIter);
+
+    // back into the attractor's coordinates
+    outPnt = vec4(cDiv(p.xy - uTransCenter, uTransScale), p0.z, float(cls));
+}
+`;
+
+//  the second rule, before the map: the folded point x' of class c moves into the c-th tile
+//  of the domain of H, z = T_c(x'). Class 0 is F itself (T_0 is the identity)
+export const subgroup_cell_frag =
+/*glsl*/`
+uniform sampler2D uPointsData;
+uniform vec2 uTransScale;
+uniform vec2 uTransCenter;
+
+out vec4 outPnt;
+
+void main(){
+
+    vec4 p0 = texelFetch(uPointsData, ivec2(gl_FragCoord.xy), 0);
+    int cls = int(p0.w + 0.5);
+    if(cls <= 0 || cls >= subCellCount()){
+        outPnt = p0;
+        return;
+    }
+    vec3 p = vec3(cMul(uTransScale, p0.xy) + uTransCenter, 0.);
+    float scale = 1.;
+    subCellTransform(cls, false, p, scale);
+    outPnt = vec4(cDiv(p.xy - uTransCenter, uTransScale), p0.zw);
+}
+`;
