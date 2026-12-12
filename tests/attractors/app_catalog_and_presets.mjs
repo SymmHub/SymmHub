@@ -152,6 +152,8 @@ const {
                 assert.ok(pp, `${name}: patternParams missing after upgrade`);
                 assert.equal(Object.keys(pp)[0], 'attType', `${name}: attType must be first key`);
                 assert.ok(pp.attTrans, `${name}: attTrans missing after upgrade`);
+                assert.equal(pp.attTrans.autoFitBox, true, `${name}: upgraded legacy preset should enable autoFitBox`);
+                assert.ok(Number.isFinite(pp.attTrans.scale) && pp.attTrans.scale > 0, `${name}: valid upgraded attTrans.scale`);
                 assert.ok(pp.coloring, `${name}: coloring missing after upgrade`);
                 if (hadLegacyGamma) {
                     assert.equal(pp.coloring.gamma, origGamma, `${name}: legacy gamma not migrated`);
@@ -194,7 +196,7 @@ const {
     setSearch('');
 
     const opts = attractorsUIOptions();
-    assert.deepEqual(opts.tools, ['move', 'patternTransform', 'symmetry']);
+    assert.deepEqual(opts.tools, ['move', 'symmetry']);
     assert.equal(opts.defaultTab, 'attractor');
     assert.deepEqual(opts.leaveOut, ['pattern']);
     assert.equal(opts.visualizationWindow, true);

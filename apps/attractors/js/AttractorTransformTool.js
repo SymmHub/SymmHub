@@ -6,15 +6,20 @@
 //  with a contextual PropertyBar and right-click context menu.
 //
 //  Coordinate spaces:
-//   - attTrans.absolute === true:  works directly in world space (e.wpnt)
-//   - attTrans.absolute === false: works in pattern buffer space (e.simPnt)
+//   - attTrans.autoFitBox === true:  canonical group space G0 (mapped via Tg <-> world e.wpnt)
+//   - attTrans.autoFitBox === false & absolute === true:  world space (e.wpnt)
+//   - attTrans.autoFitBox === false & absolute === false: pattern buffer space (e.simPnt)
 //
 
 import {
     TORADIANS,
     cAdd,
+    cSub,
     cMul,
+    cDiv,
     cPolar,
+    worldPointToGroup,
+    groupPointToWorld,
 } from './modules.js';
 
 const FRAME_R = 2.0; // Attractor coordinate reference box [-2, 2]^2
@@ -53,6 +58,7 @@ export function createAttractorTransformTool(pattern, ctx) {
     const {
         canvas,
         patternTransform,
+        getGroupTransform,
         view,
         repaint,
         propertiesChanged,
@@ -65,8 +71,17 @@ export function createAttractorTransformTool(pattern, ctx) {
         return pattern.getAttTransConfig();
     }
 
+    function getGroupTrans() {
+        if (typeof getGroupTransform === 'function') return getGroupTransform();
+        if (typeof pattern.getGroupTransform === 'function') return pattern.getGroupTransform();
+        return null;
+    }
+
     function workPointFromEvent(e) {
         const t = getAttTrans();
+        if (t.autoFitBox) {
+            return e.wpnt ? worldPointToGroup(e.wpnt, getGroupTrans()) : e.wpnt;
+        }
         return t.absolute ? e.wpnt : e.simPnt;
     }
 
@@ -75,15 +90,27 @@ export function createAttractorTransformTool(pattern, ctx) {
         return cAdd(cMul(s, pAtt), [t.centerX, t.centerY]);
     }
 
-    function attToCanvas(pAtt, t = getAttTrans()) {
+    function workToAtt(pWork, t = getAttTrans()) {
+        const s = cPolar(Math.max(1e-9, t.scale), t.angle * TORADIANS);
+        return cDiv(cSub(pWork, [t.centerX, t.centerY]), s);
+    }
+
+    function attToWorld(pAtt, t = getAttTrans()) {
         const w = attToWork(pAtt, t);
-        let world = w;
+        if (t.autoFitBox) {
+            return groupPointToWorld(w, getGroupTrans());
+        }
         if (!t.absolute) {
             const out = [0, 0];
             patternTransform.transform(w, out);
-            world = out;
+            return out;
         }
-        return view.toCanvas(world);
+        return w;
+    }
+
+    function attToCanvas(pAtt, t = getAttTrans()) {
+        const world = attToWorld(pAtt, t);
+        return view.shownAt ? view.shownAt(world) : view.toCanvas(world);
     }
 
     function getCanvasCoords(e) {
@@ -101,24 +128,37 @@ export function createAttractorTransformTool(pattern, ctx) {
         const r = hitRadius(e);
         const r2 = r * r;
 
+        // 1. Corner handles (visible on front side of sphere / viewport)
         for (let i = 0; i < CORNERS.length; i++) {
             const p = attToCanvas(CORNERS[i]);
-            if (!p) continue;
+            if (!p || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue;
             const dx = cx - p[0], dy = cy - p[1];
             if (dx * dx + dy * dy <= r2) {
                 return { kind: 'corner', index: i };
             }
         }
 
+        // 2. Center crosshair handle
         const c = attToCanvas([0, 0]);
-        if (c) {
+        if (c && Number.isFinite(c[0]) && Number.isFinite(c[1])) {
             const dx = cx - c[0], dy = cy - c[1];
             if (dx * dx + dy * dy <= r2) {
                 return { kind: 'center' };
             }
         }
 
-        return { kind: 'body' };
+        // 3. Strictly inside the [-FRAME_R, FRAME_R]^2 attractor frame (reject empty space off-sphere)
+        if (e.wpntExact === false) return null;
+        const pWork = workPointFromEvent(e);
+        if (!pWork || !Number.isFinite(pWork[0]) || !Number.isFinite(pWork[1])) return null;
+        const t = getAttTrans();
+        const pAtt = workToAtt(pWork, t);
+        if (!Number.isFinite(pAtt[0]) || !Number.isFinite(pAtt[1])) return null;
+        if (Math.abs(pAtt[0]) <= FRAME_R && Math.abs(pAtt[1]) <= FRAME_R) {
+            return { kind: 'body' };
+        }
+
+        return null;
     }
 
     function updateCursor(hit) {
@@ -128,7 +168,7 @@ export function createAttractorTransformTool(pattern, ctx) {
             return;
         }
         if (!hit) {
-            canvas.style.cursor = 'move';
+            canvas.style.cursor = '';
             return;
         }
         if (hit.kind === 'corner') canvas.style.cursor = 'nesw-resize';
@@ -146,16 +186,18 @@ export function createAttractorTransformTool(pattern, ctx) {
         switch (e.type) {
             case 'pointerdown': {
                 if (e.button !== undefined && e.button !== 0) return;
+                const hit = hitTest(e);
+                if (!hit) return;
                 const pWork = workPointFromEvent(e);
                 if (!pWork || !Number.isFinite(pWork[0]) || !Number.isFinite(pWork[1])) return;
-                const hit = hitTest(e) || { kind: 'body' };
                 const t = getAttTrans();
                 const start = {
-                    absolute: t.absolute,
-                    centerX:  t.centerX,
-                    centerY:  t.centerY,
-                    scale:    t.scale,
-                    angle:    t.angle,
+                    autoFitBox: t.autoFitBox,
+                    absolute:   t.absolute,
+                    centerX:    t.centerX,
+                    centerY:    t.centerY,
+                    scale:      t.scale,
+                    angle:      t.angle,
                 };
                 const vx = pWork[0] - start.centerX;
                 const vy = pWork[1] - start.centerY;
@@ -260,37 +302,50 @@ export function createAttractorTransformTool(pattern, ctx) {
         const accent = dark ? '#58a6ff' : '#0969da';
         const halo   = dark ? 'rgba(13, 17, 23, 0.78)' : 'rgba(255, 255, 255, 0.85)';
 
-        // Sample all 4 edges so the frame follows curved conformal / sphere views
-        const poly = [];
+        // Sample all 4 edges as visible runs (avoids straight chords across back of sphere)
+        const runs = [];
+        let curRun = null;
         for (let i = 0; i < 4; i++) {
             const a = CORNERS[i];
             const b = CORNERS[(i + 1) % 4];
-            for (let s = 0; s < EDGE_SAMPLES; s++) {
+            for (let s = 0; s <= EDGE_SAMPLES; s++) {
                 const u = s / EDGE_SAMPLES;
                 const p = attToCanvas([a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u], t);
-                if (p && Number.isFinite(p[0]) && Number.isFinite(p[1])) poly.push(p);
+                if (p && Number.isFinite(p[0]) && Number.isFinite(p[1])) {
+                    if (!curRun) { curRun = [p]; runs.push(curRun); }
+                    else curRun.push(p);
+                } else {
+                    curRun = null;
+                }
             }
         }
-        if (poly.length < 4) return;
 
         ctx2d.save();
 
         // Outer halo + dashed accent frame
-        ctx2d.beginPath();
-        ctx2d.moveTo(poly[0][0], poly[0][1]);
-        for (let i = 1; i < poly.length; i++) ctx2d.lineTo(poly[i][0], poly[i][1]);
-        ctx2d.closePath();
+        if (runs.length > 0) {
+            const traceRuns = () => {
+                ctx2d.beginPath();
+                for (const run of runs) {
+                    if (run.length < 2) continue;
+                    ctx2d.moveTo(run[0][0], run[0][1]);
+                    for (let i = 1; i < run.length; i++) ctx2d.lineTo(run[i][0], run[i][1]);
+                }
+            };
 
-        ctx2d.lineWidth = 3;
-        ctx2d.strokeStyle = halo;
-        ctx2d.setLineDash([]);
-        ctx2d.stroke();
+            traceRuns();
+            ctx2d.lineWidth = 3;
+            ctx2d.strokeStyle = halo;
+            ctx2d.setLineDash([]);
+            ctx2d.stroke();
 
-        ctx2d.lineWidth = 1.5;
-        ctx2d.strokeStyle = accent;
-        ctx2d.setLineDash([6, 4]);
-        ctx2d.stroke();
-        ctx2d.setLineDash([]);
+            traceRuns();
+            ctx2d.lineWidth = 1.5;
+            ctx2d.strokeStyle = accent;
+            ctx2d.setLineDash([6, 4]);
+            ctx2d.stroke();
+            ctx2d.setLineDash([]);
+        }
 
         // Center crosshair
         const center = attToCanvas([0, 0], t);
@@ -341,7 +396,7 @@ export function createAttractorTransformTool(pattern, ctx) {
                 ? (mDrag.kind === 'corner'
                     ? `scale ${t.scale.toFixed(3)} \u00B7 ${t.angle.toFixed(1)}\u00B0`
                     : `(${t.centerX.toFixed(3)}, ${t.centerY.toFixed(3)})`)
-                : `Attractor (${t.absolute ? 'abs' : 'rel'})`;
+                : (t.autoFitBox ? 'Attractor' : `Attractor (${t.absolute ? 'abs' : 'rel'})`);
             ctx2d.font = '11px system-ui, -apple-system, sans-serif';
             const padX = 6;
             const tw = ctx2d.measureText(label).width;
@@ -363,29 +418,54 @@ export function createAttractorTransformTool(pattern, ctx) {
 
     function buildActionsMenu() {
         const t = getAttTrans();
-        return [
+        const autoFit = !!t.autoFitBox;
+        const items = [
             { label: 'Randomize attractor (R)', action: () => pattern.randomize() },
             { label: 'Mutate attractor (N)',    action: () => pattern.mutate() },
             { separator: true },
-            {
-                label: 'Center at origin',
-                disabled: !t.centerX && !t.centerY,
-                action: () => { pattern.centerAttTrans(); if (propertiesChanged) propertiesChanged(); },
-            },
-            {
-                label: t.absolute ? 'Convert to relative (to Pattern Box)' : 'Convert to absolute (world)',
-                action: () => { pattern.convertAttTransAbsRel(); if (propertiesChanged) propertiesChanged(); },
-            },
+        ];
+        if (autoFit) {
+            items.push(
+                {
+                    label: 'Center on domain',
+                    action: () => { pattern.centerAttTrans(); if (propertiesChanged) propertiesChanged(); },
+                },
+                {
+                    label: 'Fit attractor to domain',
+                    action: () => {
+                        if (pattern.fitAttTransToDomain) pattern.fitAttTransToDomain();
+                        else pattern.resetAttTrans();
+                        if (propertiesChanged) propertiesChanged();
+                    },
+                },
+            );
+        } else {
+            items.push(
+                {
+                    label: 'Center at origin',
+                    disabled: !t.centerX && !t.centerY,
+                    action: () => { pattern.centerAttTrans(); if (propertiesChanged) propertiesChanged(); },
+                },
+                {
+                    label: t.absolute ? 'Convert to relative (to Pattern Box)' : 'Convert to absolute (world)',
+                    action: () => { pattern.convertAttTransAbsRel(); if (propertiesChanged) propertiesChanged(); },
+                },
+            );
+        }
+        items.push(
             {
                 label: 'Reset attractor transform',
                 action: () => { pattern.resetAttTrans(); if (propertiesChanged) propertiesChanged(); },
             },
             { separator: true },
             { label: 'Restart accumulation (Shift+R)', action: () => pattern.restart() },
-        ];
+        );
+        return items;
     }
 
     function getProperties() {
+        const t = getAttTrans();
+        const autoFit = !!t.autoFitBox;
         const num = (key, label, title, min, max, step, width) => ({
             kind: 'number', key, label, title, min, max, step, width,
             get: () => getAttTrans()[key],
@@ -394,7 +474,7 @@ export function createAttractorTransformTool(pattern, ctx) {
                 if (propertiesChanged) propertiesChanged();
             },
         });
-        return [
+        const props = [
             {
                 kind: 'button',
                 text: 'Randomize',
@@ -411,39 +491,55 @@ export function createAttractorTransformTool(pattern, ctx) {
             {
                 kind: 'group',
                 controls: [
-                    num('centerX', 'x', 'Attractor center X', -20, 20, 0.01, 6),
-                    num('centerY', 'y', 'Attractor center Y', -20, 20, 0.01, 6),
-                    num('scale',   'scale', 'Attractor scale', 0.001, 20, 0.005, 6),
-                    num('angle',   'angle', 'Attractor rotation (degrees)', -360, 360, 0.5, 6),
+                    num('centerX', 'x', 'Attractor center X (relative to symmetry group)', -20, 20, 0.01, 6),
+                    num('centerY', 'y', 'Attractor center Y (relative to symmetry group)', -20, 20, 0.01, 6),
+                    num('scale',   'scale', 'Attractor scale (relative to symmetry group)', 0.001, 20, 0.005, 6),
+                    num('angle',   'angle', 'Attractor rotation in degrees', -360, 360, 0.5, 6),
                 ],
             },
             { kind: 'separator' },
-            {
-                kind: 'toggle',
-                text: 'Abs',
-                title: 'Keep attractor transform in world coordinates (unchecked: relative to Pattern Box)',
-                get: () => !!getAttTrans().absolute,
-                set: (v) => {
-                    pattern.setAttTrans({ absolute: !!v });
-                    if (propertiesChanged) propertiesChanged();
-                },
-            },
-            {
-                kind: 'button',
-                text: 'abs\u2194rel',
-                title: 'Convert between absolute and relative coordinates without moving the attractor',
-                action: () => {
-                    pattern.convertAttTransAbsRel();
-                    if (propertiesChanged) propertiesChanged();
-                },
-            },
-            {
-                kind: 'menu',
-                icon: ICON_MENU,
-                title: 'Attractor transform actions',
-                items: buildActionsMenu,
-            },
         ];
+        if (autoFit) {
+            props.push({
+                kind: 'button',
+                text: 'Fit FD',
+                title: 'Center and scale the attractor to the symmetry group fundamental domain',
+                action: () => {
+                    if (pattern.fitAttTransToDomain) pattern.fitAttTransToDomain();
+                    else pattern.resetAttTrans();
+                    if (propertiesChanged) propertiesChanged();
+                },
+            });
+        } else {
+            props.push(
+                {
+                    kind: 'toggle',
+                    text: 'Abs',
+                    title: 'Keep attractor transform in world coordinates (unchecked: relative to Pattern Box)',
+                    get: () => !!getAttTrans().absolute,
+                    set: (v) => {
+                        pattern.setAttTrans({ absolute: !!v });
+                        if (propertiesChanged) propertiesChanged();
+                    },
+                },
+                {
+                    kind: 'button',
+                    text: 'abs\u2194rel',
+                    title: 'Convert between absolute and relative coordinates without moving the attractor',
+                    action: () => {
+                        pattern.convertAttTransAbsRel();
+                        if (propertiesChanged) propertiesChanged();
+                    },
+                },
+            );
+        }
+        props.push({
+            kind: 'menu',
+            icon: ICON_MENU,
+            title: 'Attractor transform actions',
+            items: buildActionsMenu,
+        });
+        return props;
     }
 
     function getContextMenu() {

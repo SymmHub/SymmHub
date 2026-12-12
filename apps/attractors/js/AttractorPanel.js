@@ -221,32 +221,32 @@ function formatPoints(n) {
     return `${Math.round(n)} pts`;
 }
 
-function buildPatternBoxParams(ptParam) {
-    if (!ptParam) return {};
+function buildPatternBoxParams(ptParam, autoFitParam) {
+    if (!ptParam && !autoFitParam) return {};
     const resetBox = () => {
-        ptParam.centerX?.setValue(0);
-        ptParam.centerY?.setValue(0);
-        ptParam.scale?.setValue(1);
-        ptParam.angle?.setValue(0);
-        ptParam.pivotX?.setValue(0);
-        ptParam.pivotY?.setValue(0);
-        ptParam.bendX?.setValue(0);
-        ptParam.bendY?.setValue(0);
+        ptParam?.centerX?.setValue(0);
+        ptParam?.centerY?.setValue(0);
+        ptParam?.scale?.setValue(1);
+        ptParam?.angle?.setValue(0);
+        ptParam?.pivotX?.setValue(0);
+        ptParam?.pivotY?.setValue(0);
+        ptParam?.bendX?.setValue(0);
+        ptParam?.bendY?.setValue(0);
     };
     const resetBend = () => {
-        ptParam.bendX?.setValue(0);
-        ptParam.bendY?.setValue(0);
+        ptParam?.bendX?.setValue(0);
+        ptParam?.bendY?.setValue(0);
     };
     const resetPivot = () => {
-        ptParam.pivotX?.setValue(0);
-        ptParam.pivotY?.setValue(0);
+        ptParam?.pivotX?.setValue(0);
+        ptParam?.pivotY?.setValue(0);
     };
 
     const folder = ParamUiFolder({ name: 'pattern box', open: false });
     const out = { _patternBoxFolder: folder };
 
-    const modeRow = ParamUiRow({
-        name: 'box',
+    const autoRow = ParamUiRow({
+        name: 'fit',
         menu: () => [
             { label: 'Reset pattern box', title: 'Reset center, scale, angle, pivot, and bend', action: resetBox },
             { label: 'Reset bend',        title: 'Clear M\u00F6bius bend (bend X, bend Y)',     action: resetBend },
@@ -254,27 +254,40 @@ function buildPatternBoxParams(ptParam) {
         ],
         menuTooltip: 'Pattern box commands',
     });
-    out._patternBoxModeRow = folder.contain(modeRow);
-    if (ptParam.geometric) {
-        out.geometric = folder.contain(modeRow.contain(ptParam.geometric, {
-            label:   'in geometry',
-            tooltip: 'Move pattern box in the symmetry group geometry',
+    out._patternBoxAutoRow = folder.contain(autoRow);
+    if (autoFitParam) {
+        out.autoFitBox = folder.contain(autoRow.contain(autoFitParam, {
+            label:   'auto-fit to FD',
+            tooltip: 'Automatically fit the histogram pattern box around the symmetry group fundamental domain so attractor points never clip',
         }));
     }
-    if (ptParam.centerX) out.centerX = folder.contain(ptParam.centerX);
-    if (ptParam.centerY) out.centerY = folder.contain(ptParam.centerY);
-    if (ptParam.scale)   out.scale   = folder.contain(ptParam.scale);
-    if (ptParam.angle)   out.angle   = folder.contain(ptParam.angle);
 
-    if (ptParam.pivotX || ptParam.pivotY) {
-        const pivotRow = ParamUiRow({ name: 'pivot', tooltip: 'Pivot (X, Y) for rotation and scaling' });
-        out._patternBoxPivotRow = folder.contain(pivotRow);
-        if (ptParam.pivotX) out.pivotX = folder.contain(pivotRow.contain(ptParam.pivotX, { tooltip: 'Pivot X' }));
-        if (ptParam.pivotY) out.pivotY = folder.contain(pivotRow.contain(ptParam.pivotY, { tooltip: 'Pivot Y' }));
+    if (ptParam) {
+        const modeRow = ParamUiRow({ name: 'box' });
+        out._patternBoxModeRow = folder.contain(modeRow);
+        if (ptParam.geometric) {
+            out.geometric = folder.contain(modeRow.contain(ptParam.geometric, {
+                label:   'in geometry',
+                tooltip: 'Move pattern box in the symmetry group geometry',
+            }));
+        }
+        if (ptParam.centerX) out.centerX = folder.contain(ptParam.centerX);
+        if (ptParam.centerY) out.centerY = folder.contain(ptParam.centerY);
+        if (ptParam.scale)   out.scale   = folder.contain(ptParam.scale);
+        if (ptParam.angle)   out.angle   = folder.contain(ptParam.angle);
+
+        if (ptParam.pivotX || ptParam.pivotY) {
+            const pivotRow = ParamUiRow({ name: 'pivot', tooltip: 'Pivot (X, Y) for rotation and scaling' });
+            out._patternBoxPivotRow = folder.contain(pivotRow);
+            if (ptParam.pivotX) out.pivotX = folder.contain(pivotRow.contain(ptParam.pivotX, { tooltip: 'Pivot X' }));
+            if (ptParam.pivotY) out.pivotY = folder.contain(pivotRow.contain(ptParam.pivotY, { tooltip: 'Pivot Y' }));
+        }
+
+        if (ptParam.bendX) out.bendX = folder.contain(ptParam.bendX);
+        if (ptParam.bendY) out.bendY = folder.contain(ptParam.bendY);
+        out._patternBoxManualRows = [modeRow];
+        if (out._patternBoxPivotRow) out._patternBoxManualRows.push(out._patternBoxPivotRow);
     }
-
-    if (ptParam.bendX) out.bendX = folder.contain(ptParam.bendX);
-    if (ptParam.bendY) out.bendY = folder.contain(ptParam.bendY);
 
     return out;
 }
@@ -702,31 +715,45 @@ export function createAttractorPanel(host) {
         }
 
         // Attractor Transform (closed — also directly draggable with Attractor tool [A])
+        let attModeRow = null;
         if (pp.attTrans) {
             const at = pp.attTrans;
             const atFolder = ParamUiFolder({ name: 'attractor transform', open: false });
             uiTree._attTransFolder = atFolder;
 
-            const atModeRow = ParamUiRow({
+            attModeRow = ParamUiRow({
                 name: 'mode',
-                menu: () => [
-                    { label: 'Select Attractor tool (A)', action: () => { if (host.setTool) host.setTool('pattern.attractorTransform', true); } },
-                    { separator: true },
-                    { label: 'Convert abs \u2194 rel',    action: () => pattern.convertAttTransAbsRel() },
-                    { label: 'Center at origin',          action: () => pattern.centerAttTrans() },
-                    { label: 'Reset attractor transform', action: () => pattern.resetAttTrans() },
-                ],
+                menu: () => {
+                    const autoFit = !!(pattern?.isAutoFitBoxEnabled && pattern.isAutoFitBoxEnabled());
+                    const items = [
+                        { label: 'Select Attractor tool (A)', action: () => { if (host.setTool) host.setTool('pattern.attractorTransform', true); } },
+                        { separator: true },
+                    ];
+                    if (autoFit) {
+                        items.push(
+                            { label: 'Center on domain',        action: () => pattern.centerAttTrans() },
+                            { label: 'Fit attractor to domain', action: () => (pattern.fitAttTransToDomain ? pattern.fitAttTransToDomain() : pattern.resetAttTrans()) },
+                        );
+                    } else {
+                        items.push(
+                            { label: 'Convert abs \u2194 rel', action: () => pattern.convertAttTransAbsRel() },
+                            { label: 'Center at origin',       action: () => pattern.centerAttTrans() },
+                        );
+                    }
+                    items.push({ label: 'Reset attractor transform', action: () => pattern.resetAttTrans() });
+                    return items;
+                },
                 menuTooltip: 'Attractor transform commands',
             });
-            uiTree._attTransModeRow = atFolder.contain(atModeRow);
+            uiTree._attTransModeRow = atFolder.contain(attModeRow);
             if (at.absolute) {
-                uiTree.attAbsolute = atFolder.contain(atModeRow.contain(at.absolute, {
+                uiTree.attAbsolute = atFolder.contain(attModeRow.contain(at.absolute, {
                     label:   'absolute (world)',
                     tooltip: 'Keep attractor transform in world space rather than relative to Pattern Box',
                 }));
             }
             if (at.centerX || at.centerY) {
-                const cRow = ParamUiRow({ name: 'center', tooltip: 'Attractor center (X, Y)' });
+                const cRow = ParamUiRow({ name: 'center', tooltip: 'Attractor center (X, Y) relative to symmetry group' });
                 uiTree._attCenterRow = atFolder.contain(cRow);
                 if (at.centerX) uiTree.attCenterX = atFolder.contain(cRow.contain(at.centerX, { tooltip: 'Center X' }));
                 if (at.centerY) uiTree.attCenterY = atFolder.contain(cRow.contain(at.centerY, { tooltip: 'Center Y' }));
@@ -735,8 +762,11 @@ export function createAttractorPanel(host) {
             if (at.angle) uiTree.attAngle = atFolder.contain(at.angle);
         }
 
-        // Pattern Box (closed — matches SymPix / SymSim)
-        Object.assign(uiTree, buildPatternBoxParams(patParam?.patternTransform));
+        // Pattern Box (closed — auto-fitted to FD by default; manual override available)
+        const patternBoxBuilt = buildPatternBoxParams(patParam?.patternTransform, pp.attTrans?.autoFitBox);
+        const patternBoxManualRows = patternBoxBuilt._patternBoxManualRows || [];
+        delete patternBoxBuilt._patternBoxManualRows;
+        Object.assign(uiTree, patternBoxBuilt);
 
         // Iterations & GPU (closed — supports Auto, Auto CPU 64-bit, and Manual modes)
         let iterModeRow = null;
@@ -826,6 +856,62 @@ export function createAttractorPanel(host) {
             gui.__folders['attractor params'].open();
         }
         hideDuplicateRandomRow(gui);
+
+        // Inject live Auto-Fit Box status line inside 'pattern box' folder
+        let autoBoxTelemetryLi = null;
+        const patBoxFolderGui = gui.__folders && gui.__folders['pattern box'];
+        if (patBoxFolderGui && patBoxFolderGui.__ul) {
+            autoBoxTelemetryLi = document.createElement('li');
+            autoBoxTelemetryLi.className = 'symchaos-perf-telemetry';
+            const uiRows = patBoxFolderGui.__ul.querySelectorAll('li.param-ui-row');
+            const refNode = uiRows[1] || null; // right after 'fit' row
+            patBoxFolderGui.__ul.insertBefore(autoBoxTelemetryLi, refNode);
+        }
+
+        function syncAutoBoxUI() {
+            const info = pattern && pattern.getAutoBoxInfo ? pattern.getAutoBoxInfo() : null;
+            const autoFit = info ? !!info.enabled : true;
+
+            // Hide legacy absolute (world) checkbox inside 'attractor transform' when auto-fit is on
+            const atFolderGui = gui.__folders && gui.__folders['attractor transform'];
+            if (atFolderGui && atFolderGui.__ul) {
+                const absCheck = atFolderGui.__ul.querySelector('.param-ui-row__check');
+                if (absCheck) absCheck.style.display = autoFit ? 'none' : '';
+            }
+
+            // Show live auto-fit readout vs manual pattern box controllers
+            if (autoBoxTelemetryLi) {
+                autoBoxTelemetryLi.style.display = autoFit ? '' : 'none';
+                if (autoFit && info) {
+                    const modeLabels = {
+                        'bounded-fd':       'Auto \u00B7 bounded FD',
+                        'unbounded-fd':     'Auto \u00B7 unbounded FD',
+                        'attractor-bounds': 'Auto \u00B7 attractor bounds',
+                    };
+                    const tag = modeLabels[info.mode] || 'Auto \u00B7 FD';
+                    const b = info.localBox;
+                    if (b) {
+                        const angStr = Math.abs(b.angle) >= 0.05 ? ` \u00B7 ${b.angle.toFixed(1)}\u00B0` : '';
+                        autoBoxTelemetryLi.textContent = `${tag} \u00B7 s=${b.scale.toFixed(3)}${angStr}`;
+                        autoBoxTelemetryLi.title = `Group-local box: center (${b.centerX.toFixed(3)}, ${b.centerY.toFixed(3)}), scale ${b.scale.toFixed(4)}, angle ${b.angle.toFixed(1)}\u00B0`;
+                    } else {
+                        autoBoxTelemetryLi.textContent = tag;
+                    }
+                }
+            }
+            for (const row of patternBoxManualRows) {
+                if (row && row.setVisible) row.setVisible(!autoFit);
+            }
+            if (patBoxFolderGui && patBoxFolderGui.__controllers) {
+                const manualKeys = new Set(['centerX', 'centerY', 'scale', 'angle', 'bendX', 'bendY']);
+                for (const c of patBoxFolderGui.__controllers) {
+                    if (c && manualKeys.has(c.property) && c.__li) {
+                        c.__li.style.display = autoFit ? 'none' : '';
+                    }
+                }
+            }
+        }
+        win._syncAutoBoxUI = syncAutoBoxUI;
 
         // Inject live Auto telemetry line inside 'iterations & GPU' folder (right after quality row)
         const iterFolderGui = gui.__folders && gui.__folders['iterations & GPU'];
@@ -945,6 +1031,7 @@ export function createAttractorPanel(host) {
         fill.classList.toggle('studio-progress__fill--done', !!isConverged && !isAnimating);
 
         if (perf) syncPerfUI(perf);
+        if (win._syncAutoBoxUI) win._syncAutoBoxUI();
 
         const running = host.isRunning ? host.isRunning() : !!isRunning;
         playBtn.textContent = running ? 'Pause' : (isConverged && !isAnimating ? 'Replay' : 'Play');
@@ -971,6 +1058,7 @@ export function createAttractorPanel(host) {
         rebuildFormulaAndLocks();
         syncExploreState();
         syncProgress();
+        if (win._syncAutoBoxUI) win._syncAutoBoxUI();
     }
 
     if (pattern && pattern.addListener) {
@@ -980,9 +1068,12 @@ export function createAttractorPanel(host) {
                 rebuildFormulaAndLocks();
             } else if (info?.reason === 'locks') {
                 rebuildFormulaAndLocks();
+            } else if (info?.reason === 'autoBox') {
+                if (host.refreshToolUI) host.refreshToolUI();
             }
             syncExploreState();
             syncProgress();
+            if (win._syncAutoBoxUI) win._syncAutoBoxUI();
         });
     }
 

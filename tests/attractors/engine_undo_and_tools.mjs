@@ -249,9 +249,13 @@ const {
 
     let repaints = 0;
     let propRefresh = 0;
+    // Group-relative drag with non-identity group transform (rotate 90°, scale 2, translate (1, 0)):
+    // Tg(p) = 2 * R(90°) * (p + (1, 0)) => world (0, 2) maps to group (0, 0), world (-2, 4) maps to group (1, 1)
+    let mockGt = { translationX: 0, translationY: 0, rotation: 0, scale: 1 };
     const tool = pat.createUITool({
         canvas: { style: {}, setPointerCapture() {}, releasePointerCapture() {} },
         patternTransform: { transform: (p, out) => { out[0] = p[0] * 2; out[1] = p[1] * 2; } },
+        getGroupTransform: () => mockGt,
         view: { toCanvas: (w) => [200 + w[0] * 100, 200 - w[1] * 100] },
         repaint: () => { repaints++; },
         propertiesChanged: () => { propRefresh++; },
@@ -263,7 +267,21 @@ const {
     assert.ok(tool.getProperties().length >= 5);
     assert.ok(tool.getContextMenu().length >= 5);
 
-    // Body drag in absolute mode with Shift axis lock
+    // Clicking outside the [-2, 2]^2 frame (scale 0.5 -> world [-1, 1]^2) must NOT start a drag or consume event
+    const outsideEvt = { type: 'pointerdown', button: 0, pointerId: 90, canvasX: 450, canvasY: 200, wpnt: [2.5, 0], wpntExact: true, simPnt: [1.25, 0] };
+    tool.handleEvent(outsideEvt);
+    assert.equal(outsideEvt.isConsumed, undefined, 'click outside attractor frame must not consume pointerdown');
+    tool.handleEvent({ type: 'pointermove', pointerId: 90, canvasX: 500, canvasY: 200, wpnt: [3.0, 0], wpntExact: true, simPnt: [1.5, 0] });
+    assert.equal(pat.getAttTransConfig().centerX, 0, 'drag started outside frame must not move attractor');
+
+    // Clicking empty space off-sphere (wpntExact === false, even if rim-clamped wpnt is inside frame) must NOT drag
+    const offSphereEvt = { type: 'pointerdown', button: 0, pointerId: 91, canvasX: 50, canvasY: 50, wpnt: [0.2, 0.2], wpntExact: false, simPnt: [0.1, 0.1] };
+    tool.handleEvent(offSphereEvt);
+    assert.equal(offSphereEvt.isConsumed, undefined, 'off-sphere empty space click must not consume pointerdown');
+    tool.handleEvent({ type: 'pointermove', pointerId: 91, canvasX: 80, canvasY: 50, wpnt: [0.5, 0.2], wpntExact: false, simPnt: [0.25, 0.1] });
+    assert.equal(pat.getAttTransConfig().centerX, 0, 'off-sphere drag must not move attractor');
+
+    // Body drag in group-relative mode (identity Tg) with Shift axis lock
     tool.handleEvent({ type: 'pointerdown', button: 0, pointerId: 1, canvasX: 200, canvasY: 200, wpnt: [0, 0], simPnt: [0, 0] });
     tool.handleEvent({ type: 'pointermove', pointerId: 1, shiftKey: true, canvasX: 260, canvasY: 190, wpnt: [0.6, 0.1], simPnt: [0.3, 0.05] });
     assert.ok(Math.abs(pat.getAttTransConfig().centerX - 0.6) < 1e-6);
@@ -273,6 +291,16 @@ const {
     tool.handleKey({ type: 'keydown', code: 'Escape' });
     assert.equal(pat.getAttTransConfig().centerX, 0);
     assert.equal(pat.getAttTransConfig().centerY, 0);
+
+    // Body drag under rotated/scaled group transform Tg: world delta (0, 2) => group delta (1, 0)
+    mockGt = { translationX: 0, translationY: 0, rotation: 90, scale: 2 };
+    tool.handleEvent({ type: 'pointerdown', button: 0, pointerId: 11, canvasX: 200, canvasY: 200, wpnt: [0, 0], simPnt: [0, 0] });
+    tool.handleEvent({ type: 'pointermove', pointerId: 11, canvasX: 200, canvasY: 0, wpnt: [0, 2], simPnt: [0, 0] });
+    tool.handleEvent({ type: 'pointerup', pointerId: 11 });
+    assert.ok(Math.abs(pat.getAttTransConfig().centerX - 1.0) < 1e-6, 'group-relative drag must inverse-transform world delta by Tg');
+    assert.ok(Math.abs(pat.getAttTransConfig().centerY) < 1e-6);
+    mockGt = { translationX: 0, translationY: 0, rotation: 0, scale: 1 };
+    pat.setAttTrans({ centerX: 0, centerY: 0, scale: 0.5, angle: 0 });
 
     // Corner drag: corner 1 is (+2, -2) * 0.5 = (+1, -1) -> canvas (300, 300)
     tool.handleEvent({ type: 'pointerdown', button: 0, pointerId: 2, canvasX: 300, canvasY: 300, wpnt: [1, -1], simPnt: [0.5, -0.5] });
@@ -287,12 +315,12 @@ const {
     assert.ok(Math.abs(pat.getAttTransConfig().angle - 90) < 1e-6, 'Shift corner drag must snap angle to 90°');
     tool.handleEvent({ type: 'pointerup', pointerId: 2 });
 
-    // Relative mode drags use e.simPnt
-    pat.setAttTrans({ absolute: false, centerX: 0, centerY: 0, scale: 0.5, angle: 0 });
+    // Legacy manual relative mode (autoFitBox: false, absolute: false) drags use e.simPnt
+    pat.setAttTrans({ autoFitBox: false, absolute: false, centerX: 0, centerY: 0, scale: 0.5, angle: 0 });
     tool.handleEvent({ type: 'pointerdown', button: 0, pointerId: 3, canvasX: 200, canvasY: 200, wpnt: [0, 0], simPnt: [0, 0] });
     tool.handleEvent({ type: 'pointermove', pointerId: 3, canvasX: 250, canvasY: 200, wpnt: [0.5, 0], simPnt: [0.25, -0.1] });
     tool.handleEvent({ type: 'pointerup', pointerId: 3 });
-    assert.ok(Math.abs(pat.getAttTransConfig().centerX - 0.25) < 1e-6, 'relative mode must drag in simPnt space');
+    assert.ok(Math.abs(pat.getAttTransConfig().centerX - 0.25) < 1e-6, 'manual relative mode must drag in simPnt space');
     assert.ok(Math.abs(pat.getAttTransConfig().centerY - (-0.1)) < 1e-6);
     assert.ok(repaints > 0 && propRefresh > 0);
 }
