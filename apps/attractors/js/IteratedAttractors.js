@@ -52,10 +52,22 @@ import {
     computeAutoPatternBox,
     COLOR_RULE_OFF,
     COLOR_RULES,
+    MAX_LAYERS,
+    COLOR_SYMMETRY_DEFAULTS,
+    COLOR_COLORING_DEFAULTS,
     colorRuleOf,
     createAttractorColorSym,
+    withColorDefaults,
+    normalizeClassColors,
+    classColorItems,
+    classColorsRGB,
+    withClassColor,
+    makeSubgroupChooser,
     layerGrid,
     layerUniforms,
+    densityToneUniforms,
+    DENSITY_COLORINGS,
+    DENSITY_COLORING_PALETTE,
 } from './modules.js';
 
 const MYNAME = 'IteratedAttractor';
@@ -67,7 +79,13 @@ const ICON_REDO = new URL('../../../lib/symhublib/ui/res/btn_redo.svg', import.m
 const MAX_HISTORY = 40;
 const STARRED_STORAGE_KEY = 'symchaos_starred_v1';
 
-const TONE_KEYS = new Set(['gamma', 'contrast', 'brightness', 'saturation', 'dynamicRange', 'invert']);
+// the keys of the coloring that change the picture only (no restart); the colouring of the
+// classes is of the picture too (DensityLayers.js)
+const TONE_KEYS = new Set(['gamma', 'contrast', 'brightness', 'saturation', 'dynamicRange', 'invert', 'classColoring', 'classColors']);
+// those of them that colour the classes
+const CLASS_COLOR_KEYS = new Set(['classColoring', 'classColors']);
+// the keys of the symmetry that change the chooser's lists only (no restart)
+const SYMMETRY_LIST_KEYS = new Set(['maxIndex']);
 
 const TONE_PRESETS = {
     default: {
@@ -275,15 +293,22 @@ function IteratedAttractor() {
             jitter:       1.25,
             pointsAA:     false,
             pointShape:   PointShapes.getDefault(),
+            // the colours of the classes with colour symmetry: a colour per class, or the
+            // points' colours turned by c/n (DensityLayers.js); the colours set by hand,
+            // '#rrggbb' or '' (the default hue) per class
+            classColoring: COLOR_COLORING_DEFAULTS.classColoring,
+            classColors:   [],
         },
         symmetry: {
             enabled:        false,
             maxIter:        5,
             useCrown:       false,
             shellThickness: 0.01,
-            // colour symmetry (AttractorColorSym.js): the rule and the subgroup's coset permutations
-            colorRule:      COLOR_RULE_OFF,
-            cosets:         '',
+            // colour symmetry (AttractorColorSym.js): the rule, how far the chooser lists the
+            // subgroups, the subgroup's coset permutations
+            colorRule:      COLOR_SYMMETRY_DEFAULTS.colorRule,
+            maxIndex:       COLOR_SYMMETRY_DEFAULTS.maxIndex,
+            cosets:         COLOR_SYMMETRY_DEFAULTS.cosets,
         },
         state: {
             histogram:         null,
@@ -313,6 +338,13 @@ function IteratedAttractor() {
     // colour symmetry: the class of the points (AttractorColorSym.js), and its status line
     const mColorSym = createAttractorColorSym();
     const mColorStatus = { status: COLOR_RULE_OFF };
+    // its state of the last restart (null: the plain fold): the class table of the cells
+    let mColorState = null;
+    // what the panel was told of it last: the status and the count of the classes
+    const mColorShown = { status: COLOR_RULE_OFF, n: 0 };
+    // the renderer's table of subgroups (setGroupTables) and the chooser of the subgroup
+    let mGroupTables = null;
+    let mChooser = null;
     let mMaxTextureSize = 16384;
     let mAutoPerf = null;
     let mPresetTargetPoints = 10_000_000;
@@ -689,6 +721,7 @@ function IteratedAttractor() {
                 case 'animation':  return 'animation';
                 case 'coloring': {
                     const subKeys = ops.map(o => o.path[1]).filter(Boolean);
+                    if (subKeys.length > 0 && subKeys.every(k => CLASS_COLOR_KEYS.has(k))) return 'class colours';
                     const allTone = subKeys.length > 0 && subKeys.every(k => TONE_KEYS.has(k));
                     return allTone ? 'tone mapping' : 'point coloring';
                 }
@@ -721,7 +754,10 @@ function IteratedAttractor() {
             }
             if ('symmetry' in part) {
                 mParams.symmetry.setValue(part.symmetry, false);
-                needsRestart = true;
+                // the max index changes the chooser's lists only
+                if (Object.keys(part.symmetry || {}).some(k => !SYMMETRY_LIST_KEYS.has(k))) {
+                    needsRestart = true;
+                }
             }
             if ('animation' in part) {
                 mParams.animation.setValue(part.animation, false);
@@ -821,6 +857,8 @@ function IteratedAttractor() {
     function setGroup(group, meta = null) {
         const { state, bufTrans, attTrans } = mConfig;
         state.group = group;
+        // the chooser reads the table of the group: none while it is calculated
+        if (mChooser) mChooser.onGroupChanged();
 
         if (meta && meta.groupTransform) {
             mGroupTransform = normalizeGroupTransform(meta.groupTransform);
@@ -994,6 +1032,7 @@ function IteratedAttractor() {
             width:          state.bufferWidth,
             maxTextureSize: mMaxTextureSize,
         });
+        mColorState = colorSym;
         updateColorStatus();
         ensureHistogramLayout(colorSym ? colorSym.grid : layerGrid({ n: 1, width: state.bufferWidth }));
         const iterParams = {
@@ -1098,13 +1137,104 @@ function IteratedAttractor() {
     }
 
     function getPatternData(options) {
-        return makePatternData({ mainBuffer: getSimBuffer(options) });
+        return makePatternData({ mainBuffer: getSimBuffer(options), getDensityLayers });
+    }
+
+    /** the numbers of the tone mapping for the grid of the histogram (densityTone.glsl.mjs) */
+    function toneOf(grid) {
+        const { state, coloring } = mConfig;
+        const { gamma, contrast, brightness, saturation, dynamicRange, invert } = coloring;
+        return {
+            scale: Math.max(1e-9, state.totalCount / (grid.cell * grid.cell)),
+            gamma,
+            contrast,
+            brightness,
+            saturation,
+            dynamicRange,
+            invert,
+        };
+    }
+
+    /** are there cells of the classes to draw in colour (getDensityLayers)? */
+    function usesDensityLayers() {
+        const grid = mConfig.state.layers;
+        return !!(mColorState && grid && grid.n > 1 && grid.n === mColorState.n && mConfig.state.histogram);
+    }
+
+    /**
+     * the cells of the classes for the colour picture (DensityLayers.js), null with colour
+     * off: the histogram, its grid, the class table, the tone, the colouring
+     */
+    function getDensityLayers() {
+        if (!usesDensityLayers()) return null;
+        const { state, coloring } = mConfig;
+        const grid = state.layers;
+        return {
+            texture:  state.histogram.read,
+            n:        grid.n,
+            cols:     grid.cols,
+            rows:     grid.rows,
+            cell:     grid.cell,
+            pitch:    grid.pitch,
+            next:     mColorState.next,
+            tone:     toneOf(grid),
+            coloring: DENSITY_COLORINGS.includes(coloring.classColoring) ? coloring.classColoring : DENSITY_COLORING_PALETTE,
+            colors:   classColorsRGB(coloring.classColors, grid.n),
+        };
+    }
+
+    // ── the colours of the classes, for the panel's swatches ─────────────────
+
+    /**
+     * what the panel shows of the colour symmetry: is it on, the classes of the last restart
+     * (0: none drawn), the colouring, and their swatches [{color, marked}]
+     */
+    function getColorClasses() {
+        const { symmetry, coloring } = mConfig;
+        const n = mColorState ? mColorState.n : 0;
+        return {
+            on:       colorRuleOf(symmetry) !== COLOR_RULE_OFF,
+            n,
+            coloring: DENSITY_COLORINGS.includes(coloring.classColoring) ? coloring.classColoring : DENSITY_COLORING_PALETTE,
+            items:    classColorItems(coloring.classColors, n),
+        };
+    }
+
+    /**
+     * the colour of class c, '#rrggbb' ('' or none: its default hue); final: the user's
+     * edit ends here, an undo step (the picker's drag repaints only)
+     */
+    function setClassColor(c, hex, final = true) {
+        mConfig.coloring.classColors = withClassColor(mConfig.coloring.classColors, c, hex);
+        if (final) recordParamChange();
+        onRerender();
+        notifyUI({ reason: 'classColors' });
+    }
+
+    /** every class in its default hue */
+    function resetClassColors() {
+        mConfig.coloring.classColors = [];
+        recordParamChange();
+        onRerender();
+        notifyUI({ reason: 'classColors' });
+    }
+
+    /** the renderer's table of subgroups of the group drawn (SubgroupTables.js), after init */
+    function setGroupTables(tables) {
+        mGroupTables = tables || null;
+        if (mChooser) mChooser.onGroupChanged();
+    }
+
+    /** the renderer's message: the table of the group is ready, or there is none */
+    function onPresentationChanged() {
+        if (mChooser) mChooser.onPresentationChanged();
+        notifyUI({ reason: 'colorSym' });
     }
 
     function renderBuffer(options = {}) {
         const gl = mGL;
         if (!gl) return;
-        const { state, coloring, iterations } = mConfig;
+        const { state, iterations } = mConfig;
 
         // Collect any completed async GPU timer queries from previous frames
         pollGpuTimer();
@@ -1247,17 +1377,11 @@ function IteratedAttractor() {
         histRenderer.bind();
         // the plain picture: the sum of the cells (one cell with colour off), at the cell's texels
         const grid = state.layers || layerGrid({ n: 1, width: state.bufferWidth });
-        const { gamma, contrast, brightness, saturation, dynamicRange, invert } = coloring;
         histRenderer.setUniforms(layerUniforms(grid));
+        // the tone mapping is the library's, which the colour picture takes too (DensityLayers.js)
         histRenderer.setUniforms({
             src:          state.histogram.read,
-            scale:        Math.max(1e-9, state.totalCount / (grid.cell * grid.cell)),
-            gamma,
-            contrast,
-            brightness,
-            saturation,
-            dynamicRange,
-            invert,
+            ...densityToneUniforms(toneOf(grid)),
         });
         gl.disable(gl.BLEND);
         histRenderer.blit(buffer);
@@ -1590,8 +1714,24 @@ function IteratedAttractor() {
                 jitter:       ParamFloat({ obj: ccfg, key: 'jitter',       min: 0.0,   max: 5.0,   step: 0.05, onChange: onres }),
                 pointsAA:     pointsAAParam,
                 pointShape:   ParamChoice({ obj: ccfg, key: 'pointShape',  name: 'point shape', choice: PointShapes.getNames(), onChange: onres }),
+                // the colours of the classes with colour symmetry (the picture only)
+                classColoring: ParamChoice({ obj: ccfg, key: 'classColoring', name: 'colours', choice: DENSITY_COLORINGS, onChange: onc }),
+                classColors:   makeClassColorsParam(ccfg, onc),
             },
         });
+    }
+
+    /**
+     * the colours of the classes set by hand: a list, saved and undone as one value. No
+     * control of its own: the panel's swatches edit it (setClassColor)
+     */
+    function makeClassColorsParam(ccfg, onChange) {
+        return {
+            getValue:      () => normalizeClassColors(ccfg.classColors),
+            setValue:      (value) => { ccfg.classColors = normalizeClassColors(value); onChange(); },
+            updateDisplay: () => {},
+            serializable:  true,
+        };
     }
 
     function makeAttTransParams(tcfg, onc) {
@@ -1681,14 +1821,34 @@ function IteratedAttractor() {
 
     function makeSymmetryParams(cfg, onchange) {
         let enabledParam = null;
-        // colour on folds: the fold switch is set with the rule
+        const colorOn = () => colorRuleOf(cfg) !== COLOR_RULE_OFF;
+        // colour on folds: the fold switch is set with the rule; the chooser lists the
+        // subgroups of the group while colour is on
         const onColorRule = () => {
-            if (colorRuleOf(cfg) !== COLOR_RULE_OFF && !cfg.enabled) {
+            if (colorOn() && !cfg.enabled) {
                 cfg.enabled = true;
                 if (enabledParam) enabledParam.updateDisplay();
             }
+            if (colorOn()) mChooser.syncTable();
             onchange();
         };
+        // the subgroup, chosen from the table of subgroups of the group drawn as an overlay
+        // item chooses its own (SubgroupChooser.js); other cosets restart the points while
+        // colour is on, the max index changes the lists only
+        mChooser = makeSubgroupChooser({
+            config: cfg,
+            getGroupTables: () => mGroupTables,
+            isActive: colorOn,
+            onCosetsChanged: (differs) => {
+                if (!differs) return;
+                if (colorOn()) onchange();
+                else onUserListParam();
+            },
+            onMaxIndexChanged: onUserListParam,
+            maxMaxIndex: MAX_LAYERS,
+            names: { maxIndex: 'max index', index: 'index', subgroup: 'subgroup', cosets: 'cosets' },
+        });
+        const chooser = mChooser.params;
         enabledParam = ParamBool({ obj: cfg, key: 'enabled', name: 'fold orbit', onChange: onchange });
         return ParamGroup({
             name: 'symmetry',
@@ -1697,18 +1857,28 @@ function IteratedAttractor() {
                 maxIter:        ParamInt({   obj: cfg, key: 'maxIter',        name: 'max fold iter', min: 1, max: 100, onChange: onchange }),
                 useCrown:       ParamBool({  obj: cfg, key: 'useCrown',       name: 'crown',         onChange: onchange }),
                 shellThickness: ParamFloat({ obj: cfg, key: 'shellThickness', name: 'crown shell',   min: 0, max: 1, step: 0.005, onChange: onchange }),
-                // colour symmetry (AttractorColorSym.js); the chooser of subgroups comes later
+                // colour symmetry (AttractorColorSym.js): the rule, the chooser of the subgroup
+                // (the index and the subgroup are not saved, the max index and the cosets are)
                 colorRule:      ParamChoice({ obj: cfg, key: 'colorRule', name: 'colour', choice: COLOR_RULES, onChange: onColorRule }),
-                cosets:         ParamString({ obj: cfg, key: 'cosets', name: 'cosets', onChange: onchange }),
-                colorStatus:    ParamString({ obj: mColorStatus, key: 'status', name: 'subgroup', readOnly: true, serializable: false }),
+                maxIndex:       chooser.maxIndex,
+                index:          chooser.index,
+                subgroup:       chooser.subgroup,
+                cosets:         chooser.cosets,
+                colorStatus:    ParamString({ obj: mColorStatus, key: 'status', name: 'status', readOnly: true, serializable: false }),
             },
         });
     }
 
-    /** the status line of the colour symmetry, after the iterator's restart */
+    /** the status line of the colour symmetry, after the iterator's restart; the panel hears of a change */
     function updateColorStatus() {
         mColorStatus.status = mColorSym.status();
         if (mParams?.symmetry?.colorStatus) mParams.symmetry.colorStatus.updateDisplay();
+        const n = mColorState ? mColorState.n : 0;
+        if (mColorShown.status !== mColorStatus.status || mColorShown.n !== n) {
+            mColorShown.status = mColorStatus.status;
+            mColorShown.n = n;
+            notifyUI({ reason: 'colorSym' });
+        }
     }
 
     function onAttTypeChanged() {
@@ -1741,6 +1911,12 @@ function IteratedAttractor() {
         notifyUI({ reason: 'param' });
     }
 
+    /** a value which changes neither the points nor the picture (the chooser's lists) */
+    function onUserListParam() {
+        recordParamChange();
+        notifyUI({ reason: 'param' });
+    }
+
     function onRerender() {
         mSteppedThisFrame = false;
         mConfig.state.needToRender = true;
@@ -1762,10 +1938,12 @@ function IteratedAttractor() {
     function setParamsMap(pmap, initialize = false) {
         if (DEBUG) console.log(`${MYNAME}.setParamsMap()`, pmap, initialize);
         const upgraded = upgradeAttractorParams(pmap);
+        // a document is the whole state: the colour keys it does not have are colour off
+        const values = initialize ? withColorDefaults(upgraded) : upgraded;
 
         mLoading++;
         own(() => {
-            setParamValues(mParams, upgraded, initialize);
+            setParamValues(mParams, values, initialize);
 
             // Capture preset's intended target sample budget (batchSize * maxBatchCount)
             const bs = mConfig.iterations.batchSize || 100000;
@@ -1943,7 +2121,16 @@ function IteratedAttractor() {
         render,
         getSimBuffer,
         getPatternData,
+        usesDensityLayers,
         setParamsMap,
+
+        // colour symmetry: the renderer's table of subgroups, the colours of the classes
+        setGroupTables,
+        onPresentationChanged,
+        getSubgroupChooser: () => mChooser,
+        getColorClasses,
+        setClassColor,
+        resetClassColors,
         createUITool,
 
         // Playback & stepping

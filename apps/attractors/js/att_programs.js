@@ -14,10 +14,11 @@ const complexFrag = {obj:LibShaders, id:'complex'};
 const isplaneFrag = {obj:LibShaders, id: 'isplane'};
 const inversiveSamplerFrag = {obj:LibShaders, id: 'inversiveSampler'};
 const subgroupFoldFrag = {obj:LibShaders, id: 'subgroupFold'};
+// the tone mapping of the histogram, the library's (the colour picture of DensityLayers.js takes it too)
+const densityToneFrag = {obj:LibShaders, id: 'densityTone'};
 
 
 const attUtils              = {obj:AttShaders, id:'utils'};
-const overlay               = {obj:AttShaders, id:'extract_overlay'};
 const drawHistVert          = {obj:AttShaders, id:'draw_hist_vert'};
 const drawHistFrag          = {obj:AttShaders, id:'draw_hist_frag'};
 const blitVert              = {obj:AttShaders, id:'blit_vert'};
@@ -60,7 +61,7 @@ const accumulator_crown = {
 const histogramRenderer = {
     name: 'histogramRenderer', 
     vs: {frags: [drawHistVert]}, 
-    fs: {frags: [overlay, drawHistFrag]},
+    fs: {frags: [densityToneFrag, drawHistFrag]},
 };
 
 

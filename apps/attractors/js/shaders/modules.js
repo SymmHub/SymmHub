@@ -1,7 +1,6 @@
 import {draw_hist_vert }        from './draw_hist_vert.glsl.mjs';
 import {draw_hist_frag }        from './draw_hist_frag.glsl.mjs';
 import {utils}                  from './utils.glsl.mjs';
-import {extract_overlay}        from './extract_overlay.glsl.mjs';
 import {blit_vert}              from './blit_vert.glsl.mjs';
 import {init_qrand2_frag}       from './init_qrand2_frag.glsl.mjs';
 import {coloring_hue}           from './coloring.glsl.mjs';
@@ -70,7 +69,6 @@ export const Shaders = {
 
     utils,
     blit_vert,
-    extract_overlay,
     init_qrand2_frag,
     draw_hist_vert,
     draw_hist_frag,

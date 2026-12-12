@@ -30,6 +30,11 @@
   CPU iterator). Phase B: the histogram holds a cell of the pattern box for every class
   (layerGrid), the accumulators put a hit into the cell of its class, the plain picture is
   the sum of the cells. With colour off the histogram is one cell, as it always was.
+
+  Phase D: the subgroup is chosen from the table of subgroups of the group drawn by the
+  overlay items' chooser (SubgroupChooser.js, listed to symmetry.maxIndex); the colours of
+  the classes are coloring.classColors, one '#rrggbb' or '' (the default hue) per class.
+  A document without the colour keys is colour off (withColorDefaults).
 */
 import {
     DataPacking,
@@ -37,6 +42,8 @@ import {
     subgroupDomainTable,
     packSubgroupDomainToSampler,
     cosetTableProblems,
+    defaultLayerColors,
+    DENSITY_COLORING_PALETTE,
 } from './modules.js';
 
 const MYNAME = 'AttractorColorSym';
@@ -48,6 +55,8 @@ export const COLOR_RULES = [COLOR_RULE_OFF, COLOR_RULE_LAST_FOLD, COLOR_RULE_SUB
 
 /** the most classes the layers hold (the picture's fold carries permutations of 24) */
 export const MAX_LAYERS = 24;
+/** how far the chooser lists the subgroups at first (decision D3) */
+export const COLOR_MAX_INDEX = 12;
 /** texels between two cells: a point of size 20, anti-aliased, reaches 11 texels out of its cell */
 export const LAYER_GUTTER = 24;
 /** bytes of the histogram's pair of textures when it has more than one cell (decision D3) */
@@ -132,6 +141,79 @@ export function normalizeCosets(str) {
 export function colorRuleOf(cfg) {
     const rule = cfg && cfg.colorRule;
     return COLOR_RULES.includes(rule) ? rule : COLOR_RULE_OFF;
+}
+
+/** the colour keys of the symmetry and of the coloring, as a document without them has them */
+export const COLOR_SYMMETRY_DEFAULTS = Object.freeze({ colorRule: COLOR_RULE_OFF, maxIndex: COLOR_MAX_INDEX, cosets: '' });
+export const COLOR_COLORING_DEFAULTS = Object.freeze({ classColoring: DENSITY_COLORING_PALETTE, classColors: Object.freeze([]) });
+
+function fillMissing(values, defaults) {
+    const out = (values && typeof values === 'object') ? { ...values } : {};
+    for (const [k, v] of Object.entries(defaults)) {
+        if (!(k in out)) out[k] = Array.isArray(v) ? v.slice() : v;
+    }
+    return out;
+}
+
+/**
+ * The values of a document with the colour keys it does not have as colour off (plan 5.7):
+ * a document is the whole state, and a key it leaves out would keep the value of the one
+ * before when no control resets it (the parameters' init resets only those with a control:
+ * not in Node, the thumbnails, a closed panel). The keys it has come first, in its order.
+ */
+export function withColorDefaults(values) {
+    if (!values || typeof values !== 'object') return values;
+    return {
+        ...values,
+        symmetry: fillMissing(values.symmetry, COLOR_SYMMETRY_DEFAULTS),
+        coloring: fillMissing(values.coloring, COLOR_COLORING_DEFAULTS),
+    };
+}
+
+// ── the colours of the classes ──────────────────────────────────────────────────
+
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
+const hexOfRGB = (rgb) => '#' + rgb.map(v => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0')).join('');
+const rgbOfHex = (hex) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+
+/**
+ * The saved colours of the classes (coloring.classColors): '#rrggbb', lower case, or ''
+ * for the default hue of the class, at most MAX_LAYERS, none '' at the end ([]: all the
+ * defaults). Anything else in a list is ''.
+ */
+export function normalizeClassColors(value) {
+    const list = Array.isArray(value)
+        ? value.slice(0, MAX_LAYERS).map(c => (typeof c === 'string' && HEX_COLOR.test(c.trim())) ? c.trim().toLowerCase() : '')
+        : [];
+    while (list.length && !list[list.length - 1]) list.pop();
+    return list;
+}
+
+/** the swatches of the n classes: [{ color '#rrggbb', marked: set by hand }] */
+export function classColorItems(classColors, n) {
+    const list = normalizeClassColors(classColors);
+    return defaultLayerColors(Math.max(0, n | 0)).map((rgb, c) =>
+        list[c] ? { color: list[c], marked: true } : { color: hexOfRGB(rgb), marked: false });
+}
+
+/**
+ * The colours of the n classes for the picture (DensityLayers.js: [r, g, b] in [0, 1], null
+ * for a class of the default hue), null when every one is the default.
+ */
+export function classColorsRGB(classColors, n) {
+    const list = normalizeClassColors(classColors).slice(0, Math.max(0, n | 0));
+    if (!list.some(Boolean)) return null;
+    return Array.from({ length: n }, (_, c) => (list[c] ? rgbOfHex(list[c]) : null));
+}
+
+/** the list with the colour of class c set ('' or none: the default) */
+export function withClassColor(classColors, c, hex) {
+    const list = normalizeClassColors(classColors);
+    if (!(c >= 0 && c < MAX_LAYERS)) return list;
+    while (list.length <= c) list.push('');
+    list[c] = (typeof hex === 'string' && HEX_COLOR.test(hex.trim())) ? hex.trim().toLowerCase() : '';
+    return normalizeClassColors(list);
 }
 
 /**

@@ -15,6 +15,10 @@
 //      - tone mapping (open, with preset hamburger menu)
 //      - point coloring, attractor transform, pattern box, iterations & GPU,
 //        orbit symmetry, animation (closed by default, debug buttons omitted)
+//      - orbit symmetry ends with the colour symmetry (docs/symchaos_color_symmetry_plan.md
+//        5.6): colour [rule]; subgroup [index] [name] [menu: the max index and the cosets
+//        as text]; colours [palette | hue shift] and the swatches of the classes; the
+//        status. The rows after the rule show while colour is on.
 //
 
 import {
@@ -23,6 +27,7 @@ import {
     createParamUI,
     ParamUiFolder,
     ParamUiRow,
+    ParamColorStrip,
     showPopupMenu,
     PERF_MODE_AUTO,
     PERF_MODE_AUTO_CPU,
@@ -33,6 +38,8 @@ import {
 } from './modules.js';
 
 const STYLE_ID = 'symchaos-attractor-panel-style';
+// the labels of the colour symmetry's rows ('max index' the longest)
+const COLOR_LABEL_WIDTH = '5.2em';
 
 const PANEL_CSS = `
 .symchaos-bar-row {
@@ -314,6 +321,8 @@ export function createAttractorPanel(host) {
     ensureStyle();
 
     let gui = null;
+    // the rows of the colour symmetry (orbit symmetry), shown while colour is on
+    const colorRows = { textShown: false };
     const win = createInternalWindow({
         title:     'attractor',
         width:     '320px',
@@ -842,10 +851,69 @@ export function createAttractorPanel(host) {
             if (sym.useCrown) uiTree.symUseCrown = symFolder.contain(symRow.contain(sym.useCrown, { label: 'crown',      tooltip: 'Also splat nearby crown generator copies (GPU mode)' }));
             if (sym.maxIter)        uiTree.symMaxIter = symFolder.contain(sym.maxIter);
             if (sym.shellThickness) uiTree.symShell   = symFolder.contain(sym.shellThickness);
-            // colour symmetry (AttractorColorSym.js): the rule, the subgroup's cosets, its status
-            if (sym.colorRule)   uiTree.symColorRule   = symFolder.contain(sym.colorRule);
-            if (sym.cosets)      uiTree.symCosets      = symFolder.contain(sym.cosets);
-            if (sym.colorStatus) uiTree.symColorStatus = symFolder.contain(sym.colorStatus);
+            // colour symmetry (AttractorColorSym.js): the rule; the subgroup, chosen by its
+            // index and its name (SubgroupChooser.js), the menu shows the max index and the
+            // cosets as text; the colours of the classes (the picture only: coloring
+            // parameters); the status line
+            if (sym.colorRule) uiTree.symColorRule = symFolder.contain(sym.colorRule);
+            if (sym.index && sym.subgroup) {
+                colorRows.subgroup = ParamUiRow({
+                    name: 'subgroup', labelWidth: COLOR_LABEL_WIDTH,
+                    tooltip: 'the subgroup whose classes colour the points',
+                    menu: () => [{
+                        label:   'Max index and cosets',
+                        title:   'how far the lists go, and the subgroup as the permutations of its cosets (typed or pasted)',
+                        checked: colorRows.textShown,
+                        action:  () => { colorRows.textShown = !colorRows.textShown; syncColorRows(); },
+                    }],
+                    menuTooltip: 'the max index and the cosets',
+                });
+                uiTree._symSubgroupRow = symFolder.contain(colorRows.subgroup);
+                uiTree.symIndex = symFolder.contain(colorRows.subgroup.contain(sym.index, {
+                    width: '4.6em', tooltip: 'the index of the subgroup (how many subgroups it has)' }));
+                uiTree.symSubgroup = symFolder.contain(colorRows.subgroup.contain(sym.subgroup, {
+                    tooltip: 'the subgroups of the index, under their names in the catalogue' }));
+            }
+            if (sym.maxIndex) {
+                colorRows.maxIndex = ParamUiRow({ name: 'max index', labelWidth: COLOR_LABEL_WIDTH, visible: false,
+                    tooltip: 'the largest index the lists show' });
+                uiTree._symMaxIndexRow = symFolder.contain(colorRows.maxIndex);
+                uiTree.symMaxIndex = symFolder.contain(colorRows.maxIndex.contain(sym.maxIndex));
+            }
+            if (sym.cosets) {
+                colorRows.cosets = ParamUiRow({ name: 'cosets', labelWidth: COLOR_LABEL_WIDTH, visible: false,
+                    tooltip: 'the subgroup: the permutations of its cosets by the generators of the group, as an overlay item keeps it (Enter sets them)' });
+                uiTree._symCosetsRow = symFolder.contain(colorRows.cosets);
+                uiTree.symCosets = symFolder.contain(colorRows.cosets.contain(sym.cosets));
+            }
+            if (pp.coloring && pp.coloring.classColoring) {
+                colorRows.colours = ParamUiRow({ name: 'colours', labelWidth: COLOR_LABEL_WIDTH,
+                    tooltip: 'palette: a colour per class; hue shift: the points\' colours turned by the class' });
+                uiTree._symColoursRow = symFolder.contain(colorRows.colours);
+                uiTree.symClassColoring = symFolder.contain(colorRows.colours.contain(pp.coloring.classColoring));
+            }
+            if (pattern && pattern.getColorClasses) {
+                colorRows.strip = ParamColorStrip({
+                    visible:  false,
+                    getItems: () => pattern.getColorClasses().items,
+                    onPick:   (c, hex, final) => pattern.setClassColor(c, hex, final),
+                    onReset:  (c) => pattern.setClassColor(c, ''),
+                    menu:     () => [{
+                        label:    'Reset colours',
+                        title:    'every class in its own hue again',
+                        disabled: !pattern.getColorClasses().items.some(it => it.marked),
+                        action:   () => pattern.resetClassColors(),
+                    }],
+                    menuTooltip: 'the colours of the classes',
+                });
+                uiTree._symStrip = symFolder.contain(colorRows.strip);
+            }
+            if (sym.colorStatus) {
+                colorRows.status = ParamUiRow({ name: 'status', labelWidth: COLOR_LABEL_WIDTH,
+                    tooltip: 'the subgroup drawn and its layers, or why there is none' });
+                uiTree._symStatusRow = symFolder.contain(colorRows.status);
+                uiTree.symColorStatus = symFolder.contain(colorRows.status.contain(sym.colorStatus));
+            }
         }
 
         // Parameter Animation (closed)
@@ -1057,11 +1125,29 @@ export function createAttractorPanel(host) {
         starBtn.title = starred ? 'Remove current attractor from favorites' : 'Bookmark current attractor in favorites';
     }
 
+    // the rows of the colour symmetry: those after the rule while colour is on, the max
+    // index and the cosets when the subgroup's menu shows them, the swatches with a palette
+    // of more than one class
+    function syncColorRows() {
+        const info = pattern && pattern.getColorClasses ? pattern.getColorClasses() : null;
+        const on = !!(info && info.on);
+        colorRows.subgroup?.setVisible(on);
+        colorRows.maxIndex?.setVisible(on && colorRows.textShown);
+        colorRows.cosets?.setVisible(on && colorRows.textShown);
+        colorRows.colours?.setVisible(on);
+        colorRows.status?.setVisible(on);
+        if (colorRows.strip) {
+            colorRows.strip.setVisible(on && info.coloring === 'palette' && info.n > 1);
+            colorRows.strip.updateDisplay();
+        }
+    }
+
     function refreshAll() {
         hideDuplicateRandomRow(gui);
         rebuildFormulaAndLocks();
         syncExploreState();
         syncProgress();
+        syncColorRows();
         if (win._syncAutoBoxUI) win._syncAutoBoxUI();
     }
 
@@ -1077,6 +1163,7 @@ export function createAttractorPanel(host) {
             }
             syncExploreState();
             syncProgress();
+            syncColorRows();
             if (win._syncAutoBoxUI) win._syncAutoBoxUI();
         });
     }
