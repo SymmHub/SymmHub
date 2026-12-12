@@ -43,6 +43,12 @@ import {
     normalizeQualityPreset,
     resolveTargetPoints,
     createAutoPerfController,
+    normalizeGroupTransform,
+    composeBoxWithGroupTransform,
+    worldBoxToLocalBox,
+    convertLegacyAttTransToGroup,
+    isVisualSymmetryEnabled,
+    computeAutoPatternBox,
 } from './modules.js';
 
 const MYNAME = 'IteratedAttractor';
@@ -232,11 +238,12 @@ function IteratedAttractor() {
             printTime:      false,
         },
         attTrans: {
-            absolute: true,
-            centerX:  0,
-            centerY:  0,
-            scale:    1,
-            angle:    0,
+            autoFitBox: true,
+            absolute:   true,
+            centerX:    0,
+            centerY:    0,
+            scale:      1,
+            angle:      0,
         },
         bufTrans: {
             centerX:     0,
@@ -298,6 +305,57 @@ function IteratedAttractor() {
     let mPointerBound = false;
     let mNeedsFullRestartAfterDrag = false;
     let mSteppedThisFrame = false;
+
+    // Auto-fit pattern box & group-relative transform state
+    let mGroupTransform = { translationX: 0, translationY: 0, rotation: 0, scale: 1 };
+    let mCanonicalGroup = null;
+    let mCanonicalGroupSig = '';
+    let mCachedFdInfo = null;
+    let mLocalBox0 = null;
+    let mAutoBoxMode = 'bounded-fd';
+    let mAutoFdCenter = [0, 0];
+    let mAutoFdRadius = 1;
+    let mAutoBoxDirty = true;
+    let mLastVisualSym = null;
+    let mLastAppliedTransGroupSig = '';
+
+    function computeGroupSignature(group) {
+        if (!group) return 'none';
+        const parts = [];
+        const pushSplane = (sp) => {
+            if (!sp || !sp.v) return;
+            const v = sp.v;
+            parts.push(`${sp.type}:${Math.round(v[0] * 1e6)},${Math.round(v[1] * 1e6)},${Math.round(v[2] * 1e6)},${Math.round(v[3] * 1e6)}`);
+        };
+        const fd = typeof group.getFundDomain === 'function' ? group.getFundDomain() : null;
+        if (fd) {
+            parts.push('FD');
+            for (let i = 0; i < fd.length; i++) pushSplane(fd[i]);
+        }
+        const rev = typeof group.getReverseITransforms === 'function' ? group.getReverseITransforms() : null;
+        if (rev) {
+            parts.push('TR');
+            for (let i = 0; i < rev.length; i++) {
+                const tr = rev[i];
+                const ref = tr && (typeof tr.getRef === 'function' ? tr.getRef() : tr.ref);
+                parts.push('|');
+                if (ref) {
+                    for (let j = 0; j < ref.length; j++) pushSplane(ref[j]);
+                }
+            }
+        }
+        return parts.join(';');
+    }
+
+    function sameBox(a, b, eps = 1e-6) {
+        if (!a || !b) return false;
+        let da = Math.abs((a.angle || 0) - (b.angle || 0)) % 360;
+        if (da > 180) da = 360 - da;
+        return Math.abs((a.centerX || 0) - (b.centerX || 0)) <= eps
+            && Math.abs((a.centerY || 0) - (b.centerY || 0)) <= eps
+            && Math.abs((a.scale   || 1) - (b.scale   || 1)) <= eps
+            && da <= eps * 100;
+    }
 
     // Non-blocking hardware GPU timer (EXT_disjoint_timer_query_webgl2) for AutoPerf
     let mGpuTimerExt = null;
@@ -691,13 +749,101 @@ function IteratedAttractor() {
 
     // ── Initialization & Group Handling ──────────────────────────────────────
 
-    function setGroup(group) {
-        const { state } = mConfig;
-        state.group = group;
-        if (mGL && state.groupSampler && group) {
-            DataPacking.packGroupToSampler(mGL, state.groupSampler, group);
+    function needsAutoBoxUpdate(visLayers) {
+        if (!mConfig.attTrans.autoFitBox) return false;
+        const visSym = isVisualSymmetryEnabled(visLayers);
+        if (visSym !== mLastVisualSym) return true;
+        return mAutoBoxDirty;
+    }
+
+    function computeAutoPatternBoxHook({ canonicalGroup = null, groupTransform = null, visLayers = null } = {}) {
+        if (!mConfig.attTrans.autoFitBox) {
+            mAutoBoxMode = 'manual';
+            return null;
         }
-        onRestart();
+        if (groupTransform) {
+            mGroupTransform = normalizeGroupTransform(groupTransform);
+        }
+        const grp = canonicalGroup || mCanonicalGroup;
+        const sig = computeGroupSignature(grp);
+        if (sig !== mCanonicalGroupSig) {
+            mCanonicalGroup = grp;
+            mCanonicalGroupSig = sig;
+            mCachedFdInfo = null;
+        }
+
+        const visualSymmetry = isVisualSymmetryEnabled(visLayers);
+        mLastVisualSym = visualSymmetry;
+
+        const res = computeAutoPatternBox({
+            canonicalGroup: mCanonicalGroup,
+            groupTransform: mGroupTransform,
+            visualSymmetry,
+            orbitSymmetry:  mConfig.symmetry,
+            attractor:      mConfig.state.attractor,
+            attTrans:       mConfig.attTrans,
+            coloring:       mConfig.coloring,
+            bufferWidth:    mConfig.state.bufferWidth,
+            cloudCenterX:   mConfig.iterations.cloudCenterX,
+            cloudCenterY:   mConfig.iterations.cloudCenterY,
+            cachedFdInfo:   visualSymmetry || mConfig.symmetry.enabled ? mCachedFdInfo : null,
+        });
+
+        if (res.fdInfo && (visualSymmetry || mConfig.symmetry.enabled)) {
+            mCachedFdInfo = res.fdInfo;
+        }
+        const prevMode = mAutoBoxMode;
+        mAutoBoxMode  = res.mode;
+        mAutoFdCenter = res.fdCenter;
+        mAutoFdRadius = res.fdRadius;
+        mAutoBoxDirty = false;
+        if (prevMode !== mAutoBoxMode) {
+            notifyUI({ reason: 'autoBox' });
+        }
+        return res.worldBox;
+    }
+
+    function setGroup(group, meta = null) {
+        const { state, bufTrans, attTrans } = mConfig;
+        state.group = group;
+
+        if (meta && meta.groupTransform) {
+            mGroupTransform = normalizeGroupTransform(meta.groupTransform);
+        }
+        if (meta && meta.canonicalGroup) {
+            const sig = computeGroupSignature(meta.canonicalGroup);
+            if (sig !== mCanonicalGroupSig) {
+                mCanonicalGroup = meta.canonicalGroup;
+                mCanonicalGroupSig = sig;
+                mCachedFdInfo = null;
+                mAutoBoxDirty = true;
+            }
+        }
+
+        const transSig = computeGroupSignature(group);
+        let localChanged = true;
+        if (attTrans.autoFitBox && meta && meta.ptc) {
+            const nextLocal = worldBoxToLocalBox(meta.ptc, mGroupTransform);
+            bufTrans.centerX = meta.ptc.centerX;
+            bufTrans.centerY = meta.ptc.centerY;
+            bufTrans.scale   = meta.ptc.scale;
+            bufTrans.angle   = meta.ptc.angle;
+            if (mLocalBox0 && sameBox(nextLocal, mLocalBox0, 1e-5) && transSig === mLastAppliedTransGroupSig) {
+                // Only world group transform Tg moved — group-local FD and box B0 are invariant!
+                localChanged = false;
+            }
+            mLocalBox0 = nextLocal;
+        } else if (meta && meta.ptc) {
+            mLocalBox0 = worldBoxToLocalBox(meta.ptc, mGroupTransform);
+        }
+        mLastAppliedTransGroupSig = transSig;
+
+        if (localChanged) {
+            if (mGL && state.groupSampler && group) {
+                DataPacking.packGroupToSampler(mGL, state.groupSampler, group);
+            }
+            onRestart();
+        }
     }
 
     function init(glContext) {
@@ -868,18 +1014,24 @@ function IteratedAttractor() {
                 patTrans.centerY !== bufTrans.centerY ||
                 patTrans.scale   !== bufTrans.scale   ||
                 patTrans.angle   !== bufTrans.angle) {
+                const prevLocal = mLocalBox0;
+                const nextLocal = worldBoxToLocalBox(patTrans, mGroupTransform);
                 bufTrans.centerX = patTrans.centerX;
                 bufTrans.centerY = patTrans.centerY;
                 bufTrans.scale   = patTrans.scale;
                 bufTrans.angle   = patTrans.angle;
-                if (mPointerHeld && mAutoPerf) mAutoPerf.markInteraction();
-                mSteppedThisFrame = false;
-                mConfig.state.needToRender = true;
-                mConfig.state.needToClear  = true;
-                if (!mConfig.iterations.isRunning) {
-                    mConfig.iterations.isRunning = true;
-                    if (mParams?.iterations?.isRunning) mParams.iterations.isRunning.updateDisplay();
-                    dispatchRunChanged(true);
+                mLocalBox0 = nextLocal;
+                const onlyGroupMoved = !!(mConfig.attTrans.autoFitBox && prevLocal && sameBox(prevLocal, nextLocal, 1e-5));
+                if (!onlyGroupMoved) {
+                    if (mPointerHeld && mAutoPerf) mAutoPerf.markInteraction();
+                    mSteppedThisFrame = false;
+                    mConfig.state.needToRender = true;
+                    mConfig.state.needToClear  = true;
+                    if (!mConfig.iterations.isRunning) {
+                        mConfig.iterations.isRunning = true;
+                        if (mParams?.iterations?.isRunning) mParams.iterations.isRunning.updateDisplay();
+                        dispatchRunChanged(true);
+                    }
                 }
             }
         }
@@ -1078,7 +1230,15 @@ function IteratedAttractor() {
 
         let transScale = attScale;
         let transCenter = attCenter;
-        if (attTrans.absolute) {
+        if (attTrans.autoFitBox) {
+            // Group-relative mode: attTrans (A0) and localBox (B0) both live in canonical group space G0.
+            // B^-1 ∘ A = (Tg ∘ B0)^-1 ∘ (Tg ∘ A0) = B0^-1 ∘ A0.
+            const loc = mLocalBox0 || worldBoxToLocalBox(bufTrans, mGroupTransform);
+            const locScale = cPolar(loc.scale, loc.angle * TORADIANS);
+            const locCenter = [loc.centerX, loc.centerY];
+            transScale = cDiv(attScale, locScale);
+            transCenter = cDiv(cSub(attCenter, locCenter), locScale);
+        } else if (attTrans.absolute) {
             transScale = cDiv(attScale, bufScale);
             transCenter = cDiv(cSub(attCenter, bufCenter), bufScale);
         }
@@ -1172,10 +1332,49 @@ function IteratedAttractor() {
         notifyUI({ reason: 'attTrans' });
     }
 
+    function onAutoFitBoxChanged() {
+        const t = mConfig.attTrans;
+        if (mOwn === 0 && mLoading === 0) {
+            // Keep visual placement seamless when switching between auto-fit (group-relative) and manual
+            if (t.autoFitBox) {
+                const next = convertLegacyAttTransToGroup({
+                    attTrans:         t,
+                    patternTransform: mConfig.bufTrans,
+                    groupTransform:   mGroupTransform,
+                });
+                t.absolute = true;
+                t.centerX = next.centerX;
+                t.centerY = next.centerY;
+                t.scale   = next.scale;
+                t.angle   = next.angle;
+            } else {
+                const world = composeBoxWithGroupTransform(t, mGroupTransform);
+                t.absolute = true;
+                t.centerX = world.centerX;
+                t.centerY = world.centerY;
+                t.scale   = world.scale;
+                t.angle   = world.angle;
+                mAutoBoxMode = 'manual';
+            }
+            const par = mParams?.attTrans;
+            if (par) {
+                par.absolute?.updateDisplay();
+                par.centerX?.updateDisplay();
+                par.centerY?.updateDisplay();
+                par.scale?.updateDisplay();
+                par.angle?.updateDisplay();
+            }
+        }
+        mAutoBoxDirty = true;
+        recordParamChange();
+        onRestart();
+        notifyUI({ reason: 'autoBox' });
+    }
+
     function setAttTrans(patch, { fromTool = false } = {}) {
         const t = mConfig.attTrans;
         let changed = false;
-        for (const k of ['absolute', 'centerX', 'centerY', 'scale', 'angle']) {
+        for (const k of ['autoFitBox', 'absolute', 'centerX', 'centerY', 'scale', 'angle']) {
             if (k in patch && patch[k] !== t[k]) {
                 t[k] = patch[k];
                 if (mParams?.attTrans?.[k]) mParams.attTrans[k].updateDisplay();
@@ -1193,10 +1392,17 @@ function IteratedAttractor() {
     function resetAttTrans() {
         withUndoStep('reset attractor transform', () => {
             const t = mConfig.attTrans;
-            t.centerX = 0;
-            t.centerY = 0;
-            t.scale = 0.35;
-            t.angle = 0;
+            if (t.autoFitBox && mAutoBoxMode === 'bounded-fd') {
+                t.centerX = mAutoFdCenter[0];
+                t.centerY = mAutoFdCenter[1];
+                t.scale   = Math.max(0.01, Math.min(20, mAutoFdRadius * 0.45));
+                t.angle   = 0;
+            } else {
+                t.centerX = 0;
+                t.centerY = 0;
+                t.scale   = 0.35;
+                t.angle   = 0;
+            }
             for (const k of ['centerX', 'centerY', 'scale', 'angle']) {
                 mParams.attTrans[k].updateDisplay();
             }
@@ -1207,10 +1413,28 @@ function IteratedAttractor() {
 
     function centerAttTrans() {
         withUndoStep('center attractor', () => {
-            mConfig.attTrans.centerX = 0;
-            mConfig.attTrans.centerY = 0;
+            const target = (mConfig.attTrans.autoFitBox && mAutoBoxMode === 'bounded-fd')
+                ? mAutoFdCenter
+                : [0, 0];
+            mConfig.attTrans.centerX = target[0];
+            mConfig.attTrans.centerY = target[1];
             mParams.attTrans.centerX.updateDisplay();
             mParams.attTrans.centerY.updateDisplay();
+            onRestart();
+        });
+        notifyUI({ reason: 'attTrans' });
+    }
+
+    function fitAttTransToDomain() {
+        withUndoStep('fit attractor to domain', () => {
+            const t = mConfig.attTrans;
+            t.centerX = mAutoFdCenter[0];
+            t.centerY = mAutoFdCenter[1];
+            t.scale   = Math.max(0.01, Math.min(20, mAutoFdRadius * 0.45));
+            t.angle   = 0;
+            for (const k of ['centerX', 'centerY', 'scale', 'angle']) {
+                mParams.attTrans[k].updateDisplay();
+            }
             onRestart();
         });
         notifyUI({ reason: 'attTrans' });
@@ -1329,12 +1553,13 @@ function IteratedAttractor() {
         return ParamGroup({
             name: 'attractor transform',
             params: {
-                absolute: ParamBool({  obj: tcfg, key: 'absolute', onChange: onc }),
-                abs2rel:  ParamFunc({  func: onConvertTransformAbs2Rel, name: 'abs\u2194rel' }),
-                centerX:  ParamFloat({ obj: tcfg, key: 'centerX', min: -20, max: 20, step: 0.001, onChange: onc }),
-                centerY:  ParamFloat({ obj: tcfg, key: 'centerY', min: -20, max: 20, step: 0.001, onChange: onc }),
-                scale:    ParamFloat({ obj: tcfg, key: 'scale',   min: 0.001, max: 20, step: 0.001, onChange: onc }),
-                angle:    ParamFloat({ obj: tcfg, key: 'angle',   name: 'angle (deg)', min: -360, max: 360, step: 0.1, onChange: onc }),
+                autoFitBox: ParamBool({  obj: tcfg, key: 'autoFitBox', name: 'auto-fit box', onChange: onAutoFitBoxChanged }),
+                absolute:   ParamBool({  obj: tcfg, key: 'absolute', onChange: onc }),
+                abs2rel:    ParamFunc({  func: onConvertTransformAbs2Rel, name: 'abs\u2194rel' }),
+                centerX:    ParamFloat({ obj: tcfg, key: 'centerX', min: -20, max: 20, step: 0.001, onChange: onc }),
+                centerY:    ParamFloat({ obj: tcfg, key: 'centerY', min: -20, max: 20, step: 0.001, onChange: onc }),
+                scale:      ParamFloat({ obj: tcfg, key: 'scale',   min: 0.001, max: 20, step: 0.001, onChange: onc }),
+                angle:      ParamFloat({ obj: tcfg, key: 'angle',   name: 'angle (deg)', min: -360, max: 360, step: 0.1, onChange: onc }),
             },
         });
     }
@@ -1458,6 +1683,7 @@ function IteratedAttractor() {
     }
 
     function onRestart() {
+        mAutoBoxDirty = true;
         mSteppedThisFrame = false;
         mConfig.state.needToRender = true;
         mConfig.state.needToClear = true;
@@ -1493,6 +1719,7 @@ function IteratedAttractor() {
             mConfig.state.needToRender = true;
             mConfig.state.singleStepPending = false;
             mConfig.state.totalCount = 0;
+            mAutoBoxDirty = true;
             pruneLocksForCurrentAttractor();
         });
         mLoading--;
@@ -1631,9 +1858,21 @@ function IteratedAttractor() {
         getAttractor:     () => mConfig.state.attractor,
         getAttType:       () => mConfig.state.attType,
         getAttTransConfig: () => mConfig.attTrans,
+        getGroupTransform: () => ({ ...mGroupTransform }),
+        isAutoFitBoxEnabled: () => !!mConfig.attTrans.autoFitBox,
+        getAutoBoxInfo: () => ({
+            enabled:  !!mConfig.attTrans.autoFitBox,
+            mode:     mConfig.attTrans.autoFitBox ? mAutoBoxMode : 'manual',
+            localBox: mLocalBox0 ? { ...mLocalBox0 } : null,
+            fdCenter: [...mAutoFdCenter],
+            fdRadius: mAutoFdRadius,
+        }),
+        needsAutoBoxUpdate,
+        computeAutoPatternBox: computeAutoPatternBoxHook,
         setAttTrans,
         resetAttTrans,
         centerAttTrans,
+        fitAttTransToDomain,
         convertAttTransAbsRel: onConvertTransformAbs2Rel,
         applyTonePreset,
         render,

@@ -38,7 +38,7 @@ export function attractorsUI(defaultUI = 'studio') {
 
 export function attractorsUIOptions(extra = {}) {
     return {
-        tools:               ['move', 'patternTransform', 'symmetry'],
+        tools:               ['move', 'symmetry'],
         startTool:           'move',
         visualizationWindow: true,
         symmetryWindow:      true,

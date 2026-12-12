@@ -21,8 +21,11 @@ export {
 } from '../../../lib/uilib/uilib.js';
 
 export {
+    SPLANE_PLANE,
+    SPLANE_SPHERE,
     iPoint,
     TORADIANS,
+    TODEGREE,
     cDiv,
     cMul,
     cSub,
@@ -73,6 +76,10 @@ export {
 
 export {
     GroupMakerFactory,
+    groupWalls,
+    domainAbsolute,
+    domainBox,
+    domainCorners,
     FAST_MODE_NONE,
     buildFastFoldPlan,
     fastFoldPoint,
@@ -118,6 +125,24 @@ export {
     planAutoRun,
     createAutoPerfController,
 } from './AttractorAutoPerf.js';
+
+export {
+    normalizeGroupTransform,
+    groupTransformToAffine,
+    groupPointToWorld,
+    worldPointToGroup,
+    similarityToAffine,
+    affineToSimilarity,
+    composeSimilarities,
+    composeBoxWithGroupTransform,
+    worldBoxToLocalBox,
+    convertLegacyAttTransToGroup,
+    fitOrientedSquare,
+    analyzeFundDomain,
+    probeAttractorPoints,
+    isVisualSymmetryEnabled,
+    computeAutoPatternBox,
+} from './AttractorBoxFit.js';
 
 export { createAttractorTransformTool } from './AttractorTransformTool.js';
 export { IteratedAttractorCreator }     from './IteratedAttractors.js';

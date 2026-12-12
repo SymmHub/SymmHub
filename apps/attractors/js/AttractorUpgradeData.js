@@ -98,6 +98,73 @@ const LEGACY_ITERATION_KEYS = [
     'accumulate',
 ];
 
+const DEG_TO_RAD = Math.PI / 180;
+const RAD_TO_DEG = 180 / Math.PI;
+
+function finiteOr(v, fallback) {
+    return (typeof v === 'number' && Number.isFinite(v)) ? v : fallback;
+}
+
+/**
+ * Lossless pure-math conversion of legacy (attTrans, patternTransform, groupTransform)
+ * into canonical group-relative attTrans A0:
+ *   - legacy absolute === false: A_world = B_old ∘ A_old, A0 = Tg^-1 ∘ A_world
+ *   - legacy absolute === true:  A_world = A_old,         A0 = Tg^-1 ∘ A_world
+ * where Tg(p) = s_g R(rot_g) (p + t_g).
+ */
+function convertLegacyAttTransToGroupData(attTrans, patternTransform, groupTransform) {
+    const at = attTrans || { absolute: true, centerX: 0, centerY: 0, scale: 1, angle: 0 };
+    const atS = Math.max(1e-9, finiteOr(at.scale, 1));
+    const atA = finiteOr(at.angle, 0) * DEG_TO_RAD;
+    let sRe = atS * Math.cos(atA);
+    let sIm = atS * Math.sin(atA);
+    let cX  = finiteOr(at.centerX, 0);
+    let cY  = finiteOr(at.centerY, 0);
+
+    // If relative to old pattern box, compose with B_old -> world coordinates
+    if (at.absolute === false && patternTransform && typeof patternTransform === 'object') {
+        const bS = Math.max(1e-9, finiteOr(patternTransform.scale, 1));
+        const bA = finiteOr(patternTransform.angle, 0) * DEG_TO_RAD;
+        const bRe = bS * Math.cos(bA);
+        const bIm = bS * Math.sin(bA);
+        const bX  = finiteOr(patternTransform.centerX, 0);
+        const bY  = finiteOr(patternTransform.centerY, 0);
+        const nSRe = bRe * sRe - bIm * sIm;
+        const nSIm = bRe * sIm + bIm * sRe;
+        const nCX  = (bRe * cX - bIm * cY) + bX;
+        const nCY  = (bRe * cY + bIm * cX) + bY;
+        sRe = nSRe; sIm = nSIm; cX = nCX; cY = nCY;
+    }
+
+    // Apply Tg^-1: w -> (w - Sg*t) / Sg = w/Sg - t
+    if (groupTransform && typeof groupTransform === 'object') {
+        const gScale = finiteOr(groupTransform.scale, 1);
+        const gs = Math.abs(gScale) > 1e-9 ? gScale : 1;
+        const gRot = finiteOr(groupTransform.rotation, 0) * DEG_TO_RAD;
+        const gTx = finiteOr(groupTransform.translationX, 0);
+        const gTy = finiteOr(groupTransform.translationY, 0);
+        const gRe = gs * Math.cos(gRot);
+        const gIm = gs * Math.sin(gRot);
+        const gDen = gRe * gRe + gIm * gIm;
+        const nSRe = (sRe * gRe + sIm * gIm) / gDen;
+        const nSIm = (sIm * gRe - sRe * gIm) / gDen;
+        const nCX  = (cX * gRe + cY * gIm) / gDen - gTx;
+        const nCY  = (cY * gRe - cX * gIm) / gDen - gTy;
+        sRe = nSRe; sIm = nSIm; cX = nCX; cY = nCY;
+    }
+
+    const scale = Math.max(1e-9, Math.hypot(sRe, sIm));
+    const angle = Math.atan2(sIm, sRe) * RAD_TO_DEG;
+    return {
+        autoFitBox: true,
+        absolute:   true,
+        centerX:    finiteOr(cX, 0),
+        centerY:    finiteOr(cY, 0),
+        scale:      finiteOr(scale, 1),
+        angle:      finiteOr(angle, 0),
+    };
+}
+
 /**
  * Upgrade a patternParams object in place (returning a clean ordered object so
  * `attType` always precedes `attractor` when setParamValues runs).
@@ -118,12 +185,15 @@ export function upgradeAttractorParams(raw) {
         const cx = Number.isFinite(pmap.histCenterX) ? pmap.histCenterX : 0;
         const cy = Number.isFinite(pmap.histCenterY) ? pmap.histCenterY : 0;
         pmap.attTrans = {
-            absolute: false,
+            autoFitBox: false,
+            absolute:   false,
             scale,
-            angle:    0,
-            centerX:  -scale * cx,
-            centerY:  -scale * cy,
+            angle:      0,
+            centerX:    -scale * cx,
+            centerY:    -scale * cy,
         };
+    } else if (pmap.attTrans && typeof pmap.attTrans === 'object' && pmap.attTrans.autoFitBox === undefined && pmap.attTrans.absolute === false) {
+        pmap.attTrans = { ...pmap.attTrans, autoFitBox: false };
     }
     delete pmap.histWidth;
     delete pmap.histCenterX;
@@ -207,7 +277,21 @@ export const AttractorUpgradeData = {
         if (!data || !data.params) return data;
         const p = data.params;
         if (p.pattern && p.pattern.patternParams) {
-            p.pattern.patternParams = upgradeAttractorParams(p.pattern.patternParams);
+            const rawPP = p.pattern.patternParams;
+            const rawAt = rawPP.attTrans || rawPP.attTransform;
+            const hadExplicitAutoFit = !!(rawAt && typeof rawAt.autoFitBox === 'boolean');
+            const upgraded = upgradeAttractorParams(rawPP);
+
+            // Losslessly migrate legacy (attTrans + patternTransform + symmetry.transform)
+            // into the single group-relative attTrans with autoFitBox enabled.
+            if (!hadExplicitAutoFit) {
+                upgraded.attTrans = convertLegacyAttTransToGroupData(
+                    upgraded.attTrans,
+                    p.pattern.patternTransform,
+                    p.symmetry?.transform,
+                );
+            }
+            p.pattern.patternParams = upgraded;
         }
         return data;
     },
