@@ -103,6 +103,9 @@ export const accumulator_frag =
 /*glsl*/`
 in vec3 vertColor;
 in float actualPointSize;
+#ifdef CROWN_WEIGHT
+in float vertWeight;     // the crown's copy stands for this many (accumulator_crown.glsl.mjs)
+#endif
 out vec4 outColor;
 
 uniform float uPixelSizeFactor;
@@ -182,6 +185,9 @@ void main () {
     float alpha = getPointShape(uPointShape, gl_PointCoord);
 
     outColor = alpha * vec4(1., vertColor);//* uPixelSizeFactor;
+#ifdef CROWN_WEIGHT
+    outColor *= vertWeight;
+#endif
 }
 `;
 

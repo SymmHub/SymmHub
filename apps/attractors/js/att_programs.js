@@ -5,6 +5,7 @@ import {
 import {
     programBuilder,
     LibShaders,
+    CROWN_GROUP,
 } from './modules.js';
 
 
@@ -55,9 +56,12 @@ const accumulator = {
     fs: {frags: [accumulatorFrag]},
 };
 
+// the crown of copies (AttractorCrown.js): a vertex reads CROWN_GROUP points and draws one of
+// their copies, the accumulator's sprite times the copies it stands for
 const accumulator_crown = {
-    name: 'accumulator_crown', 
-    vs: {frags:[complexFrag, attUtils, coloring_hue, isplaneFrag, inversiveSamplerFrag, accumulatorCrownVert]}, 
+    name: 'accumulator_crown',
+    defines: `#define CROWN_WEIGHT 1\n#define CROWN_GROUP ${CROWN_GROUP}\n`,
+    vs: {frags:[complexFrag, attUtils, coloring_hue, isplaneFrag, accumulatorCrownVert]},
     fs: {frags: [accumulatorFrag]},
 };
 

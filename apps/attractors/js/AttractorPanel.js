@@ -850,9 +850,8 @@ export function createAttractorPanel(host) {
             const symRow = ParamUiRow({ name: 'fold' });
             uiTree._symRow = symFolder.contain(symRow);
             if (sym.enabled)  uiTree.symEnabled  = symFolder.contain(symRow.contain(sym.enabled,  { label: 'fold orbit', tooltip: 'Fold each iterated point into the symmetry group fundamental domain' }));
-            if (sym.useCrown) uiTree.symUseCrown = symFolder.contain(symRow.contain(sym.useCrown, { label: 'crown',      tooltip: 'Also splat nearby crown generator copies (GPU mode)' }));
+            if (sym.crown)    uiTree.symCrown    = symFolder.contain(symRow.contain(sym.crown,    { label: 'crown',      tooltip: 'Draw the points near the sides of the domain again in the tiles round it, so the tiles meet without a seam' }));
             if (sym.maxIter)        uiTree.symMaxIter = symFolder.contain(sym.maxIter);
-            if (sym.shellThickness) uiTree.symShell   = symFolder.contain(sym.shellThickness);
             // colour symmetry (AttractorColorSym.js): the rule; the subgroup, chosen by its
             // index and its name (SubgroupChooser.js), the menu shows the max index and the
             // cosets as text; the colours of the classes (the picture only: coloring

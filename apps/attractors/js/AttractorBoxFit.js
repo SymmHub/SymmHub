@@ -723,14 +723,14 @@ export function computeAutoPatternBox({
 }) {
     const gt = normalizeGroupTransform(groupTransform);
     const orbitOn = !!(orbitSymmetry && orbitSymmetry.enabled);
-    const useCrown = !!(orbitSymmetry && orbitSymmetry.useCrown);
-    const crownShell = useCrown ? Math.max(0, finiteNum(orbitSymmetry.shellThickness, 0.01)) : 0;
     const pointSize = finiteNum(coloring?.pointSize, 1);
     const maxIter = Math.max(1, Math.min(40, Math.round(finiteNum(orbitSymmetry?.maxIter, 5))));
 
+    // the pad of 2.5 % and (size + 4) texels holds the crown's collar outside F (a few texels,
+    // AttractorCrown.js): the crown needs no more
     const fitOpt = {
         relPad:      0.025,
-        absPad:      crownShell,
+        absPad:      0,
         pointSize,
         bufferWidth,
         allowRotate: true,
