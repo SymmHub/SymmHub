@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <meta http-equiv="Cache-Control" content="no-cache">
+        <link rel="icon" type="image/svg+xml" href="./css/icon_att.svg">
+        <title>SymChaos — Color Symmetry Presets</title>
+        <meta name="description" content="SymChaos iterated attractor presets with Color Symmetry">
+        <link rel="stylesheet" href="./css/thumbnails.css"/>
+        <link rel="stylesheet" href="./css/index.css"/>
+    </head>
+    <body>
+        <header>
+            <h1>SymChaos — Color Symmetry</h1>
+        </header>
+        <div class="container">
+            <div id="thumbnails"></div>
+        </div>
+        <footer>
+            <a href="./index.html">SymChaos</a>
+            <a href="../../index.html">SymmHub</a>
+        </footer>
+        <script type="module">
+            import { appendThumbnails } from './js/appendThumbnails.js';
+            import { presets } from './js/presets_color.js';
+
+            appendThumbnails(
+                document.getElementById('thumbnails'),
+                'att_color.html',
+                'presets/color/',
+                presets
+            );
+        </script>
+    </body>
+</html>
