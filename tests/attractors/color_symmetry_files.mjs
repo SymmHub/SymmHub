@@ -145,7 +145,8 @@ const check = (ok, msg) => { checks++; assert.ok(ok, msg); };
     const filled = withColorDefaults(doc);
     check(filled.symmetry.colorRule === COLOR_RULE_OFF && filled.symmetry.cosets === '' && filled.symmetry.maxIndex === COLOR_MAX_INDEX && filled.symmetry.maxIter === 7,
           `a document's symmetry gets the colour keys it does not have: ${JSON.stringify(filled.symmetry)}`);
-    check(Object.keys(filled.symmetry).join() === 'enabled,maxIter,colorRule,maxIndex,cosets', 'its own keys first, in its order');
+    check(Object.keys(filled.symmetry).join() === 'enabled,maxIter,colorRule,maxIndex,cosets,permIndex,useOrbit', 'its own keys first, in its order');
+    check(filled.symmetry.permIndex === 0 && filled.symmetry.useOrbit === false, 'the placement 0, by cosets (plan 17)');
     check(filled.coloring.classColoring === 'palette' && Array.isArray(filled.coloring.classColors) && filled.coloring.classColors.length === 0,
           'and a coloring of its own with the colours of the classes');
     check(!('colorRule' in doc.symmetry) && !('coloring' in doc), 'the document itself is left as it is');

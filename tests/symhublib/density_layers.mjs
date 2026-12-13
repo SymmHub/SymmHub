@@ -254,7 +254,8 @@ console.log(`  1, 2: ${tot.groups} groups, ${tot.subgroups} subgroups, ${tot.poi
     const layerU = uniformsOf(ShaderFragments.densityLayers);
     const types = { uToneScale: 'float', uToneBrightness: 'float', uToneContrast: 'float', uToneGamma: 'float', uToneSaturation: 'float',
                     uToneDynamicRange: 'float', uToneInvert: 'bool', uLayers: 'sampler2D', uLayerCount: 'int', uLayerCols: 'int',
-                    uLayerCell: 'int', uLayerPitch: 'int', uLayerHueShift: 'bool', uLayerColors: 'vec3' };
+                    uLayerCell: 'int', uLayerPitch: 'int', uLayerHueShift: 'bool', uLayerColors: 'vec3',
+                    uLayerOrbits: 'bool', uLayerHome: 'int' };
     for (const k of Object.keys(lu)) {
         const t = toneU.get(k) || layerU.get(k);
         assert.equal(t, types[k], `the shaders declare ${k} as ${types[k]}, not ${t}`);

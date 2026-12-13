@@ -886,6 +886,17 @@ export function createAttractorPanel(host) {
                 uiTree._symCosetsRow = symFolder.contain(colorRows.cosets);
                 uiTree.symCosets = symFolder.contain(colorRows.cosets.contain(sym.cosets));
             }
+            // SymPix's placement and orbits (plan 17): the class of the fundamental domain,
+            // and the colouring by the orbits of the subgroup instead of its cosets
+            if (sym.permIndex && sym.useOrbit) {
+                colorRows.placement = ParamUiRow({ name: 'placement', labelWidth: COLOR_LABEL_WIDTH,
+                    tooltip: 'the class of the fundamental domain: which conjugate of the subgroup colours the points' });
+                uiTree._symPlacementRow = symFolder.contain(colorRows.placement);
+                uiTree.symPermIndex = symFolder.contain(colorRows.placement.contain(sym.permIndex, {
+                    tooltip: 'the class of the fundamental domain, from 0 to the index less one' }));
+                uiTree.symUseOrbit = symFolder.contain(colorRows.placement.contain(sym.useOrbit, {
+                    label: 'orbits', tooltip: 'colour by the orbits of the subgroup instead of its cosets' }));
+            }
             if (pp.coloring && pp.coloring.classColoring) {
                 colorRows.colours = ParamUiRow({ name: 'colours', labelWidth: COLOR_LABEL_WIDTH,
                     tooltip: 'palette: a colour per class; hue shift: the points\' colours turned by the class' });
@@ -1134,6 +1145,7 @@ export function createAttractorPanel(host) {
         colorRows.subgroup?.setVisible(on);
         colorRows.maxIndex?.setVisible(on && colorRows.textShown);
         colorRows.cosets?.setVisible(on && colorRows.textShown);
+        colorRows.placement?.setVisible(on);
         colorRows.colours?.setVisible(on);
         colorRows.status?.setVisible(on);
         if (colorRows.strip) {

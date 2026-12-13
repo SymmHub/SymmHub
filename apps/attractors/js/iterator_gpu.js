@@ -25,6 +25,7 @@ export function IteratorGPU() {
         initialData:        null,
         oldData:            {},
         classValid:         false,   // w of the points holds their class (colour on, after a fold)
+        scratch:            null,    // by orbits: the points of a step folded for one row of the cells
     };
     let mGL = null;
     let mIterParams = null;
@@ -71,6 +72,8 @@ export function IteratorGPU() {
         if (newWidth !== mGpuConfig.pointDataWidth) {
             disposeDoubleFBO(gl, mGpuConfig.pointsData);
             disposeFBO(gl, mGpuConfig.initialData);
+            disposeFBO(gl, mGpuConfig.scratch);
+            mGpuConfig.scratch = null;
             mGpuConfig.pointsData = createDoubleFBO(gl, newWidth, newWidth, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST);
             mGpuConfig.initialData = createFBO(gl, newWidth, newWidth, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST);
             mGpuConfig.pointDataWidth = newWidth;
@@ -191,7 +194,7 @@ export function IteratorGPU() {
             for (let k = 0; k < startCount; k++) {
                 iterate(pointsData, iterUni, symUni, coloringUni);
             }
-            appendPointsToHistogram(histogram, pointsData, accumulate, accUni, indexBuffer, batchSize);
+            appendPointsToHistogram(histogram, pointsData, accumulate, accUni, indexBuffer, batchSize, symUni);
             dirty = true;
         }
 
@@ -204,7 +207,7 @@ export function IteratorGPU() {
                 break;
             }
             iterate(pointsData, iterUni, symUni, coloringUni);
-            appendPointsToHistogram(histogram, pointsData, accumulate, accUni, indexBuffer, batchSize);
+            appendPointsToHistogram(histogram, pointsData, accumulate, accUni, indexBuffer, batchSize, symUni);
             iterations.batchCount++;
             batchesDone++;
             dirty = true;
@@ -245,11 +248,13 @@ export function IteratorGPU() {
         pointsData.swap();
 
         if (colorSym) {
-            // colour on folds, whatever the fold switch says, and writes the class in w
+            // colour on folds, whatever the fold switch says, and writes the class in w (from
+            // F's class 0: the placement is in the subgroup's cosets). The points before the
+            // fold stay in pointsData.write, for the rows of the orbits (appendPointsToHistogram)
             const classProg = AttPrograms.getProgram(gl, 'symmetrizationClass');
             classProg.bind();
             classProg.setUniforms(symUni);
-            classProg.setUniforms({ uPointsData: pointsData.read });
+            classProg.setUniforms({ uPointsData: pointsData.read, uClassStart: 0, uCellBase: 0 });
             classProg.blit(pointsData.write);
             pointsData.swap();
             mGpuConfig.classValid = true;
@@ -263,30 +268,65 @@ export function IteratorGPU() {
         }
     }
 
-    function appendPointsToHistogram(histogram, pointsData, accumulate, accUni, indexBuffer, batchSize) {
+    function appendPointsToHistogram(histogram, pointsData, accumulate, accUni, indexBuffer, batchSize, symUni) {
         if (DEBUG) console.log(`${MYNAME}.appendPointsToHistogram()`);
         const gl = mGL;
-        gl.viewport(0, 0, histogram.width, histogram.height);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, histogram.write.fbo);
-
+        // the points of the step, counted once (by orbits each is drawn once a row)
         if (accumulate) {
-            gl.enable(gl.BLEND);
-            gl.blendFunc(gl.ONE, gl.ONE);
-            gl.blendEquation(gl.FUNC_ADD);
             mGpuConfig.pointsPerIteration += batchSize;
         } else {
-            gl.disable(gl.BLEND);
-            gl.clearColor(0.0, 0.0, 0.0, 0.0);
-            gl.clear(gl.COLOR_BUFFER_BIT);
-            gl.enable(gl.BLEND);
-            gl.blendFunc(gl.ONE, gl.ONE);
-            gl.blendEquation(gl.FUNC_ADD);
             mGpuConfig.pointsPerIteration = batchSize;
         }
 
+        const colorSym = (mIterParams.colorSym && mIterParams.group) ? mIterParams.colorSym : null;
+        if (colorSym && colorSym.orbits) {
+            // by orbits (plan 17): the points before the fold (pointsData.write after a step,
+            // the points themselves before any) folded again for each row r of the n x n cells,
+            // the walk from τ(r), and drawn into that row; the fold is the step's own
+            const n = colorSym.n;
+            const src = mGpuConfig.classValid ? pointsData.write : pointsData.read;
+            const scratch = ensureScratch(gl, pointsData.width, pointsData.height);
+            const classProg = AttPrograms.getProgram(gl, 'symmetrizationClass');
+            for (let r = 0; r < n; r++) {
+                gl.disable(gl.BLEND);
+                gl.viewport(0, 0, pointsData.width, pointsData.height);
+                classProg.bind();
+                classProg.setUniforms(symUni);
+                classProg.setUniforms({ uPointsData: src, uClassStart: colorSym.swap[r], uCellBase: r * n });
+                classProg.blit(scratch);
+                drawPoints(histogram, scratch, accUni, indexBuffer, batchSize, !accumulate && r === 0);
+            }
+        } else {
+            drawPoints(histogram, pointsData.read, accUni, indexBuffer, batchSize, !accumulate);
+        }
+
+        // the crown knows one cell only (with the cells of the classes: phase E of the plan)
+        if (mIterParams.symmetry.useCrown && mIterParams.group && (accUni.uLayerCount | 0) <= 1) {
+            appendCrownPoints(histogram, pointsData, accUni, indexBuffer, batchSize);
+        }
+
+        gl.bindBuffer(gl.ARRAY_BUFFER, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+
+    // the points (an FBO of the points' size) drawn into the histogram's cells, added;
+    // clear: the histogram cleared first
+    function drawPoints(histogram, points, accUni, indexBuffer, batchSize, clear) {
+        const gl = mGL;
+        gl.viewport(0, 0, histogram.width, histogram.height);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, histogram.write.fbo);
+        if (clear) {
+            gl.disable(gl.BLEND);
+            gl.clearColor(0.0, 0.0, 0.0, 0.0);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+        }
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE);
+        gl.blendEquation(gl.FUNC_ADD);
+
         const accProg = AttPrograms.getProgram(gl, 'accumulator');
         accProg.bind();
-        accProg.setUniforms({ uPointsData: pointsData.read, uHistogram: histogram.read });
+        accProg.setUniforms({ uPointsData: points, uHistogram: histogram.read });
         accProg.setUniforms(accUni);
 
         if (mGpuConfig.accLoc < 0) {
@@ -297,14 +337,15 @@ export function IteratorGPU() {
         gl.vertexAttribPointer(mGpuConfig.accLoc, 4, gl.UNSIGNED_SHORT, false, 0, 0);
 
         gl.drawArrays(gl.POINTS, 0, batchSize);
+    }
 
-        // the crown knows one cell only (with the cells of the classes: phase E of the plan)
-        if (mIterParams.symmetry.useCrown && mIterParams.group && (accUni.uLayerCount | 0) <= 1) {
-            appendCrownPoints(histogram, pointsData, accUni, indexBuffer, batchSize);
-        }
-
-        gl.bindBuffer(gl.ARRAY_BUFFER, null);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    // the scratch points of the orbits' rows, of the points' size
+    function ensureScratch(gl, w, h) {
+        const s = mGpuConfig.scratch;
+        if (s && s.width === w && s.height === h) return s;
+        disposeFBO(gl, s);
+        mGpuConfig.scratch = createFBO(gl, w, h, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST);
+        return mGpuConfig.scratch;
     }
 
     function appendCrownPoints(histogram, pointsData, accUni, indexBuffer, batchSize) {

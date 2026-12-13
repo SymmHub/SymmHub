@@ -17,13 +17,18 @@ uniform sampler2D uSubData;     // the domain of H (SubgroupDomain.packSubgroupD
 `;
 
 //  the fold into F by G as symmetrization_frag does it (the same sides in the same order,
-//  no fast fold: SymChaos packs none), the class from 0, written in w
+//  no fast fold: SymChaos packs none), the class from uClassStart, written in w plus
+//  uCellBase. The fold of the points: from 0, base 0, w is the class. By orbits (plan 17)
+//  the same fold of the points before it, row r of the n x n cells: from τ(r), base r n,
+//  w is the cell of the hit in that row
 export const symmetrization_class_frag =
 /*glsl*/`
 uniform sampler2D uPointsData;
 uniform vec2 uTransScale;
 uniform vec2 uTransCenter;
 uniform int uMaxIter;
+uniform int uClassStart;   // the class the walk starts from (0: F's own)
+uniform int uCellBase;     // added to the class in w (by orbits: the row's first cell)
 
 out vec4 outPnt;
 
@@ -34,12 +39,12 @@ void main(){
     // the point in the group's coordinates
     vec3 p = vec3(cMul(uTransScale, p0.xy) + uTransCenter, 0.);
     float scale = 1.;
-    int cls = 0;
+    int cls = uClassStart;
     int inDomain = 0;
     subFoldSteps(p, scale, cls, inDomain, uMaxIter);
 
     // back into the attractor's coordinates
-    outPnt = vec4(cDiv(p.xy - uTransCenter, uTransScale), p0.z, float(cls));
+    outPnt = vec4(cDiv(p.xy - uTransCenter, uTransScale), p0.z, float(uCellBase + cls));
 }
 `;
 

@@ -25,6 +25,7 @@ uniform bool uUsePointsAA;     // whether to render antialised points
 // colour symmetry (AttractorColorSym.layerGrid): the histogram holds a cell of the pattern box
 // for each class of the points; one cell is the plain histogram
 uniform int  uLayerCount;      // the cells
+uniform int  uLayerSum;        // the first cells, whose sum is the plain histogram (by orbits a row)
 uniform int  uLayerCols;       // the columns of their grid
 uniform vec2 uLayerCell;       // a cell's size in texels
 uniform vec2 uLayerPitch;      // from a cell to the next, texels (the cell and the gutter)
@@ -66,10 +67,10 @@ void main () {
         // the class the fold wrote in w (a point not folded yet is of class 0)
         int cls = int(pntData.w);
         if(cls < 0 || cls >= uLayerCount) cls = 0;
-        // the cap is on the sum of the cells at the texel
+        // the cap is on the plain histogram at the texel, the sum of its cells
         iPntHist = min(ivec2(pntHist*uLayerCell), ivec2(uLayerCell) - 1);
         hits = 0.;
-        for(int c = 0; c < uLayerCount; c++){
+        for(int c = 0; c < uLayerSum; c++){
             hits += texelFetch(uHistogram, layerOrigin(c) + iPntHist, 0).x;
         }
         // the hit at its place in the cell of its class
