@@ -53,6 +53,7 @@ import {
     COLOR_RULE_OFF,
     COLOR_RULES,
     MAX_LAYERS,
+    COLOR_MAX_LAST_FOLDS,
     COLOR_SYMMETRY_DEFAULTS,
     COLOR_COLORING_DEFAULTS,
     colorRuleOf,
@@ -315,6 +316,8 @@ function IteratedAttractor() {
             // the orbits of the subgroup instead of its cosets
             permIndex:      COLOR_SYMMETRY_DEFAULTS.permIndex,
             useOrbit:       COLOR_SYMMETRY_DEFAULTS.useOrbit,
+            // the folds the rule 'last fold' looks back (plan 18): 1, the last one
+            lastFolds:      COLOR_SYMMETRY_DEFAULTS.lastFolds,
         },
         state: {
             histogram:         null,
@@ -346,8 +349,8 @@ function IteratedAttractor() {
     const mColorStatus = { status: COLOR_RULE_OFF };
     // its state of the last restart (null: the plain fold): the class table of the cells
     let mColorState = null;
-    // what the panel was told of it last: the status and the count of the classes
-    const mColorShown = { status: COLOR_RULE_OFF, n: 0 };
+    // what the panel was told of it last: the status, the count of the classes, the rule
+    const mColorShown = { status: COLOR_RULE_OFF, n: 0, rule: COLOR_RULE_OFF };
     // the renderer's table of subgroups (setGroupTables) and the chooser of the subgroup
     let mGroupTables = null;
     let mChooser = null;
@@ -1197,14 +1200,16 @@ function IteratedAttractor() {
     // ── the colours of the classes, for the panel's swatches ─────────────────
 
     /**
-     * what the panel shows of the colour symmetry: is it on, the classes of the last restart
-     * (0: none drawn), the colouring, and their swatches [{color, marked}]
+     * what the panel shows of the colour symmetry: is it on, the rule, the classes of the last
+     * restart (0: none drawn), the colouring, and their swatches [{color, marked}]
      */
     function getColorClasses() {
         const { symmetry, coloring } = mConfig;
         const n = mColorState ? mColorState.n : 0;
+        const rule = colorRuleOf(symmetry);
         return {
-            on:       colorRuleOf(symmetry) !== COLOR_RULE_OFF,
+            on:       rule !== COLOR_RULE_OFF,
+            rule,
             n,
             coloring: DENSITY_COLORINGS.includes(coloring.classColoring) ? coloring.classColoring : DENSITY_COLORING_PALETTE,
             items:    classColorItems(coloring.classColors, n),
@@ -1882,6 +1887,8 @@ function IteratedAttractor() {
                 // orbits of the subgroup instead of its cosets
                 permIndex:      ParamInt({  obj: cfg, key: 'permIndex', name: 'placement', min: 0, max: MAX_LAYERS - 1, onChange: onColorParam }),
                 useOrbit:       ParamBool({ obj: cfg, key: 'useOrbit',  name: 'orbits',    onChange: onColorParam }),
+                // the rule 'last fold': the class of a hit walked by its last k folds (plan 18)
+                lastFolds:      ParamInt({  obj: cfg, key: 'lastFolds', name: 'last folds', min: 1, max: COLOR_MAX_LAST_FOLDS, onChange: onColorParam }),
                 colorStatus:    ParamString({ obj: mColorStatus, key: 'status', name: 'status', readOnly: true, serializable: false }),
             },
         });
@@ -1901,10 +1908,13 @@ function IteratedAttractor() {
             placement.setMax(index - 1);
             placement.updateDisplay();
         }
+        // the panel hears of a new status, number of classes or rule (its rows follow the rule)
         const n = mColorState ? mColorState.n : 0;
-        if (mColorShown.status !== mColorStatus.status || mColorShown.n !== n) {
+        const rule = colorRuleOf(cfg);
+        if (mColorShown.status !== mColorStatus.status || mColorShown.n !== n || mColorShown.rule !== rule) {
             mColorShown.status = mColorStatus.status;
             mColorShown.n = n;
+            mColorShown.rule = rule;
             notifyUI({ reason: 'colorSym' });
         }
     }

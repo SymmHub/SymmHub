@@ -26,6 +26,8 @@ export function IteratorGPU() {
         oldData:            {},
         classValid:         false,   // w of the points holds their class (colour on, after a fold)
         scratch:            null,    // by orbits: the points of a step folded for one row of the cells
+        counters:           null,    // the last k folds: k classes a point (RGBA32UI pair), for k > 1
+        step:               0,       // the steps since the restart (the counter a step starts)
     };
     let mGL = null;
     let mIterParams = null;
@@ -126,6 +128,67 @@ export function IteratorGPU() {
         copyProg.blit(pointsData.write);
         pointsData.swap();
         mGpuConfig.classValid = false;
+        resetCounters(gl, pointsData);
+    }
+
+    // ── the last k folds (AttractorColorSym.js, plan 18) ────────────────────────
+
+    /** k, the folds the class of a hit walks: 1 is the last fold, and no counters */
+    function lastFolds() {
+        const cs = (mIterParams.colorSym && mIterParams.group) ? mIterParams.colorSym : null;
+        return (cs && cs.lastFolds > 1) ? cs.lastFolds : 1;
+    }
+
+    // one texture of the counters, 5 bits a class, 6 to a component (shaders/last_folds); not
+    // createFBO's, which clears its buffer with clear(), wrong for an integer one
+    function createCountersTarget(gl, w, h) {
+        const texture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, w, h, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, null);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        const fbo = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        return { texture, fbo, width: w, height: h };
+    }
+
+    // the pair of the counters, of the points' size (a new pair: every counter 0)
+    function ensureCounters(gl, w, h) {
+        const c = mGpuConfig.counters;
+        if (c && c.width === w && c.height === h) return c;
+        disposeDoubleFBO(gl, c);
+        let read = createCountersTarget(gl, w, h);
+        let write = createCountersTarget(gl, w, h);
+        mGpuConfig.counters = {
+            width: w,
+            height: h,
+            get read() { return read; },
+            get write() { return write; },
+            swap() { const t = read; read = write; write = t; },
+        };
+        return mGpuConfig.counters;
+    }
+
+    // at a restart: every counter from F (class 0), the steps from 0; no counters for k = 1
+    function resetCounters(gl, pointsData) {
+        mGpuConfig.step = 0;
+        if (lastFolds() > 1) {
+            const c = ensureCounters(gl, pointsData.width, pointsData.height);
+            const zero = new Uint32Array(4);
+            for (const t of [c.read, c.write]) {
+                gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
+                gl.clearBufferuiv(gl.COLOR, 0, zero);
+            }
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        } else if (mGpuConfig.counters) {
+            disposeDoubleFBO(gl, mGpuConfig.counters);
+            mGpuConfig.counters = null;
+        }
     }
 
     function syncHistogramBuffers(histogram) {
@@ -251,12 +314,35 @@ export function IteratorGPU() {
             // colour on folds, whatever the fold switch says, and writes the class in w (from
             // F's class 0: the placement is in the subgroup's cosets). The points before the
             // fold stay in pointsData.write, for the rows of the orbits (appendPointsToHistogram)
-            const classProg = AttPrograms.getProgram(gl, 'symmetrizationClass');
-            classProg.bind();
-            classProg.setUniforms(symUni);
-            classProg.setUniforms({ uPointsData: pointsData.read, uClassStart: 0, uCellBase: 0 });
-            classProg.blit(pointsData.write);
+            const k = lastFolds();
+            if (k > 1) {
+                // the last k folds: the step's fold walks the counters of the points (the
+                // counter t mod k starts from F), and the points take the class of the
+                // counter (t+1) mod k, which has walked the folds of the last k steps
+                const t = mGpuConfig.step;
+                const counters = ensureCounters(gl, pointsData.width, pointsData.height);
+                const cntProg = AttPrograms.getProgram(gl, 'foldCounters');
+                cntProg.bind();
+                cntProg.setUniforms(symUni);
+                cntProg.setUniforms({ uPointsData: pointsData.read, uCounters: counters.read,
+                                      uCounterCount: k, uResetSlot: t % k });
+                cntProg.blit(counters.write);
+                counters.swap();
+                const classProg = AttPrograms.getProgram(gl, 'symmetrizationClassK');
+                classProg.bind();
+                classProg.setUniforms(symUni);
+                classProg.setUniforms({ uPointsData: pointsData.read, uClassStart: 0, uCellBase: 0,
+                                        uCounters: counters.read, uReadSlot: (t + 1) % k });
+                classProg.blit(pointsData.write);
+            } else {
+                const classProg = AttPrograms.getProgram(gl, 'symmetrizationClass');
+                classProg.bind();
+                classProg.setUniforms(symUni);
+                classProg.setUniforms({ uPointsData: pointsData.read, uClassStart: 0, uCellBase: 0 });
+                classProg.blit(pointsData.write);
+            }
             pointsData.swap();
+            mGpuConfig.step++;
             mGpuConfig.classValid = true;
         } else if (mIterParams.symmetry.enabled) {
             const symProg = AttPrograms.getProgram(gl, 'symmetrization');
