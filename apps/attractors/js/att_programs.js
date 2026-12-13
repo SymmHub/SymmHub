@@ -43,6 +43,9 @@ const symmetrizationFrag    = {obj:AttShaders, id:'symmetrization_frag' };
 const symClassPre           = {obj:AttShaders, id:'symmetrization_class_pre' };
 const symClassFrag          = {obj:AttShaders, id:'symmetrization_class_frag' };
 const subgroupCellFrag      = {obj:AttShaders, id:'subgroup_cell_frag' };
+const lastFoldsCommon       = {obj:AttShaders, id:'last_folds_common' };
+const foldCountersPre       = {obj:AttShaders, id:'fold_counters_pre' };
+const foldCountersFrag      = {obj:AttShaders, id:'fold_counters_frag' };
 const coloring_hue          = {obj:AttShaders, id:'coloring_hue' };
 
 
@@ -138,6 +141,23 @@ const subgroupCell = {
     fs: {frags:[isplaneFrag, inversiveSamplerFrag, complexFrag, symClassPre, subgroupFoldFrag, subgroupCellFrag]},
 }
 
+// the last k folds (shaders/last_folds.glsl.mjs): the counters of the points walked by the
+// step's fold (the library's subFoldSteps calls countersCross at every side it crosses), and
+// the fold of the points writing the class of the counter which has walked the last k folds
+const foldCounters = {
+    name: 'foldCounters',
+    defines: '#define NO_PLAIN_FOLD 1\n#define SUB_FOLD_CROSSED(side) countersCross(side)\n',
+    vs: {frags:[symmetrizationVert]},
+    fs: {frags:[isplaneFrag, inversiveSamplerFrag, complexFrag, symClassPre, lastFoldsCommon, foldCountersPre, subgroupFoldFrag, foldCountersFrag]},
+}
+
+const symmetrizationClassK = {
+    name: 'symmetrizationClassK',
+    defines: '#define NO_PLAIN_FOLD 1\n#define CLASS_FROM_COUNTERS 1\n',
+    vs: {frags:[symmetrizationVert]},
+    fs: {frags:[isplaneFrag, inversiveSamplerFrag, complexFrag, symClassPre, lastFoldsCommon, subgroupFoldFrag, symClassFrag]},
+}
+
 
 export const AttPrograms = programBuilder({
     accumulator_crown,
@@ -154,5 +174,7 @@ export const AttPrograms = programBuilder({
     symmetrization,
     symmetrizationClass,
     subgroupCell,
+    foldCounters,
+    symmetrizationClassK,
 }, false);
 

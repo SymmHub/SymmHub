@@ -17,8 +17,9 @@
 //        orbit symmetry, animation (closed by default, debug buttons omitted)
 //      - orbit symmetry ends with the colour symmetry (docs/symchaos_color_symmetry_plan.md
 //        5.6): colour [rule]; subgroup [index] [name] [menu: the max index and the cosets
-//        as text]; colours [palette | hue shift] and the swatches of the classes; the
-//        status. The rows after the rule show while colour is on.
+//        as text]; placement [s] [orbits]; last folds [k] (with the rule 'last fold');
+//        colours [palette | hue shift] and the swatches of the classes; the status. The
+//        rows after the rule show while colour is on.
 //
 
 import {
@@ -35,6 +36,7 @@ import {
     QUALITY_PRESETS,
     isAutoPerfMode,
     isCpuOnlyAutoMode,
+    COLOR_RULE_LAST_FOLD,
 } from './modules.js';
 
 const STYLE_ID = 'symchaos-attractor-panel-style';
@@ -897,6 +899,14 @@ export function createAttractorPanel(host) {
                 uiTree.symUseOrbit = symFolder.contain(colorRows.placement.contain(sym.useOrbit, {
                     label: 'orbits', tooltip: 'colour by the orbits of the subgroup instead of its cosets' }));
             }
+            // the rule 'last fold' looks back k folds (plan 18): shown with that rule
+            if (sym.lastFolds) {
+                colorRows.lastFolds = ParamUiRow({ name: 'last folds', labelWidth: COLOR_LABEL_WIDTH,
+                    tooltip: 'the colour of a hit: the class its last k folds walk from the fundamental domain (1: the last fold only; by cosets)' });
+                uiTree._symLastFoldsRow = symFolder.contain(colorRows.lastFolds);
+                uiTree.symLastFolds = symFolder.contain(colorRows.lastFolds.contain(sym.lastFolds, {
+                    tooltip: 'how many folds back the colour of a hit looks: the more, the greyer' }));
+            }
             if (pp.coloring && pp.coloring.classColoring) {
                 colorRows.colours = ParamUiRow({ name: 'colours', labelWidth: COLOR_LABEL_WIDTH,
                     tooltip: 'palette: a colour per class; hue shift: the points\' colours turned by the class' });
@@ -1137,8 +1147,8 @@ export function createAttractorPanel(host) {
     }
 
     // the rows of the colour symmetry: those after the rule while colour is on, the max
-    // index and the cosets when the subgroup's menu shows them, the swatches with a palette
-    // of more than one class
+    // index and the cosets when the subgroup's menu shows them, the last folds with the rule
+    // 'last fold', the swatches with a palette of more than one class
     function syncColorRows() {
         const info = pattern && pattern.getColorClasses ? pattern.getColorClasses() : null;
         const on = !!(info && info.on);
@@ -1146,6 +1156,7 @@ export function createAttractorPanel(host) {
         colorRows.maxIndex?.setVisible(on && colorRows.textShown);
         colorRows.cosets?.setVisible(on && colorRows.textShown);
         colorRows.placement?.setVisible(on);
+        colorRows.lastFolds?.setVisible(on && info.rule === COLOR_RULE_LAST_FOLD);
         colorRows.colours?.setVisible(on);
         colorRows.status?.setVisible(on);
         if (colorRows.strip) {

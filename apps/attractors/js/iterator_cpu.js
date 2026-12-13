@@ -37,6 +37,9 @@ function computePointColorValue(coloringTypeIdx, x0, y0, x1, y1) {
  *     classes          Uint8Array, the class of each point (with colour on)
  *     perms            Uint8Array, n a point: the class the fold walks to from each class
  *                      (by orbits, plan 17: the rows of the cells), or null
+ *     counters         Uint8Array, k a point: the classes the last folds walked (the last
+ *                      k folds, plan 18, colorSym.lastFolds = k > 1), or null
+ *     step             the steps since the restart, t (the counters' slots)
  *     activeLen        the numbers of array to step (default all)
  *     plan             the fold plan (default buildFastFoldPlan(group))
  *   }
@@ -45,7 +48,9 @@ function computePointColorValue(coloringTypeIdx, x0, y0, x1, y1) {
  * the tile of the subgroup the point came from (fastFoldPoint with the class table), and w and
  * classes hold it; without colour w is the point's number. With the rule 'subgroup domain' a
  * point of class c is first moved into the c-th tile of the subgroup's domain, z = T_c(x),
- * and the map applies to z. Returns the mean colour value.
+ * and the map applies to z. With the last k folds the counter t mod k starts from F (class
+ * 0), every counter walks the fold, and the class is the counter (t+1) mod k, which has
+ * walked the folds of the last k steps (the GPU's foldCounters). Returns the mean colour value.
  */
 export function iterateCpuBatch(arg) {
     const { attractor, group, symmetry, bufTrans, coloringTypeIdx, array } = arg;
@@ -61,6 +66,12 @@ export function iterateCpuBatch(arg) {
     // by orbits the fold carries the permutation of the classes too: perm[c], the walk from c
     const perms = (cs && cs.orbits && cs.sidePerms && arg.perms) ? arg.perms : null;
     const permN = perms ? cs.n : 0;
+    // the last k folds: the walk of the fold moves the k counters of a point
+    const counters = (cs && !perms && cs.lastFolds > 1 && cs.sidePerms && arg.counters) ? arg.counters : null;
+    const lastFolds = counters ? cs.lastFolds : 0;
+    const step = Number.isFinite(arg.step) ? Math.max(0, Math.floor(arg.step)) : 0;
+    const resetSlot = counters ? step % lastFolds : 0;
+    const readSlot = counters ? (step + 1) % lastFolds : 0;
 
     // Hoist symmetry fold plan & complex affine coefficients outside the hot per-point loop
     const doFold = !!((symmetry.enabled || cs) && group);
@@ -83,7 +94,7 @@ export function iterateCpuBatch(arg) {
         if (cs) {
             // the fold with the class: fastFoldPoint folds with or without a fast plan
             foldOpt = { plan: foldPlan, subNext: cs.next, maxResidualSteps: maxIter };
-            if (perms) {
+            if (perms || counters) {
                 foldOpt.sidePerms = cs.sidePerms;
                 foldOpt.useOrbit  = true;
             }
@@ -122,6 +133,12 @@ export function iterateCpuBatch(arg) {
                 folded = res.p;
                 cls = res.cls;
                 if (perms && res.perm) perms.set(res.perm, (i >> 2) * permN);
+                if (counters && res.perm) {
+                    const o = (i >> 2) * lastFolds;
+                    counters[o + resetSlot] = 0;
+                    for (let j = 0; j < lastFolds; j++) counters[o + j] = res.perm[counters[o + j]];
+                    cls = counters[o + readSlot];
+                }
             } else if (useFastFold) {
                 folded = fastFoldPoint(group, pb, foldOpt).p;
             } else {
@@ -162,6 +179,8 @@ export function IteratorCPU() {
         float32Array:       null,
         classArray:         null,    // the class of each point, with colour on (AttractorColorSym.js)
         permArray:          null,    // by orbits: n classes a point, the walk from each class
+        counterArray:       null,    // the last k folds: k classes a point, for k > 1
+        step:               0,       // the steps since the restart (the counter a step starts)
         posBuffer:          null,
         posLoc:             null,
         pointsPerIteration: 0,
@@ -220,6 +239,19 @@ export function IteratorCPU() {
         } else {
             mCpuConfig.permArray = null;
         }
+        // the last k folds: every counter from F (class 0), the steps from 0
+        const k = (cs && iterParams.group && cs.lastFolds > 1) ? cs.lastFolds : 0;
+        if (k) {
+            const size = mCpuConfig.classArray.length * k;
+            if (!mCpuConfig.counterArray || mCpuConfig.counterArray.length !== size) {
+                mCpuConfig.counterArray = new Uint8Array(size);
+            } else {
+                mCpuConfig.counterArray.fill(0);
+            }
+        } else {
+            mCpuConfig.counterArray = null;
+        }
+        mCpuConfig.step = 0;
         mCpuConfig.needRestart = true;
     }
 
@@ -234,8 +266,11 @@ export function IteratorCPU() {
             array,
             classes:   mCpuConfig.classArray,
             perms:     mCpuConfig.permArray,
+            counters:  mCpuConfig.counterArray,
+            step:      mCpuConfig.step,
             activeLen,
         });
+        mCpuConfig.step++;
     }
 
     function syncHistogramBuffers(histogram) {

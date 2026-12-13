@@ -59,6 +59,12 @@ import {
 } from './symmetrization_class.glsl.mjs';
 
 import {
+    last_folds_common,
+    fold_counters_pre,
+    fold_counters_frag,
+} from './last_folds.glsl.mjs';
+
+import {
     colorize_frag,
 } from './colorize.glsl.mjs';
 
@@ -93,5 +99,8 @@ export const Shaders = {
     symmetrization_class_pre,
     symmetrization_class_frag,
     subgroup_cell_frag,
+    last_folds_common,
+    fold_counters_pre,
+    fold_counters_frag,
     coloring_hue,
 };

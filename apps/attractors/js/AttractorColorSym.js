@@ -46,6 +46,14 @@
   n x n grid of cells: the walk from τ(r)), and colour c reads, at a pixel of class d, the
   cell (c, d). Both colourings have the lightness of the plain picture; where the image of
   F stays in F they are SymPix's (colour s·w^-1 by cosets, s·w by orbits, on the tile w).
+
+  The last k folds (plan section 18), symmetry.lastFolds, the rule 'last fold' by cosets: a
+  hit takes the class of the walk of its last k folds instead of its last one. Each point
+  keeps k counters, classes the folds walk: at step t the counter t mod k starts from F
+  (class 0), every counter walks the step's fold, and the hit takes the counter (t+1) mod k,
+  which has walked the folds of the steps t-k+1 to t (since the restart, the first k-1
+  steps). k = 1 is the last fold. The picture is as perfect for any k (its fold of the
+  pixels); the larger k, the greyer. By orbits keeps one fold (it would need n x k counters).
 */
 import {
     DataPacking,
@@ -68,6 +76,9 @@ export const COLOR_RULES = [COLOR_RULE_OFF, COLOR_RULE_LAST_FOLD, COLOR_RULE_SUB
 export const MAX_LAYERS = 24;
 /** how far the chooser lists the subgroups at first (decision D3) */
 export const COLOR_MAX_INDEX = 12;
+/** the most folds the rule 'last fold' looks back (symmetry.lastFolds: a counter of 5 bits
+ *  each, 24 fit the GPU's uvec4 of a point; past 10 the colours are nearly grey) */
+export const COLOR_MAX_LAST_FOLDS = 16;
 /** texels between two cells: a point of size 20, anti-aliased, reaches 11 texels out of its cell */
 export const LAYER_GUTTER = 24;
 /** bytes of the histogram's pair of textures when it has more than one cell (decision D3) */
@@ -160,7 +171,13 @@ export function colorRuleOf(cfg) {
 
 /** the colour keys of the symmetry and of the coloring, as a document without them has them */
 export const COLOR_SYMMETRY_DEFAULTS = Object.freeze({ colorRule: COLOR_RULE_OFF, maxIndex: COLOR_MAX_INDEX, cosets: '',
-                                                      permIndex: 0, useOrbit: false });
+                                                      permIndex: 0, useOrbit: false, lastFolds: 1 });
+
+/** the folds the rule 'last fold' looks back, of a symmetry config: 1 to COLOR_MAX_LAST_FOLDS */
+export function lastFoldsOf(cfg) {
+    const k = Math.floor(Number(cfg && cfg.lastFolds) || 1);
+    return Math.min(COLOR_MAX_LAST_FOLDS, Math.max(1, k));
+}
 
 // ── the placement (plan 17) ─────────────────────────────────────────────────────
 
@@ -283,15 +300,17 @@ export function withClassColor(classColors, c, hex) {
  *   update(cfg, group, opt)
  *                        the state the iterators use, null for the plain fold:
  *                          { rule, moveToCell, n, m, next, cells, sampler, grid,
- *                            placement, swap, orbits, sidePerms }
+ *                            placement, swap, orbits, lastFolds, sidePerms }
  *                        next[c][s]: the class across side s of a tile of class c;
  *                        cells[c]: T_c as an ITransform (F -> the c-th tile of H's domain),
  *                        both of the subgroup at the placement (placedCosets);
  *                        grid: layerGrid() of the histogram for opt = { width (the buffer's),
  *                        maxTextureSize, memoryLimit, maxLayers (default MAX_LAYERS) }: n
  *                        cells, n x n by orbits; placement: s; swap: τ (placementSwap);
- *                        orbits: by orbits; sidePerms[i][c] = next[c][i], by orbits (the
- *                        CPU iterator walks from every class with them)
+ *                        orbits: by orbits; lastFolds: k, the folds the class of a hit
+ *                        walks (the rule 'last fold' by cosets, else 1); sidePerms[i][c] =
+ *                        next[c][i], by orbits and for k > 1 (the CPU iterator walks from
+ *                        every class with them)
  *   status()             a line saying what is on, or why it is not
  */
 export function createAttractorColorSym() {
@@ -380,9 +399,14 @@ export function createAttractorColorSym() {
             mStatus = `no layers: ${(e && e.message) ? e.message : e}`;
             return null;
         }
+        // the last k folds: the rule 'last fold' by cosets (by orbits one fold)
+        const wanted = rule === COLOR_RULE_LAST_FOLD ? lastFoldsOf(cfg) : 1;
+        const lastFolds = orbits ? 1 : wanted;
         mStatus = `index ${n}` + (s ? `, placement ${s}` : '') + (orbits ? ', by orbits' : '')
+                + (lastFolds > 1 ? `, last ${lastFolds} folds` : (wanted > 1 ? ' (the last fold only)' : ''))
                 + (mDomain.isConvex ? '' : ', its domain not convex') + `, ${layerGridText(grid)}`;
-        if (orbits && !mSidePerms) mSidePerms = mNext[0].map((_, i) => mNext.map(row => row[i]));
+        const walks = orbits || lastFolds > 1;
+        if (walks && !mSidePerms) mSidePerms = mNext[0].map((_, i) => mNext.map(row => row[i]));
         return {
             rule,
             moveToCell: rule === COLOR_RULE_SUBGROUP_DOMAIN,
@@ -395,7 +419,8 @@ export function createAttractorColorSym() {
             placement: s,
             swap:      placementSwap(n, s),
             orbits,
-            sidePerms: orbits ? mSidePerms : null,
+            lastFolds,
+            sidePerms: walks ? mSidePerms : null,
         };
     }
 
