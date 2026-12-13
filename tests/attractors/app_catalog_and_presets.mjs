@@ -1,8 +1,8 @@
 /*
   tests/attractors/app_catalog_and_presets.mjs — Verification for SymChaos:
-    1. APP_CATALOG integrity for attractors (index, thumb, all 5 pages & thumbPages)
+    1. APP_CATALOG integrity for attractors (index, thumb, all 6 pages & thumbPages)
     2. Portal & HTML metadata integrity (boot loader, viewport, no stale typos)
-    3. All 100 published presets across all 5 manifests: JSON parse, companion PNG,
+    3. All 110 published presets across all 6 manifests: JSON parse, companion PNG,
        and SymRendererUpgradeData + AttractorUpgradeData migration checks
     4. Shared bootstrap (attractorsUI, attractorsUIOptions) across all 5 UI modes
     5. Pruned shader directory & AttPrograms integrity
@@ -67,7 +67,7 @@ const {
     assert.ok(app, 'APP_CATALOG must include attractors (SymChaos)');
     assert.equal(existsSync(join(ROOT, app.index)), true, `index missing: ${app.index}`);
     assert.equal(existsSync(join(ROOT, app.thumb)), true, `thumb missing: ${app.thumb}`);
-    assert.equal(app.variants.length, 5, 'expected 5 SymChaos symmetry variants');
+    assert.equal(app.variants.length, 6, 'expected 6 SymChaos symmetry variants');
 
     for (const v of app.variants) {
         assert.equal(existsSync(join(ROOT, v.page)), true, `page missing: ${v.page}`);
@@ -107,7 +107,7 @@ const {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-//  3. All 100 Published Presets Across All 5 Manifests
+//  3. All 110 Published Presets Across All 6 Manifests
 // ═════════════════════════════════════════════════════════════════════════════
 {
     const manifests = [
@@ -116,6 +116,7 @@ const {
         { js: 'apps/attractors/js/presets_frieze.js',    dir: 'apps/attractors/presets/frieze' },
         { js: 'apps/attractors/js/presets_spherical.js', dir: 'apps/attractors/presets/spherical' },
         { js: 'apps/attractors/js/presets_klm.js',       dir: 'apps/attractors/presets/klm' },
+        { js: 'apps/attractors/js/presets_color.js',     dir: 'apps/attractors/presets/color' },
     ];
 
     let totalPresets = 0;
@@ -177,7 +178,7 @@ const {
         console.log = origLog;
         console.warn = origWarn;
     }
-    assert.equal(totalPresets, 100, `expected 100 published SymChaos presets, verified ${totalPresets}`);
+    assert.equal(totalPresets, 110, `expected 110 published SymChaos presets, verified ${totalPresets}`);
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -223,4 +224,4 @@ const {
     assert.ok(AttPrograms && typeof AttPrograms.getProgram === 'function');
 }
 
-console.log('app_catalog_and_presets: ALL PASSED (100 presets, 5 variants, 5 UI modes)');
+console.log('app_catalog_and_presets: ALL PASSED (110 presets, 6 variants, 5 UI modes)');

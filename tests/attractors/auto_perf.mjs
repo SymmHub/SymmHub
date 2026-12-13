@@ -376,7 +376,7 @@ const SOFTWARE_ENV = {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-//  5. All 100 Published Presets Quality Invariance (Auto GPU & Auto CPU 64-bit)
+//  5. All 110 Published Presets Quality Invariance (Auto GPU & Auto CPU 64-bit)
 // ═════════════════════════════════════════════════════════════════════════════
 {
     const manifests = [
@@ -385,6 +385,7 @@ const SOFTWARE_ENV = {
         { js: 'apps/attractors/js/presets_frieze.js',    dir: 'apps/attractors/presets/frieze' },
         { js: 'apps/attractors/js/presets_spherical.js', dir: 'apps/attractors/presets/spherical' },
         { js: 'apps/attractors/js/presets_klm.js',       dir: 'apps/attractors/presets/klm' },
+        { js: 'apps/attractors/js/presets_color.js',     dir: 'apps/attractors/presets/color' },
     ];
 
     const caps = probeHardwareCapabilities(null, DISCRETE_GPU_ENV);
@@ -421,7 +422,7 @@ const SOFTWARE_ENV = {
     } finally {
         console.warn = origWarn;
     }
-    assert.equal(checked, 100);
+    assert.equal(checked, 110);
 }
 
-console.log('auto_perf: ALL PASSED (capabilities, AIMD, CPU 64-bit, GPU fallback, 100 presets)');
+console.log('auto_perf: ALL PASSED (capabilities, AIMD, CPU 64-bit, GPU fallback, 110 presets)');
