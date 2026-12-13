@@ -18,8 +18,9 @@
 //      - orbit symmetry ends with the colour symmetry (docs/symchaos_color_symmetry_plan.md
 //        5.6): colour [rule]; subgroup [index] [name] [menu: the max index and the cosets
 //        as text]; placement [s] [orbits]; last folds [k] (with the rule 'last fold');
-//        colours [palette | hue shift] and the swatches of the classes; the status. The
-//        rows after the rule show while colour is on.
+//        colours [palette | hue shift] and the swatches of the classes; inks [off | mix |
+//        print | light] [paper] (the paper with inks on, docs/symchaos_inks_plan.md); the
+//        status. The rows after the rule show while colour is on.
 //
 
 import {
@@ -37,6 +38,7 @@ import {
     isAutoPerfMode,
     isCpuOnlyAutoMode,
     COLOR_RULE_LAST_FOLD,
+    DENSITY_INKS_OFF,
 } from './modules.js';
 
 const STYLE_ID = 'symchaos-attractor-panel-style';
@@ -708,7 +710,7 @@ export function createAttractorPanel(host) {
             if (col.invert) {
                 uiTree.invert = toneFolder.contain(toneModeRow.contain(col.invert, {
                     label:   'invert (dark bg)',
-                    tooltip: 'Invert luminance for dark-background glow rendering',
+                    tooltip: 'Invert luminance for dark-background glow rendering (not with the inks of colour symmetry: their paper is light or dark)',
                 }));
             }
 
@@ -918,15 +920,36 @@ export function createAttractorPanel(host) {
                     getItems: () => pattern.getColorClasses().items,
                     onPick:   (c, hex, final) => pattern.setClassColor(c, hex, final),
                     onReset:  (c) => pattern.setClassColor(c, ''),
-                    menu:     () => [{
-                        label:    'Reset colours',
-                        title:    'every class in its own hue again',
-                        disabled: !pattern.getColorClasses().items.some(it => it.marked),
-                        action:   () => pattern.resetClassColors(),
-                    }],
+                    menu:     () => {
+                        const info = pattern.getColorClasses();
+                        const items = [{
+                            label:    'Reset colours',
+                            title:    'every class in its own hue again',
+                            disabled: !info.items.some(it => it.marked),
+                            action:   () => pattern.resetClassColors(),
+                        }];
+                        if (info.n === 2 && pattern.setInksBlackWhite) items.push({
+                            label:  'Black and white on grey',
+                            title:  'class 0 black and class 1 white, as inks that mix on a grey paper',
+                            action: () => pattern.setInksBlackWhite(),
+                        });
+                        return items;
+                    },
                     menuTooltip: 'the colours of the classes',
                 });
                 uiTree._symStrip = symFolder.contain(colorRows.strip);
+            }
+            // the inks (the picture only): each class paints with its colour on the paper
+            if (pp.coloring && pp.coloring.classInks) {
+                colorRows.inks = ParamUiRow({ name: 'inks', labelWidth: COLOR_LABEL_WIDTH,
+                    tooltip: 'off: the density sets the lightness and the colours tint it; mix: each class paints with its colour as an ink on the paper, inks that meet mix; print: inks that meet darken, as printing inks; light: they add, as lights' });
+                uiTree._symInksRow = symFolder.contain(colorRows.inks);
+                uiTree.symClassInks = symFolder.contain(colorRows.inks.contain(pp.coloring.classInks));
+                if (pp.coloring.paperColor) {
+                    colorRows.paper = colorRows.inks.contain(pp.coloring.paperColor, { width: '6.2em',
+                        tooltip: 'the paper under the inks: opaque paints the plane, transparent lets the background show' });
+                    uiTree.symPaperColor = symFolder.contain(colorRows.paper);
+                }
             }
             if (sym.colorStatus) {
                 colorRows.status = ParamUiRow({ name: 'status', labelWidth: COLOR_LABEL_WIDTH,
@@ -1157,6 +1180,8 @@ export function createAttractorPanel(host) {
         colorRows.placement?.setVisible(on);
         colorRows.lastFolds?.setVisible(on && info.rule === COLOR_RULE_LAST_FOLD);
         colorRows.colours?.setVisible(on);
+        colorRows.inks?.setVisible(on);
+        colorRows.paper?.setVisible(on && info.inks !== DENSITY_INKS_OFF);
         colorRows.status?.setVisible(on);
         if (colorRows.strip) {
             colorRows.strip.setVisible(on && info.coloring === 'palette' && info.n > 1);

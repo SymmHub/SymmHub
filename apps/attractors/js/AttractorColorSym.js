@@ -36,6 +36,12 @@
   the classes are coloring.classColors, one '#rrggbb' or '' (the default hue) per class.
   A document without the colour keys is colour off (withColorDefaults).
 
+  The inks (docs/symchaos_inks_plan.md): coloring.classInks, 'off' (the tone tints the
+  lightness of the density with the colours), 'mix', 'print' or 'light' (each class paints
+  with its colour as an ink on the paper, DensityLayers.js), and coloring.paperColor, the
+  paper, '#rrggbbaa' (transparent white by default: the tone's composition). A document
+  without them has the inks off.
+
   Placement and orbits (plan section 17), SymPix's two parameters of the colouring by a
   subgroup. symmetry.permIndex, the placement s: the class of F is s, the subgroup the
   conjugate H_s, the stabiliser of the coset s. The simulation runs with the cosets
@@ -63,6 +69,8 @@ import {
     cosetTableProblems,
     defaultLayerColors,
     DENSITY_COLORING_PALETTE,
+    DENSITY_INKS,
+    DENSITY_INKS_OFF,
 } from './modules.js';
 
 const MYNAME = 'AttractorColorSym';
@@ -222,7 +230,15 @@ export function placedCosets(cosets, s) {
     const t = placementSwap(n, s);
     return formatCosetWords(perms.map(p => p.map((_, c) => t[p[t[c]]])));
 }
-export const COLOR_COLORING_DEFAULTS = Object.freeze({ classColoring: DENSITY_COLORING_PALETTE, classColors: Object.freeze([]) });
+/** the paper under the inks when a document has none: transparent white */
+export const PAPER_COLOR_DEFAULT = '#ffffff00';
+
+export const COLOR_COLORING_DEFAULTS = Object.freeze({
+    classColoring: DENSITY_COLORING_PALETTE,
+    classColors:   Object.freeze([]),
+    classInks:     DENSITY_INKS_OFF,
+    paperColor:    PAPER_COLOR_DEFAULT,
+});
 
 function fillMissing(values, defaults) {
     const out = (values && typeof values === 'object') ? { ...values } : {};
@@ -265,6 +281,26 @@ export function normalizeClassColors(value) {
         : [];
     while (list.length && !list[list.length - 1]) list.pop();
     return list;
+}
+
+/** the inks of a document: one of DENSITY_INKS, 'off' for anything else */
+export function inksOf(value) {
+    return DENSITY_INKS.includes(value) ? value : DENSITY_INKS_OFF;
+}
+
+const HEX_PAPER = /^#[0-9a-f]{6}([0-9a-f]{2})?$/i;
+
+/** the paper as saved: '#rrggbbaa', lower case ('#rrggbb' is opaque); the default for anything else */
+export function normalizePaperColor(value) {
+    const s = (typeof value === 'string') ? value.trim().toLowerCase() : '';
+    if (!HEX_PAPER.test(s)) return PAPER_COLOR_DEFAULT;
+    return s.length === 7 ? s + 'ff' : s;
+}
+
+/** the paper for the picture (DensityLayers.js): [r, g, b, a] in [0, 1] */
+export function paperColorRGBA(value) {
+    const s = normalizePaperColor(value);
+    return [1, 3, 5, 7].map(i => parseInt(s.slice(i, i + 2), 16) / 255);
 }
 
 /** the swatches of the n classes: [{ color '#rrggbb', marked: set by hand }] */
