@@ -17,6 +17,13 @@
      circle about the grey axis (the shader's hueTurn): the hue shift and the palette agree
   5. the uniforms (densityLayersUniforms, densityToneUniforms) and the shaders' names for them
   6. densityLayersProblem, the pattern data's getDensityLayers, SymChaos's parameter
+  7. the inks (docs/symchaos_inks_plan.md), the shaders' formulas on the CPU (densityInkColor,
+     densityToneColor): black ink on white paper is the tone's picture, white on black its
+     inverted one; the colours and their inks permuted together change nothing; over the
+     paper's own colour any alpha of the paper gives the opaque paper's picture; an ink that
+     covers fully is its swatch; a texel without hits is the paper; where one colour is
+     alone print is mix on white and light is mix on black; light is clamped; the shaders
+     have the formulas
 
   Wallpaper, frieze, spherical groups and the hyperbolic *237, their subgroups of small index
   from the catalogue (sublib).
@@ -39,6 +46,13 @@ import {
     DENSITY_COLORINGS,
     DENSITY_COLORING_PALETTE,
     DENSITY_COLORING_HUE_SHIFT,
+    DENSITY_INKS,
+    DENSITY_PAPER_DEFAULT,
+    densityInksId,
+    densityPaper,
+    densityCoverage,
+    densityToneColor,
+    densityInkColor,
     makePatternData,
     packPerm,
     MAX_COLORS_COUNT,
@@ -247,6 +261,25 @@ console.log(`  1, 2: ${tot.groups} groups, ${tot.subgroups} subgroups, ${tot.poi
     assert.equal(own.uLayerHueShift, true);
     assert.deepEqual(Array.from(own.uLayerColors.slice(0, 6)), [1, 0, 0, 0, 0, 1]);
     assert.deepEqual(DENSITY_COLORINGS, ['palette', 'hue shift']);
+    // the inks: off without them, their number in the shader's order; the paper; the palette
+    // in the gamma's space
+    assert.deepEqual(DENSITY_INKS, ['off', 'mix', 'print', 'light']);
+    assert.equal(lu.uLayerInks, 0, 'no inks: off');
+    assert.deepEqual(Array.from(lu.uLayerPaper), [1, 1, 1, 0], 'no paper: transparent white');
+    assert.deepEqual(DENSITY_PAPER_DEFAULT, [1, 1, 1, 0]);
+    for (let c = 0; c < 3; c++) for (let i = 0; i < 3; i++)
+        assert.ok(Math.abs(lu.uLayerInkLin[3 * c + i] - Math.pow(def[c][i], tone.gamma)) < 1e-6, `the ink of colour ${c} in the gamma's space`);
+    assert.equal(lu.uLayerInkLin.length, 3 * MAX_COLORS_COUNT);
+    for (const [k, inks] of DENSITY_INKS.entries()) {
+        assert.equal(densityLayersUniforms({ texture: tex, n: 2, cols: 2, rows: 1, cell: 10, pitch: 34, next: [[1], [0]], tone, inks }).uLayerInks, k);
+        assert.equal(densityInksId(inks), k);
+    }
+    assert.equal(densityInksId('tone'), 0);
+    assert.deepEqual(Array.from(own.uLayerInkLin.slice(0, 6)), [1, 0, 0, 0, 0, 1], 'black and white stay in the gamma\'s space');
+    const papered = densityLayersUniforms({ texture: tex, n: 2, cols: 2, rows: 1, cell: 10, pitch: 34, next: [[1], [0]], tone, paper: [0.25, 0.5, 2, 0.5] });
+    assert.deepEqual(Array.from(papered.uLayerPaper), [0.25, 0.5, 1, 0.5], 'the paper, clamped');
+    assert.deepEqual(densityPaper([0.2, 0.3, 0.4]), [0.2, 0.3, 0.4, 1], 'a paper without alpha is opaque');
+    assert.deepEqual(densityPaper('grey'), [1, 1, 1, 0]);
 
     // every uniform the JS sets is declared, with its type, in the shaders
     const uniformsOf = (src) => new Map([...src.matchAll(/uniform\s+(?:highp\s+)?(\w+)\s+(\w+)(\[[^\]]+\])?\s*;/g)].map(m => [m[2], m[1]]));
@@ -255,12 +288,16 @@ console.log(`  1, 2: ${tot.groups} groups, ${tot.subgroups} subgroups, ${tot.poi
     const types = { uToneScale: 'float', uToneBrightness: 'float', uToneContrast: 'float', uToneGamma: 'float', uToneSaturation: 'float',
                     uToneDynamicRange: 'float', uToneInvert: 'bool', uLayers: 'sampler2D', uLayerCount: 'int', uLayerCols: 'int',
                     uLayerCell: 'int', uLayerPitch: 'int', uLayerHueShift: 'bool', uLayerColors: 'vec3',
-                    uLayerOrbits: 'bool', uLayerHome: 'int' };
+                    uLayerOrbits: 'bool', uLayerHome: 'int', uLayerInks: 'int', uLayerPaper: 'vec4', uLayerInkLin: 'vec3' };
     for (const k of Object.keys(lu)) {
         const t = toneU.get(k) || layerU.get(k);
         assert.equal(t, types[k], `the shaders declare ${k} as ${types[k]}, not ${t}`);
     }
     assert.match(ShaderFragments.densityLayers, /uniform vec3 uLayerColors\[MAX_COLORS_COUNT\];/);
+    assert.match(ShaderFragments.densityLayers, /uniform vec3 uLayerInkLin\[MAX_COLORS_COUNT\];/);
+    // the shader's numbers of the inks are DENSITY_INKS' order
+    for (const [k, inks] of DENSITY_INKS.entries())
+        assert.match(ShaderFragments.densityLayers, new RegExp(`#define INKS_${inks.toUpperCase()}\\s+${k}\\b`), `INKS_${inks.toUpperCase()} is ${k}`);
     // SymChaos's plain picture takes the same tone mapping (no tone uniforms of its own)
     const { draw_hist_frag } = await import('../../apps/attractors/js/shaders/draw_hist_frag.glsl.mjs');
     assert.match(draw_hist_frag, /outColor = densityTone\(state\.r, state\.gba\);/);
@@ -290,6 +327,113 @@ console.log(`  1, 2: ${tot.groups} groups, ${tot.subgroups} subgroups, ${tot.poi
     const withLayers = makePatternData({ mainBuffer: { read: 'r' }, getDensityLayers: getter });
     assert.equal(withLayers.getDensityLayers, getter);
     console.log('  6: the problems of layers that do not fit, the pattern data\'s getter');
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  7. the inks: the shaders' formulas on the CPU
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    const near = (a, b, eps, msg) => {
+        assert.equal(a.length, b.length, msg);
+        for (let i = 0; i < a.length; i++) assert.ok(Math.abs(a[i] - b[i]) <= eps, `${msg}: ${a} against ${b}`);
+    };
+    const over = (pre, back) => [0, 1, 2].map(i => pre[i] + (1 - pre[3]) * back[i]);
+    const TONES = [
+        { scale: 12.5, contrast: 1,   brightness: 0.3,  gamma: 2.2, saturation: 0.8,  dynamicRange: 0.1,  invert: false },
+        { scale: 3,    contrast: 1.8, brightness: 0.25, gamma: 2.0, saturation: 1.1,  dynamicRange: 0.12, invert: false },
+        { scale: 40,   contrast: 0.75, brightness: 0.45, gamma: 2.4, saturation: 0.55, dynamicRange: 0.18, invert: false },
+        { scale: 7,    contrast: 1.2, brightness: -0.4, gamma: 1.3, saturation: 1,    dynamicRange: 1.5,  invert: false },
+    ];
+    const HITS = [0, 0.25, 1, 2, 5, 17, 60, 333, 5000, 2e6];
+    const black = [0, 0, 0], white = [1, 1, 1];
+    let tried = 0;
+    for (const tone0 of TONES) {
+        const inv = { ...tone0, invert: true };
+        for (const N of HITS) {
+            for (const n of [2, 3, 5]) {
+                // the hits split among the colours, any way
+                const hits = Array.from({ length: n }, () => rnd());
+                const s = hits.reduce((a, b) => a + b, 0);
+                for (let c = 0; c < n; c++) hits[c] *= N / s;
+                // black ink on white paper: the tone's picture (premultiplied over a
+                // transparent white paper, composed over an opaque one); white on black: the
+                // tone inverted. A texel without hits is the paper; the tone keeps a trace of
+                // its curve there (-20 stands for log 0), under 1/255 at the presets' dynamic
+                // ranges (0.1 to 0.18)
+                const tone = densityToneColor(N, black, tone0);
+                const toneInv = densityToneColor(N, [N, N, N], inv);
+                if (N === 0) {
+                    if (tone0.dynamicRange <= 0.2) assert.ok(tone[3] < 1 / 255 && toneInv[3] < 1 / 255, `the tone's trace without hits: ${tone[3]}, ${toneInv[3]}`);
+                } else {
+                    near(densityInkColor(hits, hits.map(() => black), 'mix', [1, 1, 1, 0], tone0), tone, 1e-12, `black on transparent white, ${N} hits`);
+                    near(densityInkColor(hits, hits.map(() => black), 'mix', [1, 1, 1, 1], tone0), [...over(tone, white), 1], 1e-12, `black on white, ${N} hits`);
+                    near(densityInkColor(hits, hits.map(() => white), 'mix', [0, 0, 0, 0], tone0), toneInv, 1e-12, `white on transparent black, ${N} hits`);
+                    near(densityInkColor(hits, hits.map(() => white), 'mix', [0, 0, 0, 1], tone0), [...over(toneInv, black), 1], 1e-12, `white on black, ${N} hits`);
+                }
+
+                // colours and their inks permuted together: the same picture (the colour symmetry)
+                const inks = hits.map(() => [rnd(), rnd(), rnd()]);
+                const paper = [rnd(), rnd(), rnd(), [0, 0.4, 1][Math.floor(rnd() * 3)]];
+                const perm = hits.map((_, i) => i);
+                for (let i = n - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [perm[i], perm[j]] = [perm[j], perm[i]]; }
+                for (const rule of ['mix', 'print', 'light']) {
+                    const a = densityInkColor(hits, inks, rule, paper, tone0);
+                    const b = densityInkColor(perm.map(i => hits[i]), perm.map(i => inks[i]), rule, paper, tone0);
+                    near(a, b, 1e-12, `${rule}: the colours permuted with their inks`);
+                    // over the paper's own colour, any alpha of the paper gives the opaque picture
+                    const opaque = densityInkColor(hits, inks, rule, [...paper.slice(0, 3), 1], tone0);
+                    for (const alpha of [0, 0.3, 0.8]) {
+                        const t = densityInkColor(hits, inks, rule, [...paper.slice(0, 3), alpha], tone0);
+                        near(over(t, paper), opaque.slice(0, 3), 1e-9, `${rule}: a paper of alpha ${alpha} over its colour`);
+                        assert.ok(t[3] >= alpha - 1e-12 && t[3] <= 1 + 1e-12, `${rule}: the alpha ${t[3]} on a paper of ${alpha}`);
+                    }
+                    // a texel without hits is the paper
+                    near(densityInkColor(hits.map(() => 0), inks, rule, [...paper.slice(0, 3), 1], tone0), [...paper.slice(0, 3), 1], 1e-12, `${rule}: no hits, the paper`);
+                    for (const v of a) assert.ok(v >= -1e-12 && v <= 1 + 1e-12, `${rule}: ${a} in [0, 1] (light clamped)`);
+                }
+                // one colour alone: print is mix on white paper, light is mix on black
+                const alone = hits.map((_, c) => (c === 1 ? N : 0));
+                near(densityInkColor(alone, inks, 'print', [1, 1, 1, 1], tone0), densityInkColor(alone, inks, 'mix', [1, 1, 1, 1], tone0), 1e-12, 'one colour: print is mix on white');
+                near(densityInkColor(alone, inks, 'light', [0, 0, 0, 1], tone0), densityInkColor(alone, inks, 'mix', [0, 0, 0, 1], tone0), 1e-12, 'one colour: light is mix on black');
+                tried++;
+            }
+        }
+        // an ink that covers fully is its swatch (mix, print and light of one colour on a paper
+        // it covers); a large dynamic range never covers fully (its soft limit: 0.92 at 1.5),
+        // as the tone never reaches black there
+        const sw = [0.9, 0.35, 0.1];
+        const full = densityCoverage(1e30 * tone0.scale, tone0);
+        if (tone0.dynamicRange <= 0.2) {
+            assert.ok(full > 1 - 1e-6, `a huge density covers fully: ${full}`);
+            near(densityInkColor([0, 1e30 * tone0.scale], [white, sw], 'mix', [0.2, 0.6, 0.7, 1], tone0), [...sw, 1], 1e-6, 'mix: the swatch at full cover');
+            near(densityInkColor([1e30 * tone0.scale], [sw], 'print', [1, 1, 1, 1], tone0), [...sw, 1], 1e-6, 'print on white: the swatch at full cover');
+            near(densityInkColor([1e30 * tone0.scale], [sw], 'light', [0, 0, 0, 1], tone0), [...sw, 1], 1e-6, 'light on black: the swatch at full cover');
+        } else {
+            assert.ok(full > 0.9 && full < 0.95, `dynamic range ${tone0.dynamicRange}: the most cover ${full}`);
+        }
+        // where inks meet: print darker than mix, light brighter (red and green, equal hits)
+        const meet = [25 * tone0.scale, 25 * tone0.scale];
+        const rg = [[1, 0, 0], [0, 1, 0]];
+        const lum = c => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+        const onWhite = r => lum(densityInkColor(meet, rg, r, [1, 1, 1, 1], tone0));
+        const onBlack = r => lum(densityInkColor(meet, rg, r, [0, 0, 0, 1], tone0));
+        assert.ok(onWhite('print') < onWhite('mix'), `inks that meet: print ${onWhite('print')} darker than mix ${onWhite('mix')}`);
+        assert.ok(onBlack('light') > onBlack('mix'), `light ${onBlack('light')} brighter than mix ${onBlack('mix')}`);
+        // light adds past white: clamped
+        const many = Array.from({ length: 6 }, () => 1e30 * tone0.scale);
+        near(densityInkColor(many, many.map(() => white), 'light', [0.5, 0.5, 0.5, 1], tone0), [1, 1, 1, 1], 1e-12, 'light clamped at white');
+    }
+    // the shaders say the same
+    const tone = ShaderFragments.densityTone, layers = ShaderFragments.densityLayers;
+    assert.match(tone, /float value = densityCoverage\(count\);\s*if \(!uToneInvert\) value = 1\.0 - value;/, 'the tone is the coverage of the inks');
+    assert.match(tone, /return pow\(max\(c, vec3\(0\.0\)\), vec3\(uToneGamma\)\);/, 'toneLin: x^gamma');
+    assert.match(layers, /if \(uLayerInks == INKS_MIX\)\s+color = mix\(paper, inks \/ total, densityCoverage\(total\)\);/, 'mix: the total\'s coverage, the inks by the hits');
+    assert.match(layers, /inks \+= h\.r \* ink;/, 'mix: the inks times the hits');
+    assert.match(layers, /if \(uLayerInks == INKS_PRINT\) filt \*= vec3\(1\.\) - a \* \(vec3\(1\.\) - ink\);\s*else\s+inks \+= a \* ink;/, 'print and light: a coverage per colour');
+    assert.match(layers, /else if \(uLayerInks == INKS_PRINT\) color = paper \* filt;\s*else\s+color = paper \+ inks;/, 'print filters the paper, light adds');
+    assert.match(layers, /outColor = \(color \* mask \+ paper \* \(1\. - mask\)\) \* \(1\. - uTransparency\);/, 'the paper round the pattern box');
+    console.log(`  7: the inks on the CPU, ${tried} texels of ${TONES.length} tones: black on white the tone, white on black the inverted tone, `
+        + 'order-free, the paper\'s alpha, full cover, one colour alone, print and light where inks meet, the shaders\' formulas');
 }
 
 console.log('density_layers: all passed');

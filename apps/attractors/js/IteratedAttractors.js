@@ -11,6 +11,7 @@ import {
     ParamInt,
     ParamChoice,
     ParamString,
+    ParamColor,
     UndoStack,
     createParamValueUndo,
     getParamValues,
@@ -65,12 +66,17 @@ import {
     classColorItems,
     classColorsRGB,
     withClassColor,
+    inksOf,
+    normalizePaperColor,
+    paperColorRGBA,
     makeSubgroupChooser,
     layerGrid,
     layerUniforms,
     densityToneUniforms,
     DENSITY_COLORINGS,
     DENSITY_COLORING_PALETTE,
+    DENSITY_INKS,
+    DENSITY_INKS_MIX,
     createAttractorCrown,
     crownFilterReach,
     CROWN_DEFAULT_FILTER_REACH,
@@ -86,10 +92,11 @@ const MAX_HISTORY = 40;
 const STARRED_STORAGE_KEY = 'symchaos_starred_v1';
 
 // the keys of the coloring that change the picture only (no restart); the colouring of the
-// classes is of the picture too (DensityLayers.js)
-const TONE_KEYS = new Set(['gamma', 'contrast', 'brightness', 'saturation', 'dynamicRange', 'invert', 'classColoring', 'classColors']);
+// classes is of the picture too (DensityLayers.js), and so are its inks and their paper
+const TONE_KEYS = new Set(['gamma', 'contrast', 'brightness', 'saturation', 'dynamicRange', 'invert',
+                           'classColoring', 'classColors', 'classInks', 'paperColor']);
 // those of them that colour the classes
-const CLASS_COLOR_KEYS = new Set(['classColoring', 'classColors']);
+const CLASS_COLOR_KEYS = new Set(['classColoring', 'classColors', 'classInks', 'paperColor']);
 // the keys of the symmetry that change the chooser's lists only (no restart)
 const SYMMETRY_LIST_KEYS = new Set(['maxIndex']);
 
@@ -301,9 +308,12 @@ function IteratedAttractor() {
             pointShape:   PointShapes.getDefault(),
             // the colours of the classes with colour symmetry: a colour per class, or the
             // points' colours turned by c/n (DensityLayers.js); the colours set by hand,
-            // '#rrggbb' or '' (the default hue) per class
+            // '#rrggbb' or '' (the default hue) per class; the inks: off (the tone), mix,
+            // print or light (the colours as inks on the paper, docs/symchaos_inks_plan.md)
             classColoring: COLOR_COLORING_DEFAULTS.classColoring,
             classColors:   [],
+            classInks:     COLOR_COLORING_DEFAULTS.classInks,
+            paperColor:    COLOR_COLORING_DEFAULTS.paperColor,
         },
         symmetry: {
             enabled:        false,
@@ -1189,7 +1199,7 @@ function IteratedAttractor() {
     /**
      * the cells of the classes for the colour picture (DensityLayers.js), null with colour
      * off: the histogram, its grid, the class table, the tone, the colouring, the placement
-     * and the orbits (n x n cells)
+     * and the orbits (n x n cells), the inks and their paper
      */
     function getDensityLayers() {
         if (!usesDensityLayers()) return null;
@@ -1209,6 +1219,8 @@ function IteratedAttractor() {
             colors:    classColorsRGB(coloring.classColors, n),
             placement: mColorState.placement,
             orbits:    mColorState.orbits,
+            inks:      inksOf(coloring.classInks),
+            paper:     paperColorRGBA(coloring.paperColor),
         };
     }
 
@@ -1216,7 +1228,8 @@ function IteratedAttractor() {
 
     /**
      * what the panel shows of the colour symmetry: is it on, the rule, the classes of the last
-     * restart (0: none drawn), the colouring, and their swatches [{color, marked}]
+     * restart (0: none drawn), the colouring, their swatches [{color, marked}], the inks and
+     * the paper ('#rrggbbaa')
      */
     function getColorClasses() {
         const { symmetry, coloring } = mConfig;
@@ -1228,6 +1241,8 @@ function IteratedAttractor() {
             n,
             coloring: DENSITY_COLORINGS.includes(coloring.classColoring) ? coloring.classColoring : DENSITY_COLORING_PALETTE,
             items:    classColorItems(coloring.classColors, n),
+            inks:     inksOf(coloring.classInks),
+            paper:    normalizePaperColor(coloring.paperColor),
         };
     }
 
@@ -1247,6 +1262,24 @@ function IteratedAttractor() {
         mConfig.coloring.classColors = [];
         recordParamChange();
         onRerender();
+        notifyUI({ reason: 'classColors' });
+    }
+
+    /**
+     * two classes as Field's two-colour pictures: class 0 black and class 1 white, inks that
+     * mix on a grey paper; one undo step
+     */
+    function setInksBlackWhite() {
+        withUndoStep('black and white on grey', () => {
+            const col = mConfig.coloring;
+            col.classColors = ['#000000', '#ffffff'];
+            col.classInks = DENSITY_INKS_MIX;
+            col.paperColor = '#808080ff';
+            for (const k of ['classInks', 'paperColor']) {
+                if (mParams?.coloring?.[k]) mParams.coloring[k].updateDisplay();
+            }
+            onRerender();
+        });
         notifyUI({ reason: 'classColors' });
     }
 
@@ -1745,11 +1778,31 @@ function IteratedAttractor() {
                 jitter:       ParamFloat({ obj: ccfg, key: 'jitter',       min: 0.0,   max: 5.0,   step: 0.05, onChange: onres }),
                 pointsAA:     pointsAAParam,
                 pointShape:   ParamChoice({ obj: ccfg, key: 'pointShape',  name: 'point shape', choice: PointShapes.getNames(), onChange: onres }),
-                // the colours of the classes with colour symmetry (the picture only)
+                // the colours of the classes with colour symmetry (the picture only), the inks
+                // and their paper
                 classColoring: ParamChoice({ obj: ccfg, key: 'classColoring', name: 'colours', choice: DENSITY_COLORINGS, onChange: onc }),
                 classColors:   makeClassColorsParam(ccfg, onc),
+                classInks:     makeInksParam(ccfg, onc),
+                paperColor:    makePaperColorParam(ccfg, onc),
             },
         });
+    }
+
+    /** the inks: one of DENSITY_INKS, 'off' for any other value a document has */
+    function makeInksParam(ccfg, onChange) {
+        const param = ParamChoice({ obj: ccfg, key: 'classInks', name: 'inks', choice: DENSITY_INKS, onChange });
+        const set = param.setValue;
+        param.setValue = (v) => set(inksOf(v));
+        return param;
+    }
+
+    /** the paper under the inks, '#rrggbbaa' (dat.gui's colour with its alpha) */
+    function makePaperColorParam(ccfg, onChange) {
+        ccfg.paperColor = normalizePaperColor(ccfg.paperColor);
+        const param = ParamColor({ obj: ccfg, key: 'paperColor', name: 'paper', onChange });
+        const set = param.setValue;
+        param.setValue = (v) => set(normalizePaperColor(v));
+        return param;
     }
 
     /**
@@ -2183,6 +2236,7 @@ function IteratedAttractor() {
         getColorClasses,
         setClassColor,
         resetClassColors,
+        setInksBlackWhite,
         createUITool,
 
         // Playback & stepping
