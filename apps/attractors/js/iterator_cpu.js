@@ -35,6 +35,8 @@ function computePointColorValue(coloringTypeIdx, x0, y0, x1, y1) {
  *     coloringTypeIdx
  *     array            Float64Array, 4 numbers a point: x, y, the colour value, w
  *     classes          Uint8Array, the class of each point (with colour on)
+ *     perms            Uint8Array, n a point: the class the fold walks to from each class
+ *                      (by orbits, plan 17: the rows of the cells), or null
  *     activeLen        the numbers of array to step (default all)
  *     plan             the fold plan (default buildFastFoldPlan(group))
  *   }
@@ -56,6 +58,9 @@ export function iterateCpuBatch(arg) {
 
     // colour on folds, whatever the fold switch says
     const cs = (arg.colorSym && group && classes) ? arg.colorSym : null;
+    // by orbits the fold carries the permutation of the classes too: perm[c], the walk from c
+    const perms = (cs && cs.orbits && cs.sidePerms && arg.perms) ? arg.perms : null;
+    const permN = perms ? cs.n : 0;
 
     // Hoist symmetry fold plan & complex affine coefficients outside the hot per-point loop
     const doFold = !!((symmetry.enabled || cs) && group);
@@ -78,6 +83,10 @@ export function iterateCpuBatch(arg) {
         if (cs) {
             // the fold with the class: fastFoldPoint folds with or without a fast plan
             foldOpt = { plan: foldPlan, subNext: cs.next, maxResidualSteps: maxIter };
+            if (perms) {
+                foldOpt.sidePerms = cs.sidePerms;
+                foldOpt.useOrbit  = true;
+            }
         } else if (useFastFold) {
             foldOpt = { plan: foldPlan, maxResidualSteps: maxIter };
         }
@@ -112,6 +121,7 @@ export function iterateCpuBatch(arg) {
                 const res = fastFoldPoint(group, pb, foldOpt);
                 folded = res.p;
                 cls = res.cls;
+                if (perms && res.perm) perms.set(res.perm, (i >> 2) * permN);
             } else if (useFastFold) {
                 folded = fastFoldPoint(group, pb, foldOpt).p;
             } else {
@@ -151,6 +161,7 @@ export function IteratorCPU() {
         iterationsArray:    null,
         float32Array:       null,
         classArray:         null,    // the class of each point, with colour on (AttractorColorSym.js)
+        permArray:          null,    // by orbits: n classes a point, the walk from each class
         posBuffer:          null,
         posLoc:             null,
         pointsPerIteration: 0,
@@ -194,6 +205,21 @@ export function IteratorCPU() {
             const a = mCpuConfig.iterationsArray;
             for (let j = 3; j < a.length; j += 4) a[j] = 0;
         }
+        // by orbits: a fresh point walks from each class to itself
+        const cs = iterParams.colorSym;
+        if (cs && cs.orbits) {
+            const n = cs.n;
+            const count = mCpuConfig.classArray.length;
+            if (!mCpuConfig.permArray || mCpuConfig.permArray.length !== count * n) {
+                mCpuConfig.permArray = new Uint8Array(count * n);
+            }
+            const p = mCpuConfig.permArray;
+            for (let j = 0; j < count; j++) {
+                for (let c = 0; c < n; c++) p[j * n + c] = c;
+            }
+        } else {
+            mCpuConfig.permArray = null;
+        }
         mCpuConfig.needRestart = true;
     }
 
@@ -207,6 +233,7 @@ export function IteratorCPU() {
             coloringTypeIdx,
             array,
             classes:   mCpuConfig.classArray,
+            perms:     mCpuConfig.permArray,
             activeLen,
         });
     }
@@ -311,31 +338,46 @@ export function IteratorCPU() {
         const view = (batchSize * 4 < mCpuConfig.float32Array.length)
             ? mCpuConfig.float32Array.subarray(0, batchSize * 4)
             : mCpuConfig.float32Array;
-        gl.bufferData(gl.ARRAY_BUFFER, view, gl.DYNAMIC_DRAW);
-
-        gl.enableVertexAttribArray(mCpuConfig.posLoc);
-        gl.vertexAttribPointer(mCpuConfig.posLoc, 4, gl.FLOAT, false, 0, 0);
-
-        gl.viewport(0, 0, histogram.width, histogram.height);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, histogram.write.fbo);
-
+        // the points counted once (by orbits each is drawn once a row)
         if (accumulate) {
-            gl.enable(gl.BLEND);
-            gl.blendFunc(gl.ONE, gl.ONE);
-            gl.blendEquation(gl.FUNC_ADD);
-            cpuAcc.setUniforms({ uHistogram: histogram.read });
             mCpuConfig.pointsPerIteration += batchSize;
         } else {
-            gl.disable(gl.BLEND);
-            gl.clearColor(0.0, 0.0, 0.0, 0.0);
-            gl.clear(gl.COLOR_BUFFER_BIT);
+            mCpuConfig.pointsPerIteration = batchSize;
+        }
+        // by orbits (plan 17): row r of the n x n cells takes the walk from τ(r), w its cell
+        const cs = mIterParams.colorSym || null;
+        const perms = (cs && cs.orbits) ? mCpuConfig.permArray : null;
+        const rows = perms ? cs.n : 1;
+        const count = Math.min(batchSize, view.length >> 2);
+
+        for (let r = 0; r < rows; r++) {
+            if (perms) {
+                const n = cs.n;
+                const from = cs.swap[r];
+                for (let j = 0; j < count; j++) view[4 * j + 3] = r * n + perms[j * n + from];
+            }
+            gl.bufferData(gl.ARRAY_BUFFER, view, gl.DYNAMIC_DRAW);
+
+            gl.enableVertexAttribArray(mCpuConfig.posLoc);
+            gl.vertexAttribPointer(mCpuConfig.posLoc, 4, gl.FLOAT, false, 0, 0);
+
+            gl.viewport(0, 0, histogram.width, histogram.height);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, histogram.write.fbo);
+
+            if (!accumulate && r === 0) {
+                gl.disable(gl.BLEND);
+                gl.clearColor(0.0, 0.0, 0.0, 0.0);
+                gl.clear(gl.COLOR_BUFFER_BIT);
+            }
             gl.enable(gl.BLEND);
             gl.blendFunc(gl.ONE, gl.ONE);
             gl.blendEquation(gl.FUNC_ADD);
-            cpuAcc.setUniforms({ uHistogram: histogram.read });
-            mCpuConfig.pointsPerIteration = batchSize;
+            // uPointsData is read on the GPU path only, but WebGL checks the texture of every
+            // sampler of the program: a float one on its unit (the density layers leave their
+            // integer permutations there, and the draw would fail)
+            cpuAcc.setUniforms({ uHistogram: histogram.read, uPointsData: histogram.read });
+            gl.drawArrays(gl.POINTS, 0, batchSize);
         }
-        gl.drawArrays(gl.POINTS, 0, batchSize);
         gl.bindBuffer(gl.ARRAY_BUFFER, null);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }

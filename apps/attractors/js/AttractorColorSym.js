@@ -35,6 +35,17 @@
   overlay items' chooser (SubgroupChooser.js, listed to symmetry.maxIndex); the colours of
   the classes are coloring.classColors, one '#rrggbb' or '' (the default hue) per class.
   A document without the colour keys is colour off (withColorDefaults).
+
+  Placement and orbits (plan section 17), SymPix's two parameters of the colouring by a
+  subgroup. symmetry.permIndex, the placement s: the class of F is s, the subgroup the
+  conjugate H_s, the stabiliser of the coset s. The simulation runs with the cosets
+  relabelled so that s is 0 (placedCosets: the points 0 and s exchanged, τ), the domain is
+  the conjugate's own, and the picture starts its fold with τ, so that colour c is still
+  the class c of the cosets as typed. symmetry.useOrbit: the colouring by the orbits of
+  H_s instead of its cosets. Every hit is then classified from every class (row r of an
+  n x n grid of cells: the walk from τ(r)), and colour c reads, at a pixel of class d, the
+  cell (c, d). Both colourings have the lightness of the plain picture; where the image of
+  F stays in F they are SymPix's (colour s·w^-1 by cosets, s·w by orbits, on the tile w).
 */
 import {
     DataPacking,
@@ -69,8 +80,8 @@ const MIN_CELL = 16;
 /**
  * The histogram as cells of one texture, a cell for each class (plan 5.3).
  *
- *   layerGrid({ n, width, memoryLimit, maxTextureSize, gutter })
- *     -> { n, cols, rows, cell, gutter, pitch, texWidth, texHeight, bytes, narrowed }
+ *   layerGrid({ n, sum, width, memoryLimit, maxTextureSize, gutter })
+ *     -> { n, sum, cols, rows, cell, gutter, pitch, texWidth, texHeight, bytes, narrowed }
  *
  * n = 1 is the plain histogram: one cell of the buffer's width, the texture as it always was
  * (no limit applied). With n > 1 the cells make a grid of cols = ceil(sqrt n) by
@@ -78,15 +89,18 @@ const MIN_CELL = 16;
  * its neighbours (`gutter` texels between them, which points spill into and nothing reads).
  * A cell is the pattern box, `cell` texels a side: the buffer's width, or the largest width
  * under the memory limit and the GL's texture size (narrowed). Throws when not even a cell of
- * 16 texels fits.
+ * 16 texels fits. `sum`: the first cells, whose sum is the plain histogram (default all; the
+ * orbits' n x n cells hold every hit n times, once a row: their first row).
  */
 export function layerGrid(opt = {}) {
     const n = Math.max(1, Math.floor(Number(opt.n) || 1));
     const width = Math.max(1, Math.floor(Number(opt.width) || 1000));
     if (n === 1) {
-        return { n, cols: 1, rows: 1, cell: width, gutter: 0, pitch: width,
+        return { n, sum: 1, cols: 1, rows: 1, cell: width, gutter: 0, pitch: width,
                  texWidth: width, texHeight: width, bytes: PAIR_BYTES_PER_TEXEL * width * width, narrowed: false };
     }
+    // the cells whose sum is the plain histogram, the first ones (orbits: the first row)
+    const sum = Math.min(n, Math.max(1, Math.floor(Number(opt.sum) || n)));
     const memoryLimit = Number.isFinite(opt.memoryLimit) ? opt.memoryLimit : LAYER_MEMORY_LIMIT;
     const maxTex = Number.isFinite(opt.maxTextureSize) ? Math.floor(opt.maxTextureSize) : 16384;
     const gutter = Number.isFinite(opt.gutter) ? Math.max(0, Math.floor(opt.gutter)) : LAYER_GUTTER;
@@ -107,7 +121,7 @@ export function layerGrid(opt = {}) {
         if (c < MIN_CELL) throw new Error(`no room for ${n} cells`);
         cell = c;
     }
-    return { n, cols, rows, cell, gutter, pitch: cell + gutter,
+    return { n, sum, cols, rows, cell, gutter, pitch: cell + gutter,
              texWidth: texW(cell), texHeight: texH(cell),
              bytes: PAIR_BYTES_PER_TEXEL * texW(cell) * texH(cell), narrowed: cell < width };
 }
@@ -121,6 +135,7 @@ export function layerCellOrigin(grid, c) {
 export function layerUniforms(grid) {
     return {
         uLayerCount: grid.n,
+        uLayerSum:   grid.sum || grid.n,
         uLayerCols:  grid.cols,
         uLayerCell:  [grid.cell, grid.cell],
         uLayerPitch: [grid.pitch, grid.pitch],
@@ -144,7 +159,52 @@ export function colorRuleOf(cfg) {
 }
 
 /** the colour keys of the symmetry and of the coloring, as a document without them has them */
-export const COLOR_SYMMETRY_DEFAULTS = Object.freeze({ colorRule: COLOR_RULE_OFF, maxIndex: COLOR_MAX_INDEX, cosets: '' });
+export const COLOR_SYMMETRY_DEFAULTS = Object.freeze({ colorRule: COLOR_RULE_OFF, maxIndex: COLOR_MAX_INDEX, cosets: '',
+                                                      permIndex: 0, useOrbit: false });
+
+// ── the placement (plan 17) ─────────────────────────────────────────────────────
+
+// the permutations of a coset string, one word a generator, 'a' = 0 (as
+// SubgroupDomain.parseCosetPerms reads them), and back
+const parseCosetWords  = str => str.split(' ').map(w => Array.from(w, ch => ch.charCodeAt(0) - 97));
+const formatCosetWords = perms => perms.map(p => String.fromCharCode(...p.map(k => 97 + k))).join(' ');
+
+/** the index of the subgroup of a coset string (the length of its words), 0 for none */
+export function cosetsIndex(cosets) {
+    const str = normalizeCosets(cosets);
+    return str ? str.split(' ')[0].length : 0;
+}
+
+/** the placement of a symmetry config for a subgroup of index n: permIndex modulo n */
+export function placementOf(cfg, n) {
+    const k = Math.floor(Number(cfg && cfg.permIndex) || 0);
+    return n > 0 ? ((k % n) + n) % n : 0;
+}
+
+/** τ, the exchange of the classes 0 and s: [τ(0), ..., τ(n-1)] (the identity for s = 0) */
+export function placementSwap(n, s) {
+    const t = Array.from({ length: Math.max(0, n | 0) }, (_, c) => c);
+    if (s > 0 && s < t.length) { t[0] = s; t[s] = 0; }
+    return t;
+}
+
+/**
+ * The cosets of the conjugate subgroup at the placement s: the coset string with its points 0
+ * and s exchanged, p' = τ p τ for each permutation p. The subgroup of the result, the
+ * stabiliser of its point 0, is the stabiliser of the point s of the cosets given,
+ * H_s = T_s^-1 H T_s; the class k of the result is the class τ(k) of the cosets given, the
+ * walk from s. A normal subgroup comes back as itself, with the classes 0 and s exchanged.
+ * The cosets as they are for s = 0, and when they are not n letters a word.
+ */
+export function placedCosets(cosets, s) {
+    const str = normalizeCosets(cosets);
+    const n = cosetsIndex(str);
+    if (!str || !(s > 0) || s >= n) return str;
+    const perms = parseCosetWords(str);
+    if (perms.some(p => p.length !== n || p.some(k => !(k >= 0 && k < n)))) return str;
+    const t = placementSwap(n, s);
+    return formatCosetWords(perms.map(p => p.map((_, c) => t[p[t[c]]])));
+}
 export const COLOR_COLORING_DEFAULTS = Object.freeze({ classColoring: DENSITY_COLORING_PALETTE, classColors: Object.freeze([]) });
 
 function fillMissing(values, defaults) {
@@ -222,11 +282,16 @@ export function withClassColor(classColors, c, hex) {
  *   init(gl)             the sampler of the subgroup's domain (no GL: CPU only)
  *   update(cfg, group, opt)
  *                        the state the iterators use, null for the plain fold:
- *                          { rule, moveToCell, n, m, next, cells, sampler, grid }
+ *                          { rule, moveToCell, n, m, next, cells, sampler, grid,
+ *                            placement, swap, orbits, sidePerms }
  *                        next[c][s]: the class across side s of a tile of class c;
- *                        cells[c]: T_c as an ITransform (F -> the c-th tile of H's domain);
+ *                        cells[c]: T_c as an ITransform (F -> the c-th tile of H's domain),
+ *                        both of the subgroup at the placement (placedCosets);
  *                        grid: layerGrid() of the histogram for opt = { width (the buffer's),
- *                        maxTextureSize, memoryLimit, maxLayers (default MAX_LAYERS) }
+ *                        maxTextureSize, memoryLimit, maxLayers (default MAX_LAYERS) }: n
+ *                        cells, n x n by orbits; placement: s; swap: τ (placementSwap);
+ *                        orbits: by orbits; sidePerms[i][c] = next[c][i], by orbits (the
+ *                        CPU iterator walks from every class with them)
  *   status()             a line saying what is on, or why it is not
  */
 export function createAttractorColorSym() {
@@ -238,6 +303,7 @@ export function createAttractorColorSym() {
     let mDomain  = null;     // SubgroupDomain.buildSubgroupDomain()
     let mNext    = null;     // its class table
     let mCells   = null;     // its cell transforms
+    let mSidePerms = null;   // the columns of the class table, by orbits (made when asked)
     let mError   = '';
     let mPacked  = false;
     let mStatus  = COLOR_RULE_OFF;
@@ -254,6 +320,7 @@ export function createAttractorColorSym() {
         mDomain = null;
         mNext   = null;
         mCells  = null;
+        mSidePerms = null;
         mError  = '';
         mPacked = false;
         try {
@@ -284,7 +351,10 @@ export function createAttractorColorSym() {
             mStatus = 'no subgroup: the cosets are empty';
             return null;
         }
-        if (group !== mGroup || cosets !== mCosets) rebuild(group, cosets);
+        // the placement: the subgroup is the conjugate whose cosets have s at 0
+        const s = placementOf(cfg, cosetsIndex(cosets));
+        const placed = placedCosets(cosets, s);
+        if (group !== mGroup || placed !== mCosets) rebuild(group, placed);
         if (!mDomain) {
             mStatus = `no subgroup: ${mError}`;
             return null;
@@ -299,23 +369,33 @@ export function createAttractorColorSym() {
             mStatus = `no layers: index ${n}, at most ${maxLayers}`;
             return null;
         }
+        // by orbits every hit is classified from every class: n rows of n cells, the first
+        // row (the walk from s) is the plain histogram
+        const orbits = !!cfg.useOrbit;
         let grid;
         try {
-            grid = layerGrid({ n, width: opt.width, maxTextureSize: opt.maxTextureSize, memoryLimit: opt.memoryLimit });
+            grid = layerGrid({ n: orbits ? n * n : n, sum: n, width: opt.width,
+                               maxTextureSize: opt.maxTextureSize, memoryLimit: opt.memoryLimit });
         } catch (e) {
             mStatus = `no layers: ${(e && e.message) ? e.message : e}`;
             return null;
         }
-        mStatus = `index ${n}` + (mDomain.isConvex ? '' : ', its domain not convex') + `, ${layerGridText(grid)}`;
+        mStatus = `index ${n}` + (s ? `, placement ${s}` : '') + (orbits ? ', by orbits' : '')
+                + (mDomain.isConvex ? '' : ', its domain not convex') + `, ${layerGridText(grid)}`;
+        if (orbits && !mSidePerms) mSidePerms = mNext[0].map((_, i) => mNext.map(row => row[i]));
         return {
             rule,
             moveToCell: rule === COLOR_RULE_SUBGROUP_DOMAIN,
             n,
-            m:       mNext[0].length,
-            next:    mNext,
-            cells:   mCells,
-            sampler: mSampler,
+            m:         mNext[0].length,
+            next:      mNext,
+            cells:     mCells,
+            sampler:   mSampler,
             grid,
+            placement: s,
+            swap:      placementSwap(n, s),
+            orbits,
+            sidePerms: orbits ? mSidePerms : null,
         };
     }
 

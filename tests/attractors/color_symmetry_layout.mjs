@@ -79,7 +79,7 @@ const texOf = (cols, rows, c, g) => [cols * c + (cols - 1) * g, rows * c + (rows
 // ═════════════════════════════════════════════════════════════════════════════
 for (const width of [64, 128, 500, 1000, 2048, 4096]) {
     const g = layerGrid({ n: 1, width });
-    assert.deepEqual(g, { n: 1, cols: 1, rows: 1, cell: width, gutter: 0, pitch: width,
+    assert.deepEqual(g, { n: 1, sum: 1, cols: 1, rows: 1, cell: width, gutter: 0, pitch: width,
         texWidth: width, texHeight: width, bytes: BYTES * width * width, narrowed: false }, `one cell of ${width}`);
     // no limit for the plain histogram: it is what it always was
     assert.equal(layerGrid({ n: 1, width, memoryLimit: 1, maxTextureSize: 16 }).cell, width);
@@ -231,8 +231,8 @@ assert.ok(edgeHits <= 0.002 * cellHits, `${edgeHits} of ${cellHits} hits drawn a
 // ═════════════════════════════════════════════════════════════════════════════
 {
     const g = layerGrid({ n: 4, width: 1000 });
-    assert.deepEqual(layerUniforms(g), { uLayerCount: 4, uLayerCols: 2, uLayerCell: [1000, 1000], uLayerPitch: [1024, 1024] });
-    assert.deepEqual(layerUniforms(layerGrid({ n: 1, width: 700 })), { uLayerCount: 1, uLayerCols: 1, uLayerCell: [700, 700], uLayerPitch: [700, 700] });
+    assert.deepEqual(layerUniforms(g), { uLayerCount: 4, uLayerSum: 4, uLayerCols: 2, uLayerCell: [1000, 1000], uLayerPitch: [1024, 1024] });
+    assert.deepEqual(layerUniforms(layerGrid({ n: 1, width: 700 })), { uLayerCount: 1, uLayerSum: 1, uLayerCols: 1, uLayerCell: [700, 700], uLayerPitch: [700, 700] });
     assert.equal(layerGridText(g), '2 x 2 cells of 1000, 131 MB');
     assert.equal(layerGridText(layerGrid({ n: 9, width: 1000 })), '3 x 3 cells of 926 (memory), 256 MB');
     assert.throws(() => layerGrid({ n: 24, width: 1000, maxTextureSize: 64 }), /no room for 24 cells/);

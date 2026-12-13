@@ -56,6 +56,8 @@ import {
     COLOR_SYMMETRY_DEFAULTS,
     COLOR_COLORING_DEFAULTS,
     colorRuleOf,
+    cosetsIndex,
+    placementOf,
     createAttractorColorSym,
     withColorDefaults,
     normalizeClassColors,
@@ -309,6 +311,10 @@ function IteratedAttractor() {
             colorRule:      COLOR_SYMMETRY_DEFAULTS.colorRule,
             maxIndex:       COLOR_SYMMETRY_DEFAULTS.maxIndex,
             cosets:         COLOR_SYMMETRY_DEFAULTS.cosets,
+            // the placement of the subgroup (the class of F, plan 17), and the colouring by
+            // the orbits of the subgroup instead of its cosets
+            permIndex:      COLOR_SYMMETRY_DEFAULTS.permIndex,
+            useOrbit:       COLOR_SYMMETRY_DEFAULTS.useOrbit,
         },
         state: {
             histogram:         null,
@@ -1158,28 +1164,33 @@ function IteratedAttractor() {
     /** are there cells of the classes to draw in colour (getDensityLayers)? */
     function usesDensityLayers() {
         const grid = mConfig.state.layers;
-        return !!(mColorState && grid && grid.n > 1 && grid.n === mColorState.n && mConfig.state.histogram);
+        const cs = mColorState;
+        return !!(cs && grid && cs.n > 1 && grid.n === (cs.orbits ? cs.n * cs.n : cs.n) && mConfig.state.histogram);
     }
 
     /**
      * the cells of the classes for the colour picture (DensityLayers.js), null with colour
-     * off: the histogram, its grid, the class table, the tone, the colouring
+     * off: the histogram, its grid, the class table, the tone, the colouring, the placement
+     * and the orbits (n x n cells)
      */
     function getDensityLayers() {
         if (!usesDensityLayers()) return null;
         const { state, coloring } = mConfig;
         const grid = state.layers;
+        const n = mColorState.n;
         return {
-            texture:  state.histogram.read,
-            n:        grid.n,
-            cols:     grid.cols,
-            rows:     grid.rows,
-            cell:     grid.cell,
-            pitch:    grid.pitch,
-            next:     mColorState.next,
-            tone:     toneOf(grid),
-            coloring: DENSITY_COLORINGS.includes(coloring.classColoring) ? coloring.classColoring : DENSITY_COLORING_PALETTE,
-            colors:   classColorsRGB(coloring.classColors, grid.n),
+            texture:   state.histogram.read,
+            n,
+            cols:      grid.cols,
+            rows:      grid.rows,
+            cell:      grid.cell,
+            pitch:     grid.pitch,
+            next:      mColorState.next,
+            tone:      toneOf(grid),
+            coloring:  DENSITY_COLORINGS.includes(coloring.classColoring) ? coloring.classColoring : DENSITY_COLORING_PALETTE,
+            colors:    classColorsRGB(coloring.classColors, n),
+            placement: mColorState.placement,
+            orbits:    mColorState.orbits,
         };
     }
 
@@ -1849,6 +1860,8 @@ function IteratedAttractor() {
             names: { maxIndex: 'max index', index: 'index', subgroup: 'subgroup', cosets: 'cosets' },
         });
         const chooser = mChooser.params;
+        // the placement and the orbits restart the points while colour is on
+        const onColorParam = () => (colorOn() ? onchange() : onUserListParam());
         enabledParam = ParamBool({ obj: cfg, key: 'enabled', name: 'fold orbit', onChange: onchange });
         return ParamGroup({
             name: 'symmetry',
@@ -1864,6 +1877,11 @@ function IteratedAttractor() {
                 index:          chooser.index,
                 subgroup:       chooser.subgroup,
                 cosets:         chooser.cosets,
+                // SymPix's two parameters of the colouring (plan 17): the class of F, from 0
+                // to the index less one (a larger value is taken modulo the index), and the
+                // orbits of the subgroup instead of its cosets
+                permIndex:      ParamInt({  obj: cfg, key: 'permIndex', name: 'placement', min: 0, max: MAX_LAYERS - 1, onChange: onColorParam }),
+                useOrbit:       ParamBool({ obj: cfg, key: 'useOrbit',  name: 'orbits',    onChange: onColorParam }),
                 colorStatus:    ParamString({ obj: mColorStatus, key: 'status', name: 'status', readOnly: true, serializable: false }),
             },
         });
@@ -1873,6 +1891,16 @@ function IteratedAttractor() {
     function updateColorStatus() {
         mColorStatus.status = mColorSym.status();
         if (mParams?.symmetry?.colorStatus) mParams.symmetry.colorStatus.updateDisplay();
+        // the placement goes to the index less one: a larger value is the one it is taken
+        // as (modulo the index), set quietly (the same picture)
+        const cfg = mConfig.symmetry;
+        const index = cosetsIndex(cfg.cosets);
+        const placement = mParams?.symmetry?.permIndex;
+        if (placement && index > 0) {
+            cfg.permIndex = placementOf(cfg, index);
+            placement.setMax(index - 1);
+            placement.updateDisplay();
+        }
         const n = mColorState ? mColorState.n : 0;
         if (mColorShown.status !== mColorStatus.status || mColorShown.n !== n) {
             mColorShown.status = mColorStatus.status;
