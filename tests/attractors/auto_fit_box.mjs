@@ -163,18 +163,19 @@ const clifford = AttractorsFactory().getObject('Clifford');
         }
     }
 
-    // Crown shell padding expands box scale cleanly
+    // The crown of copies (AttractorCrown.js) reaches a few texels beyond F, within the box's
+    // pad: it does not grow the box (the old crown's shell did, by its thickness)
     klmMaker.getParams().K.setValue(2); klmMaker.getParams().L.setValue(3); klmMaker.getParams().M.setValue(7);
     const grp237 = klmMaker.getGroup();
     const noCrown = computeAutoPatternBox({
         canonicalGroup: grp237, visualSymmetry: true,
-        orbitSymmetry: { enabled: true, useCrown: false, shellThickness: 0.08 },
+        orbitSymmetry: { enabled: true, crown: false },
     });
     const withCrown = computeAutoPatternBox({
         canonicalGroup: grp237, visualSymmetry: true,
-        orbitSymmetry: { enabled: true, useCrown: true, shellThickness: 0.08 },
+        orbitSymmetry: { enabled: true, crown: true, useCrown: true, shellThickness: 0.08 },
     });
-    assert.ok(withCrown.localBox.scale >= noCrown.localBox.scale + 0.05, 'useCrown shellThickness must expand auto-fit box');
+    assert.equal(withCrown.localBox.scale, noCrown.localBox.scale, 'the crown does not grow the box');
 }
 
 // ═════════════════════════════════════════════════════════════════════════════

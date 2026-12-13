@@ -71,6 +71,9 @@ import {
     densityToneUniforms,
     DENSITY_COLORINGS,
     DENSITY_COLORING_PALETTE,
+    createAttractorCrown,
+    crownFilterReach,
+    CROWN_DEFAULT_FILTER_REACH,
 } from './modules.js';
 
 const MYNAME = 'IteratedAttractor';
@@ -305,8 +308,9 @@ function IteratedAttractor() {
         symmetry: {
             enabled:        false,
             maxIter:        5,
-            useCrown:       false,
-            shellThickness: 0.01,
+            // the crown of copies (AttractorCrown.js), on unless turned off: a new key, so the
+            // documents saved before it (useCrown false, with a shell) open with it on
+            crown:          true,
             // colour symmetry (AttractorColorSym.js): the rule, how far the chooser lists the
             // subgroups, the subgroup's coset permutations
             colorRule:      COLOR_SYMMETRY_DEFAULTS.colorRule,
@@ -351,6 +355,10 @@ function IteratedAttractor() {
     let mColorState = null;
     // what the panel was told of it last: the status, the count of the classes, the rule
     const mColorShown = { status: COLOR_RULE_OFF, n: 0, rule: COLOR_RULE_OFF };
+    // the crown of copies (AttractorCrown.js), and how far the filters of the layers that show
+    // the pattern read beyond a texel (the last render's visualization layers)
+    const mCrown = createAttractorCrown();
+    let mCrownFilter = CROWN_DEFAULT_FILTER_REACH;
     // the renderer's table of subgroups (setGroupTables) and the chooser of the subgroup
     let mGroupTables = null;
     let mChooser = null;
@@ -533,7 +541,7 @@ function IteratedAttractor() {
         return {
             symmetryEnabled: !!mConfig.symmetry.enabled,
             symmetryMaxIter: mConfig.symmetry.maxIter || 5,
-            useCrown:        !!mConfig.symmetry.useCrown,
+            useCrown:        !!mConfig.symmetry.crown,
             pointSize:       mConfig.coloring.pointSize || 1,
             bufferWidth:     mConfig.state.bufferWidth || 1000,
         };
@@ -929,6 +937,7 @@ function IteratedAttractor() {
             mMaxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) || mMaxTextureSize;
         }
         mColorSym.init(gl);
+        mCrown.init(gl);
 
         mAutoPerf = createAutoPerfController({ gl });
         mConfig.iterations.perfMode = mAutoPerf.getMode();
@@ -1044,6 +1053,8 @@ function IteratedAttractor() {
         mColorState = colorSym;
         updateColorStatus();
         ensureHistogramLayout(colorSym ? colorSym.grid : layerGrid({ n: 1, width: state.bufferWidth }));
+        // the crown of the group the points fold by, its copies' cells of the colour's classes
+        const crownOn = !!mConfig.symmetry.crown && !!state.group && mCrown.update(state.group, colorSym);
         const iterParams = {
             histogram:    state.histogram,
             layers:       state.layers,
@@ -1055,6 +1066,8 @@ function IteratedAttractor() {
             bufTrans:     mConfig.bufTrans,
             symmetry:     mConfig.symmetry,
             colorSym,
+            crown:        crownOn ? mCrown : null,
+            crownFilter:  () => mCrownFilter,
         };
 
         mIterator = mConfig.iterations.useGPU ? mIteratorGPU : mIteratorCPU;
@@ -1097,6 +1110,8 @@ function IteratedAttractor() {
     }
 
     function getSimBuffer(options) {
+        // the crown's reach follows the filters of the layers that show the pattern
+        if (options && Array.isArray(options.visLayers)) mCrownFilter = crownFilterReach(options.visLayers);
         if (options && options.patternTransConfig) {
             const bufTrans = mConfig.bufTrans;
             const patTrans = options.patternTransConfig;
@@ -1873,8 +1888,7 @@ function IteratedAttractor() {
             params: {
                 enabled:        enabledParam,
                 maxIter:        ParamInt({   obj: cfg, key: 'maxIter',        name: 'max fold iter', min: 1, max: 100, onChange: onchange }),
-                useCrown:       ParamBool({  obj: cfg, key: 'useCrown',       name: 'crown',         onChange: onchange }),
-                shellThickness: ParamFloat({ obj: cfg, key: 'shellThickness', name: 'crown shell',   min: 0, max: 1, step: 0.005, onChange: onchange }),
+                crown:          ParamBool({  obj: cfg, key: 'crown',          name: 'crown',         onChange: onchange }),
                 // colour symmetry (AttractorColorSym.js): the rule, the chooser of the subgroup
                 // (the index and the subgroup are not saved, the max index and the cosets are)
                 colorRule:      ParamChoice({ obj: cfg, key: 'colorRule', name: 'colour', choice: COLOR_RULES, onChange: onColorRule }),

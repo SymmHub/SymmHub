@@ -260,8 +260,12 @@ export function computeWorkloadCost(workload = {}, useGPU = true) {
         const iterFactor = Math.max(1, (workload.symmetryMaxIter || 5) / 5);
         cost *= useGPU ? (1.35 * Math.sqrt(iterFactor)) : (1.85 * Math.sqrt(iterFactor));
     }
-    if (useGPU && workload.useCrown) {
-        cost *= 2.2;
+    // the crown of copies (AttractorCrown.js), with the points folded: on the GPU a draw of a
+    // vertex for 4 points, about 0.11 ms per million points against 0.45 ms for the rest of a
+    // batch; on the CPU the copies of the points near F's sides, about 14 % of a batch's time
+    // (measured 2026-12-13, docs/symchaos_crown_plan.md)
+    if (workload.useCrown && workload.symmetryEnabled) {
+        cost *= useGPU ? 1.25 : 1.15;
     }
     const ps = Number(workload.pointSize) || 1;
     if (ps > 1.5) {

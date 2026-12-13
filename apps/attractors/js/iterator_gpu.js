@@ -7,6 +7,8 @@ import {
     PointShapes,
     ColoringTypes,
     layerUniforms,
+    crownReach,
+    CROWN_GROUP,
 } from './modules.js';
 
 const MYNAME = 'IteratorGPU';
@@ -17,7 +19,6 @@ export function IteratorGPU() {
     const mGpuConfig = {
         needRestart:        true,
         accLoc:             -1,
-        crownLoc:           -1,
         indexBuffer:        null,
         pointsPerIteration: 0,
         pointDataWidth:     0,
@@ -28,6 +29,7 @@ export function IteratorGPU() {
         scratch:            null,    // by orbits: the points of a step folded for one row of the cells
         counters:           null,    // the last k folds: k classes a point (RGBA32UI pair), for k > 1
         step:               0,       // the steps since the restart (the counter a step starts)
+        crownSeed:          0,       // the crown's random pick, a number a draw
     };
     let mGL = null;
     let mIterParams = null;
@@ -36,7 +38,6 @@ export function IteratorGPU() {
         if (DEBUG) console.log(`${MYNAME}.init()`);
         mGL = gl;
         mGpuConfig.accLoc = -1;
-        mGpuConfig.crownLoc = -1;
     }
 
     function restart(iterParams) {
@@ -381,14 +382,11 @@ export function IteratorGPU() {
                 classProg.setUniforms({ uPointsData: src, uClassStart: colorSym.swap[r], uCellBase: r * n });
                 classProg.blit(scratch);
                 drawPoints(histogram, scratch, accUni, indexBuffer, batchSize, !accumulate && r === 0);
+                appendCrownPoints(histogram, scratch, accUni, indexBuffer, batchSize);
             }
         } else {
             drawPoints(histogram, pointsData.read, accUni, indexBuffer, batchSize, !accumulate);
-        }
-
-        // the crown knows one cell only (with the cells of the classes: phase E of the plan)
-        if (mIterParams.symmetry.useCrown && mIterParams.group && (accUni.uLayerCount | 0) <= 1) {
-            appendCrownPoints(histogram, pointsData, accUni, indexBuffer, batchSize);
+            appendCrownPoints(histogram, pointsData.read, accUni, indexBuffer, batchSize);
         }
 
         gl.bindBuffer(gl.ARRAY_BUFFER, null);
@@ -434,31 +432,29 @@ export function IteratorGPU() {
         return mGpuConfig.scratch;
     }
 
-    function appendCrownPoints(histogram, pointsData, accUni, indexBuffer, batchSize) {
+    // the crown of copies (AttractorCrown.js): after the points' draw (its viewport, target and
+    // blending), one draw adds copies of the points near F's boundary in the tiles round F, a
+    // vertex for CROWN_GROUP points (they are read by gl_VertexID: no attribute); with the
+    // points folded only (the fold on, or colour)
+    function appendCrownPoints(histogram, points, accUni, indexBuffer, batchSize) {
+        const crown = mIterParams.crown;
+        const folded = !!(mIterParams.symmetry.enabled || (mIterParams.colorSym && mIterParams.group));
+        if (!crown || !folded || !mIterParams.group) return;
+        const reach = crownReach(mIterParams);
+        if (!(reach > 0)) return;
         const gl = mGL;
         const prog = AttPrograms.getProgram(gl, 'accumulator_crown');
         prog.bind();
         prog.setUniforms(accUni);
+        prog.setUniforms(crown.uniforms(reach));
         prog.setUniforms({
-            uGroupData:      mIterParams.groupSampler,
-            uPointsData:     pointsData.read,
-            uHistogram:      histogram.read,
-            uShellThickness: mIterParams.symmetry.shellThickness,
+            uPointsData:  points,
+            uHistogram:   histogram.read,
+            uCrownPoints: batchSize,
+            uCrownSeed:   (mGpuConfig.crownSeed = (mGpuConfig.crownSeed + 1) | 0),
         });
-
-        if (mGpuConfig.crownLoc < 0) {
-            mGpuConfig.crownLoc = gl.getAttribLocation(prog.program, 'a_position');
-        }
-        gl.bindBuffer(gl.ARRAY_BUFFER, indexBuffer);
-        gl.enableVertexAttribArray(mGpuConfig.crownLoc);
-        gl.vertexAttribPointer(mGpuConfig.crownLoc, 4, gl.UNSIGNED_SHORT, false, 0, 0);
         gl.bindFramebuffer(gl.FRAMEBUFFER, histogram.write.fbo);
-
-        const genCount = mIterParams.group.getGeneratorsCount();
-        for (let i = 0; i < genCount; i++) {
-            prog.setUniforms({ uTransformIndex: i });
-            gl.drawArrays(gl.POINTS, 0, batchSize);
-        }
+        gl.drawArrays(gl.POINTS, 0, Math.ceil(batchSize / CROWN_GROUP));
     }
 
     return {

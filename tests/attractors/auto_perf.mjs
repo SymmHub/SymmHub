@@ -407,7 +407,7 @@ const SOFTWARE_ENV = {
                 const workload = {
                     symmetryEnabled: !!sym.enabled,
                     symmetryMaxIter: sym.maxIter || 5,
-                    useCrown: !!sym.useCrown,
+                    useCrown: sym.crown !== false,   // the crown is on unless turned off (AttractorCrown.js)
                     pointSize: pp.coloring?.pointSize || 1,
                     bufferWidth: it.bufferWidth || 1000,
                 };

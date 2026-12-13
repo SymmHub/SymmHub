@@ -79,6 +79,7 @@ export {
     DENSITY_COLORINGS,
     DENSITY_COLORING_PALETTE,
     makeSubgroupChooser,
+    CrownCalculator,
 } from '../../../lib/symhublib/symhublib.js';
 
 export {
@@ -185,6 +186,19 @@ export {
     layerGridText,
     createAttractorColorSym,
 } from './AttractorColorSym.js';
+
+export {
+    CROWN_MAX_SIDES,
+    CROWN_GROUP,
+    CROWN_FILTER_REACH,
+    CROWN_DEFAULT_FILTER_REACH,
+    crownFilterReach,
+    crownReachTexels,
+    crownReach,
+    crownInversePerms,
+    packCrown,
+    createAttractorCrown,
+} from './AttractorCrown.js';
 
 export { createAttractorTransformTool } from './AttractorTransformTool.js';
 export { IteratedAttractorCreator }     from './IteratedAttractors.js';

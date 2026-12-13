@@ -8,6 +8,7 @@ import {
     PointShapes,
     ColoringTypes,
     layerUniforms,
+    crownReach,
 } from './modules.js';
 
 const MYNAME = 'IteratorCPU';
@@ -181,6 +182,9 @@ export function IteratorCPU() {
         permArray:          null,    // by orbits: n classes a point, the walk from each class
         counterArray:       null,    // the last k folds: k classes a point, for k > 1
         step:               0,       // the steps since the restart (the counter a step starts)
+        crownArray:         null,    // the crown's copies (AttractorCrown.js), 4 numbers each
+        crownSource:        null,    // the point each copy is of
+        crownElement:       null,    // the element each copy is by
         posBuffer:          null,
         posLoc:             null,
         pointsPerIteration: 0,
@@ -384,6 +388,9 @@ export function IteratorCPU() {
         const perms = (cs && cs.orbits) ? mCpuConfig.permArray : null;
         const rows = perms ? cs.n : 1;
         const count = Math.min(batchSize, view.length >> 2);
+        // the crown's copies of the points near F's boundary, all of them (the GPU draws one)
+        const crownCount = collectCrownCopies(view, count);
+        const cells = (mIterParams.layers && mIterParams.layers.n > 1);
 
         for (let r = 0; r < rows; r++) {
             if (perms) {
@@ -412,9 +419,72 @@ export function IteratorCPU() {
             // integer permutations there, and the draw would fail)
             cpuAcc.setUniforms({ uHistogram: histogram.read, uPointsData: histogram.read });
             gl.drawArrays(gl.POINTS, 0, batchSize);
+
+            if (crownCount) {
+                // a copy's cell: the class of its point carried across (AttractorCrown.copyCell)
+                const a = mCpuConfig.crownArray, src = mCpuConfig.crownSource, el = mCpuConfig.crownElement;
+                const crown = mIterParams.crown;
+                for (let i = 0; i < crownCount; i++) {
+                    const w = view[4 * src[i] + 3];
+                    a[4 * i + 3] = cells ? crown.copyCell(el[i], w) : w;
+                }
+                gl.bufferData(gl.ARRAY_BUFFER, a.subarray(0, 4 * crownCount), gl.DYNAMIC_DRAW);
+                gl.vertexAttribPointer(mCpuConfig.posLoc, 4, gl.FLOAT, false, 0, 0);
+                gl.drawArrays(gl.POINTS, 0, crownCount);
+            }
         }
         gl.bindBuffer(gl.ARRAY_BUFFER, null);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+
+    // the crown of copies (AttractorCrown.js): for the first count points of view (attractor
+    // coordinates) the copies in the tiles round F, each within the reach of F, in the crown's
+    // arrays (attractor coordinates, the point's colour value), with the point and the element
+    // of each; the count of the copies. With the points folded only (the fold on, or colour).
+    function collectCrownCopies(view, count) {
+        const crown = mIterParams.crown;
+        const folded = !!(mIterParams.symmetry.enabled || (mIterParams.colorSym && mIterParams.group));
+        if (!crown || !folded || !mIterParams.group) return 0;
+        const r = crownReach(mIterParams);
+        if (!(r > 0)) return 0;
+        const [sx, sy] = mIterParams.bufTrans.transScale;
+        const [cx, cy] = mIterParams.bufTrans.transCenter;
+        const s2 = sx * sx + sy * sy;
+        if (!(s2 > 0)) return 0;
+        let a = mCpuConfig.crownArray, src = mCpuConfig.crownSource, el = mCpuConfig.crownElement;
+        if (!a) {
+            const size = 1024;
+            a = mCpuConfig.crownArray = new Float32Array(4 * size);
+            src = mCpuConfig.crownSource = new Int32Array(size);
+            el = mCpuConfig.crownElement = new Int32Array(size);
+        }
+        const images = [];
+        let m = 0;
+        for (let j = 0; j < count; j++) {
+            const ax = view[4 * j], ay = view[4 * j + 1];
+            // the point in the group's coordinates, s a + c (complex)
+            const x = sx * ax - sy * ay + cx;
+            const y = sx * ay + sy * ax + cy;
+            crown.images(x, y, r, images);
+            for (const im of images) {
+                if (m >= src.length) {
+                    const size = 2 * src.length;
+                    const a2 = new Float32Array(4 * size); a2.set(a); a = mCpuConfig.crownArray = a2;
+                    const s2a = new Int32Array(size); s2a.set(src); src = mCpuConfig.crownSource = s2a;
+                    const e2 = new Int32Array(size); e2.set(el); el = mCpuConfig.crownElement = e2;
+                }
+                // back to the attractor's coordinates, (z - c) / s
+                const zx = im.x - cx, zy = im.y - cy;
+                a[4 * m]     = (zx * sx + zy * sy) / s2;
+                a[4 * m + 1] = (zy * sx - zx * sy) / s2;
+                a[4 * m + 2] = view[4 * j + 2];
+                a[4 * m + 3] = view[4 * j + 3];
+                src[m] = j;
+                el[m] = im.element;
+                m++;
+            }
+        }
+        return m;
     }
 
     function prepareFloat32Array(batchSize) {
