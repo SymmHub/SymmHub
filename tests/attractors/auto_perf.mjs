@@ -376,7 +376,7 @@ const SOFTWARE_ENV = {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-//  5. All 110 Published Presets Quality Invariance (Auto GPU & Auto CPU 64-bit)
+//  5. All 120 Published Presets Quality Invariance (Auto GPU & Auto CPU 64-bit)
 // ═════════════════════════════════════════════════════════════════════════════
 {
     const manifests = [
@@ -422,7 +422,7 @@ const SOFTWARE_ENV = {
     } finally {
         console.warn = origWarn;
     }
-    assert.equal(checked, 110);
+    assert.equal(checked, 120);
 }
 
-console.log('auto_perf: ALL PASSED (capabilities, AIMD, CPU 64-bit, GPU fallback, 110 presets)');
+console.log('auto_perf: ALL PASSED (capabilities, AIMD, CPU 64-bit, GPU fallback, 120 presets)');
