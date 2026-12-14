@@ -71,6 +71,17 @@ void main(){
     ivec2 pix = ivec2(gl_FragCoord.xy);
     vec4 p0 = texelFetch(uPointsData, pix, 0);
     gCounters = cntSet(texelFetch(uCounters, pix, 0), uResetSlot, 0u);
+    // after a step from a copy (the smoothing's random, smooth_word) every counter crosses
+    // the sides to it first
+    int code = smoothWordCode(p0.w);
+    if(code > 0){
+        int base = getDomainSize(uGroupData, 0) + 1;
+        for(int q = smoothWordTop(code, base); q > 0; q /= base){
+            int digit = code / q;
+            digit -= (digit / base) * base;
+            countersCross(digit - 1);
+        }
+    }
 
     // the fold of the point as the class pass folds it, in the group's coordinates
     vec3 p = vec3(cMul(uTransScale, p0.xy) + uTransCenter, 0.);

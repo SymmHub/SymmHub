@@ -2,9 +2,7 @@
 export const  iterator_clifford_frag = 
 
 /*glsl*/`
-uniform sampler2D uPointsData;
 
-out vec4 outPnt;  // result of iteration 
 
 uniform float u_a;// = -1.2924227902;
 uniform float u_b;// = -2.2028329188;
@@ -26,14 +24,6 @@ vec2 iterate_1(vec2 p){
         (1.-u_d)*sin(u_b * p.x) + u_d * cos(u_b * p.y));    
 }
 
-void main () {
-
-    vec4 p0 = texelFetch(uPointsData, ivec2(gl_FragCoord.xy), 0);
-    vec2 p1 = iterate(p0.xy);
-    float dist = colorize(p0.xy, p1);
-    
-    outPnt = vec4(p1, dist, 1.);
-
-}
+// main: iterator_main.glsl.mjs
 `;
 

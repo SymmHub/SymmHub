@@ -52,6 +52,7 @@ import {
     isVisualSymmetryEnabled,
     computeAutoPatternBox,
     COLOR_RULE_OFF,
+    COLOR_RULE_SUBGROUP_DOMAIN,
     COLOR_RULES,
     MAX_LAYERS,
     COLOR_MAX_LAST_FOLDS,
@@ -80,6 +81,14 @@ import {
     createAttractorCrown,
     crownFilterReach,
     CROWN_DEFAULT_FILTER_REACH,
+    SMOOTH_OFF,
+    SMOOTH_MODES,
+    SMOOTH_MIN_WIDTH,
+    SMOOTH_MAX_WIDTH,
+    SMOOTH_DEFAULT_WIDTH,
+    smoothModeOf,
+    smoothWidthOf,
+    makeSmoothPlan,
 } from './modules.js';
 
 const MYNAME = 'IteratedAttractor';
@@ -99,6 +108,26 @@ const TONE_KEYS = new Set(['gamma', 'contrast', 'brightness', 'saturation', 'dyn
 const CLASS_COLOR_KEYS = new Set(['classColoring', 'classColors', 'classInks', 'paperColor']);
 // the keys of the symmetry that change the chooser's lists only (no restart)
 const SYMMETRY_LIST_KEYS = new Set(['maxIndex']);
+
+// the map made smooth on the orbifold (grouplib SmoothCopies.js,
+// docs/symchaos_smooth_attractor_plan.md): off, or how the copies of a point near the paired
+// sides of F are mixed, and the width of the band as a part of F's radius. A document
+// without the keys is smoothing off.
+export const SMOOTH_DEFAULTS = Object.freeze({ smooth: SMOOTH_OFF, smoothWidth: SMOOTH_DEFAULT_WIDTH });
+
+/** the values of a document with the smoothing's keys it lacks set to their defaults */
+export function withSmoothDefaults(values) {
+    if (!values || typeof values !== 'object') return values;
+    const sym = (values.symmetry && typeof values.symmetry === 'object') ? values.symmetry : {};
+    return {
+        ...values,
+        symmetry: {
+            ...sym,
+            smooth:      smoothModeOf(sym.smooth ?? SMOOTH_DEFAULTS.smooth),
+            smoothWidth: smoothWidthOf(sym.smoothWidth ?? SMOOTH_DEFAULTS.smoothWidth),
+        },
+    };
+}
 
 const TONE_PRESETS = {
     default: {
@@ -332,6 +361,9 @@ function IteratedAttractor() {
             useOrbit:       COLOR_SYMMETRY_DEFAULTS.useOrbit,
             // the folds the rule 'last fold' looks back (plan 18): 1, the last one
             lastFolds:      COLOR_SYMMETRY_DEFAULTS.lastFolds,
+            // the smoothing on the orbifold: the mix of the copies, the band's width
+            smooth:         SMOOTH_DEFAULTS.smooth,
+            smoothWidth:    SMOOTH_DEFAULTS.smoothWidth,
         },
         state: {
             histogram:         null,
@@ -369,6 +401,8 @@ function IteratedAttractor() {
     // the pattern read beyond a texel (the last render's visualization layers)
     const mCrown = createAttractorCrown();
     let mCrownFilter = CROWN_DEFAULT_FILTER_REACH;
+    // the smoothing of the map on the orbifold of the last restart (SmoothCopies.js), null: off
+    let mSmoothPlan = null;
     // the renderer's table of subgroups (setGroupTables) and the chooser of the subgroup
     let mGroupTables = null;
     let mChooser = null;
@@ -552,6 +586,9 @@ function IteratedAttractor() {
             symmetryEnabled: !!mConfig.symmetry.enabled,
             symmetryMaxIter: mConfig.symmetry.maxIter || 5,
             useCrown:        !!mConfig.symmetry.crown,
+            // the smoothing on the orbifold (the GPU's and the CPU's)
+            smooth:          smoothActive() ? mConfig.symmetry.smooth : SMOOTH_OFF,
+            smoothWidth:     mConfig.symmetry.smoothWidth,
             pointSize:       mConfig.coloring.pointSize || 1,
             bufferWidth:     mConfig.state.bufferWidth || 1000,
         };
@@ -1044,6 +1081,23 @@ function IteratedAttractor() {
         return (it.batchCount || 0) >= Math.max(1, it.maxBatchCount || 1);
     }
 
+    /** the GPU iterates */
+    function gpuRunning() {
+        return !!mConfig.iterations.useGPU && mIterator !== mIteratorCPU;
+    }
+
+    /**
+     * the map is smoothed on the orbifold: a mode other than off while the points are folded,
+     * and not by the rule 'subgroup domain' (its second rule moves the point to its cell)
+     */
+    function smoothActive() {
+        const sym = mConfig.symmetry;
+        if (smoothModeOf(sym.smooth) === SMOOTH_OFF) return false;
+        const rule = colorRuleOf(sym);
+        if (rule === COLOR_RULE_SUBGROUP_DOMAIN) return false;
+        return !!(sym.enabled || rule !== COLOR_RULE_OFF);
+    }
+
     function restartIterator() {
         if (DEBUG) console.log(`${MYNAME}.restartIterator()`);
         mGpuTimerRunId++;
@@ -1065,6 +1119,15 @@ function IteratedAttractor() {
         ensureHistogramLayout(colorSym ? colorSym.grid : layerGrid({ n: 1, width: state.bufferWidth }));
         // the crown of the group the points fold by, its copies' cells of the colour's classes
         const crownOn = !!mConfig.symmetry.crown && !!state.group && mCrown.update(state.group, colorSym);
+        // the smoothing of the map on the orbifold (SmoothCopies.js), of the group the points fold by
+        mSmoothPlan = smoothActive() ? makeSmoothPlan(state.group, {
+            mode:  mConfig.symmetry.smooth,
+            width: mConfig.symmetry.smoothWidth,
+        }) : null;
+        if (mSmoothPlan && (mSmoothPlan.problem || mSmoothPlan.note)) {
+            console.info(`${MYNAME}: smoothing: ${mSmoothPlan.problem || mSmoothPlan.note}`);
+        }
+        const smoothing = !!(mSmoothPlan && !mSmoothPlan.problem && mSmoothPlan.paired > 0);
         const iterParams = {
             histogram:    state.histogram,
             layers:       state.layers,
@@ -1078,9 +1141,12 @@ function IteratedAttractor() {
             colorSym,
             crown:        crownOn ? mCrown : null,
             crownFilter:  () => mCrownFilter,
+            smooth:       smoothing ? mSmoothPlan : null,
         };
 
-        mIterator = mConfig.iterations.useGPU ? mIteratorGPU : mIteratorCPU;
+        // a group whose sides or pairings are no maps of the plane smooths on the CPU only
+        const cpuOnly = smoothing && !mSmoothPlan.gpu;
+        mIterator = (mConfig.iterations.useGPU && !cpuOnly) ? mIteratorGPU : mIteratorCPU;
         mConfig.iterations.batchCount = 0;
         if (mParams?.iterations?.batchCount) mParams.iterations.batchCount.updateDisplay();
         if (mIterator) mIterator.restart(iterParams);
@@ -1956,6 +2022,9 @@ function IteratedAttractor() {
                 useOrbit:       ParamBool({ obj: cfg, key: 'useOrbit',  name: 'orbits',    onChange: onColorParam }),
                 // the rule 'last fold': the class of a hit walked by its last k folds (plan 18)
                 lastFolds:      ParamInt({  obj: cfg, key: 'lastFolds', name: 'last folds', min: 1, max: COLOR_MAX_LAST_FOLDS, onChange: onColorParam }),
+                // the map smoothed on the orbifold near the paired sides of F (SmoothCopies.js)
+                smooth:         ParamChoice({ obj: cfg, key: 'smooth', name: 'smooth', choice: SMOOTH_MODES, onChange: onchange }),
+                smoothWidth:    ParamFloat({ obj: cfg, key: 'smoothWidth', name: 'width', min: SMOOTH_MIN_WIDTH, max: SMOOTH_MAX_WIDTH, step: 0.001, onChange: onchange }),
                 colorStatus:    ParamString({ obj: mColorStatus, key: 'status', name: 'status', readOnly: true, serializable: false }),
             },
         });
@@ -2043,8 +2112,9 @@ function IteratedAttractor() {
     function setParamsMap(pmap, initialize = false) {
         if (DEBUG) console.log(`${MYNAME}.setParamsMap()`, pmap, initialize);
         const upgraded = upgradeAttractorParams(pmap);
-        // a document is the whole state: the colour keys it does not have are colour off
-        const values = initialize ? withColorDefaults(upgraded) : upgraded;
+        // a document is the whole state: the colour keys it does not have are colour off, the
+        // smoothing's keys it does not have smoothing off
+        const values = initialize ? withSmoothDefaults(withColorDefaults(upgraded)) : upgraded;
 
         mLoading++;
         own(() => {
@@ -2103,7 +2173,7 @@ function IteratedAttractor() {
         const bc = it.batchCount || 0;
         const max = Math.max(1, it.maxBatchCount);
         const pts = formatPointCount(mConfig.state.totalCount);
-        const engTag = it.useGPU ? 'GPU' : (isCpuOnlyAutoMode(it.perfMode) ? 'CPU64' : 'CPU');
+        const engTag = gpuRunning() ? 'GPU' : (isCpuOnlyAutoMode(it.perfMode) ? 'CPU64' : 'CPU');
         if (mConfig.state.attAnimator?.enabled && it.isRunning) {
             return `Anim ${Math.round((mConfig.state.attAnimator.getParams().fraction.getValue() || 0) * 100)}%`;
         }
@@ -2177,7 +2247,7 @@ function IteratedAttractor() {
             : 0;
         const engineLabel = auto
             ? base.engineLabel
-            : (it.useGPU ? `GPU (${base.tier})` : 'CPU 64-bit');
+            : (gpuRunning() ? `GPU (${base.tier})` : (it.useGPU ? 'CPU 64-bit (smoothing)' : 'CPU 64-bit'));
         return {
             ...base,
             mode:          it.perfMode,

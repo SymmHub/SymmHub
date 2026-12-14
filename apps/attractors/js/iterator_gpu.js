@@ -9,6 +9,7 @@ import {
     layerUniforms,
     crownReach,
     CROWN_GROUP,
+    smoothUniforms,
 } from './modules.js';
 
 const MYNAME = 'IteratorGPU';
@@ -30,6 +31,7 @@ export function IteratorGPU() {
         counters:           null,    // the last k folds: k classes a point (RGBA32UI pair), for k > 1
         step:               0,       // the steps since the restart (the counter a step starts)
         crownSeed:          0,       // the crown's random pick, a number a draw
+        smoothSeed:         0,       // the smoothing's random draw, a number a step
     };
     let mGL = null;
     let mIterParams = null;
@@ -211,7 +213,7 @@ export function IteratorGPU() {
         const { accumulate, startCount, iterPerFrame, accumThreshold, batchSize } = iterations;
         const { transScale, transCenter } = bufTrans;
 
-        const iterUni = attractor.getUniforms();
+        let iterUni = attractor.getUniforms();
 
         if (config.needRestart) {
             initBuffers(gl);
@@ -244,6 +246,10 @@ export function IteratorGPU() {
         // colour on (AttractorColorSym.js): the fold reads the class, the subgroup's domain in uSubData
         const colorSym = mIterParams.colorSym || null;
         if (colorSym) symUni.uSubData = colorSym.sampler;
+        // the smoothing (docs/symchaos_smooth_attractor_plan.md): the iterator's smooth variant
+        // mixes the map at the copies of a point near the paired sides of F
+        const smoothUni = smoothIteratorUniforms(transScale, transCenter);
+        if (smoothUni) iterUni = { ...iterUni, ...smoothUni };
         const coloringUni = {
             u_coloringType: ColoringTypes.getIndex(coloringType),
         };
@@ -285,6 +291,28 @@ export function IteratorGPU() {
         return batchesDone;
     }
 
+    /**
+     * the uniforms of the iterator's smooth variant, null when the step is not smoothed: the
+     * plan of the smoothing (iterParams.smooth, made by IteratedAttractors.js as the CPU's,
+     * with the group's sides and pairings for the shader), the points folded and not by the
+     * rule 'subgroup domain' (the CPU's iterateCpuBatch). With colour and random the iterator
+     * writes the code of the copy drawn into w, for the colour passes to walk
+     */
+    function smoothIteratorUniforms(transScale, transCenter) {
+        const plan = mIterParams.smooth || null;
+        const colorSym = (mIterParams.colorSym && mIterParams.group) ? mIterParams.colorSym : null;
+        const folded = !!colorSym || !!(mIterParams.symmetry && mIterParams.symmetry.enabled);
+        if (!plan || !folded || (colorSym && colorSym.moveToCell)) return null;
+        const uni = smoothUniforms(plan);
+        if (!(uni.uSmoothMode > 0)) return null;
+        return {
+            ...uni,
+            uTransScale:  transScale,
+            uTransCenter: transCenter,
+            uSmoothWord:  !!colorSym && uni.uSmoothMode === 1,
+        };
+    }
+
     function iterate(pointsData, iterUni, symUni, coloringUni) {
         if (DEBUG) console.log(`${MYNAME}.iterate()`);
         const gl = mGL;
@@ -303,10 +331,15 @@ export function IteratorGPU() {
             pointsData.swap();
         }
 
-        const iterProg = attractor.getIteratorProgram(gl);
+        // the smooth variant with the array of copies the group's plan asks for
+        const smoothing = iterUni.uSmoothMode > 0;
+        const iterProg = attractor.getIteratorProgram(gl, smoothing ? mIterParams.smooth.gpu.copies : 0);
         iterProg.bind();
         iterProg.setUniforms(iterUni);
         iterProg.setUniforms({ uPointsData: pointsData.read });
+        if (smoothing) {
+            iterProg.setUniforms({ uSmoothSeed: (mGpuConfig.smoothSeed = (mGpuConfig.smoothSeed + 1) >>> 0) });
+        }
         iterProg.setUniforms(coloringUni);
         iterProg.blit(pointsData.write);
         pointsData.swap();

@@ -43,6 +43,10 @@ import {
 } from './iterator_field_icons.glsl.mjs';
 
 import {
+    iterator_main_frag,
+} from './iterator_main.glsl.mjs';
+
+import {
     copy_vert,
     copy_frag,
 } from './copy.glsl.mjs';
@@ -56,6 +60,7 @@ import {
     symmetrization_class_pre,
     symmetrization_class_frag,
     subgroup_cell_frag,
+    smooth_word,
 } from './symmetrization_class.glsl.mjs';
 
 import {
@@ -89,6 +94,7 @@ export const Shaders = {
     iterator_tinkerbell_frag,
     iterator_mandelbrot_frag,
     iterator_field_icons_frag,
+    iterator_main_frag,
 
     colorize_frag,
 
@@ -99,6 +105,7 @@ export const Shaders = {
     symmetrization_class_pre,
     symmetrization_class_frag,
     subgroup_cell_frag,
+    smooth_word,
     last_folds_common,
     fold_counters_pre,
     fold_counters_frag,

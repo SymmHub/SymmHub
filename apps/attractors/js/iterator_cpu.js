@@ -9,6 +9,10 @@ import {
     ColoringTypes,
     layerUniforms,
     crownReach,
+    foldWordPerm,
+    makeSmoothBuffer,
+    smoothPoint,
+    copyWord,
 } from './modules.js';
 
 const MYNAME = 'IteratorCPU';
@@ -43,6 +47,9 @@ function computePointColorValue(coloringTypeIdx, x0, y0, x1, y1) {
  *     step             the steps since the restart, t (the counters' slots)
  *     activeLen        the numbers of array to step (default all)
  *     plan             the fold plan (default buildFastFoldPlan(group))
+ *     smooth           the smoothing's plan (grouplib makeSmoothPlan), null for the plain map
+ *     smoothBuf        its buffer (makeSmoothBuffer; default a new one)
+ *     random           () -> [0, 1) for the smoothing 'random' (default Math.random)
  *   }
  *
  * With colour on (docs/symchaos_color_symmetry_plan.md) the fold is on, it reads the class of
@@ -51,7 +58,13 @@ function computePointColorValue(coloringTypeIdx, x0, y0, x1, y1) {
  * point of class c is first moved into the c-th tile of the subgroup's domain, z = T_c(x),
  * and the map applies to z. With the last k folds the counter t mod k starts from F (class
  * 0), every counter walks the fold, and the class is the counter (t+1) mod k, which has
- * walked the folds of the last k steps (the GPU's foldCounters). Returns the mean colour value.
+ * walked the folds of the last k steps (the GPU's foldCounters).
+ *
+ * With the smoothing on (docs/symchaos_smooth_attractor_plan.md), while the points are folded
+ * and not by the rule 'subgroup domain', a point of F near a paired side is mapped by the mix
+ * of the map at its copies near F (grouplib SmoothCopies.js), in the group's coordinates. With
+ * 'random' the step first moves the point to the copy it draws: the classes walk the sides
+ * crossed to it before the fold's. Returns the mean colour value.
  */
 export function iterateCpuBatch(arg) {
     const { attractor, group, symmetry, bufTrans, coloringTypeIdx, array } = arg;
@@ -105,6 +118,34 @@ export function iterateCpuBatch(arg) {
     }
     const cells = (cs && cs.moveToCell) ? cs.cells : null;
 
+    // the smoothing: a plan with paired sides, the points folded, not the second colour rule
+    const sp = arg.smooth;
+    const smooth = (doFold && !cells && sp && !sp.problem && sp.paired > 0) ? sp : null;
+    const sbuf = smooth ? (arg.smoothBuf || makeSmoothBuffer()) : null;
+    const random = arg.random || Math.random;
+    const sOut = [0, 0];
+    const q0 = { x: 0, y: 0 };
+    const q1 = { x: 0, y: 0 };
+    // the point's own place in the group's coordinates: its map is the map of pnt0 into pnt1,
+    // so that a step that mixes nothing is today's step, number for number
+    let gx0 = NaN, gy0 = NaN;
+    // the map in the group's coordinates, z -> A f(A^-1 z)
+    const mapG = smooth ? (gx, gy, res) => {
+        let q = q1;
+        if (gx === gx0 && gy === gy0) {
+            attractor.cpuIteratePoint(pnt0, pnt1);
+            q = pnt1;
+        } else {
+            const dx = gx - cr;
+            const dy = gy - ci;
+            q0.x = (dx * sr + dy * si) * invScaleSq;
+            q0.y = (dy * sr - dx * si) * invScaleSq;
+            attractor.cpuIteratePoint(q0, q1);
+        }
+        res[0] = sr * q.x - si * q.y + cr;
+        res[1] = sr * q.y + si * q.x + ci;
+    } : null;
+
     for (let i = 0; i < len; i += 4) {
         pnt0.x = array[i];
         pnt0.y = array[i + 1];
@@ -121,16 +162,42 @@ export function iterateCpuBatch(arg) {
                 pnt0.y = (dy * sr - dx * si) * invScaleSq;
             }
         }
-        attractor.cpuIteratePoint(pnt0, pnt1);
-        let x1 = pnt1.x;
-        let y1 = pnt1.y;
+        let x1, y1;
+        // random: the sides crossed to the copy the step was taken from (none: the point)
+        let copied = null;
+        if (smooth) {
+            gx0 = sr * pnt0.x - si * pnt0.y + cr;
+            gy0 = sr * pnt0.y + si * pnt0.x + ci;
+            const n = smoothPoint(smooth, sbuf, gx0, gy0, mapG, sOut, random);
+            if (n <= 1 || sbuf.chosen === 0) {
+                // nothing mixed, or random took the point itself: the map of pnt0
+                x1 = pnt1.x;
+                y1 = pnt1.y;
+            } else {
+                if (sbuf.chosen > 0) copied = copyWord(sbuf, sbuf.chosen);
+                const dx = sOut[0] - cr;
+                const dy = sOut[1] - ci;
+                x1 = (dx * sr + dy * si) * invScaleSq;
+                y1 = (dy * sr - dx * si) * invScaleSq;
+            }
+        } else {
+            attractor.cpuIteratePoint(pnt0, pnt1);
+            x1 = pnt1.x;
+            y1 = pnt1.y;
+        }
         let cls = 0;
         if (doFold) {
             pb[0] = sr * x1 - si * y1 + cr;
             pb[1] = sr * y1 + si * x1 + ci;
             let folded;
             if (cs) {
-                const res = fastFoldPoint(group, pb, foldOpt);
+                // after a step from a copy the walk starts with the sides crossed to it (D5)
+                const opt = copied ? {
+                    ...foldOpt,
+                    initClass: walkClasses(cs.next, copied),
+                    initPerm:  foldOpt.sidePerms ? foldWordPerm(copied, foldOpt.sidePerms, foldOpt.useOrbit) : null,
+                } : foldOpt;
+                const res = fastFoldPoint(group, pb, opt);
                 folded = res.p;
                 cls = res.cls;
                 if (perms && res.perm) perms.set(res.perm, (i >> 2) * permN);
@@ -165,6 +232,14 @@ export function iterateCpuBatch(arg) {
     return avgDist / Math.max(1, len / 4);
 }
 
+/** the class a walk of the sides in word ends in from F (class 0), by the class table next[class][side] */
+function walkClasses(next, word) {
+    let c = 0;
+    if (!next) return c;
+    for (const side of word) c = next[c][side];
+    return c;
+}
+
 // the grid of the plain histogram, when the engine gives none
 const ONE_CELL = { n: 1, cols: 1, rows: 1, cell: 1, pitch: 1 };
 
@@ -185,6 +260,7 @@ export function IteratorCPU() {
         crownArray:         null,    // the crown's copies (AttractorCrown.js), 4 numbers each
         crownSource:        null,    // the point each copy is of
         crownElement:       null,    // the element each copy is by
+        smoothBuf:          makeSmoothBuffer(),   // the copies of a point (the smoothing)
         posBuffer:          null,
         posLoc:             null,
         pointsPerIteration: 0,
@@ -273,6 +349,8 @@ export function IteratorCPU() {
             counters:  mCpuConfig.counterArray,
             step:      mCpuConfig.step,
             activeLen,
+            smooth:    mIterParams.smooth || null,
+            smoothBuf: mCpuConfig.smoothBuf,
         });
         mCpuConfig.step++;
     }

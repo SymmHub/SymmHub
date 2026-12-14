@@ -6,6 +6,7 @@ import {
     programBuilder,
     LibShaders,
     CROWN_GROUP,
+    SMOOTH_GPU_COPIES,
 } from './modules.js';
 
 
@@ -15,6 +16,8 @@ const complexFrag = {obj:LibShaders, id:'complex'};
 const isplaneFrag = {obj:LibShaders, id: 'isplane'};
 const inversiveSamplerFrag = {obj:LibShaders, id: 'inversiveSampler'};
 const subgroupFoldFrag = {obj:LibShaders, id: 'subgroupFold'};
+// the copies of a point near the paired sides of F (the smoothing, SmoothCopies.js on the CPU)
+const smoothCopiesFrag = {obj:LibShaders, id: 'smoothCopies'};
 // the tone mapping of the histogram, the library's (the colour picture of DensityLayers.js takes it too)
 const densityToneFrag = {obj:LibShaders, id: 'densityTone'};
 
@@ -34,6 +37,7 @@ const iteratorConradiFrag   = {obj:AttShaders, id:'iterator_conradi_frag' };
 const iteratorTinkerbellFrag   = {obj:AttShaders, id:'iterator_tinkerbell_frag' };
 const iteratorMandelbrotFrag   = {obj:AttShaders, id:'iterator_mandelbrot_frag' };
 const iteratorFieldIconsFrag   = {obj:AttShaders, id:'iterator_field_icons_frag' };
+const iteratorMainFrag      = {obj:AttShaders, id:'iterator_main_frag' };
 
 const colorizeFrag          = {obj:AttShaders, id:'colorize_frag' };
 
@@ -43,6 +47,7 @@ const symmetrizationVert    = {obj:AttShaders, id:'symmetrization_vert' };
 const symmetrizationFrag    = {obj:AttShaders, id:'symmetrization_frag' };
 const symClassPre           = {obj:AttShaders, id:'symmetrization_class_pre' };
 const symClassFrag          = {obj:AttShaders, id:'symmetrization_class_frag' };
+const smoothWordFrag        = {obj:AttShaders, id:'smooth_word' };
 const subgroupCellFrag      = {obj:AttShaders, id:'subgroup_cell_frag' };
 const lastFoldsCommon       = {obj:AttShaders, id:'last_folds_common' };
 const foldCountersPre       = {obj:AttShaders, id:'fold_counters_pre' };
@@ -78,41 +83,29 @@ const gpuInitializer = {
     fs: {frags:[attUtils,initQrand2Frag]},
 }
 
-const iteratorClifford = {
-    name: 'iteratorClifford',
-    vs: {frags:[iteratorVert]},
-    fs: {frags:[colorizeFrag, iteratorCliffordFrag]},
-}
-
-const iteratorDeJong = {
-    name: 'iteratorDeJong',
-    vs: {frags:[iteratorVert]},
-    fs: {frags:[colorizeFrag, iteratorDeJongFrag]},
-}
-
-const iteratorConradi = {
-    name: 'iteratorConradi',
-    vs: {frags:[iteratorVert]},
-    fs: {frags:[colorizeFrag, iteratorConradiFrag]},
-}
-
-const iteratorTinkerbell = {
-    name: 'iteratorTinkerbell',
-    vs: {frags:[iteratorVert]},
-    fs: {frags:[colorizeFrag, iteratorTinkerbellFrag]},
-}
-
-
-const iteratorMandelbrot = {
-    name: 'iteratorMandelbrot',
-    vs: {frags:[iteratorVert]},
-    fs: {frags:[colorizeFrag, iteratorMandelbrotFrag]},
-}
-
-const iteratorFieldIcons = {
-    name: 'iteratorFieldIcons',
-    vs: {frags:[iteratorVert]},
-    fs: {frags:[colorizeFrag, complexFrag, iteratorFieldIconsFrag]},
+// the iterator programs: the attractor's frag (its iterate()) and the shared main
+// (shaders/iterator_main.glsl.mjs). The smooth variants (name + 'Smooth' + k, the attractor's
+// getIteratorProgram(gl, k)) map a point near the paired sides of F by the mix of the map at
+// its copies (docs/symchaos_smooth_attractor_plan.md), at most k of them (SMOOTH_GPU_COPIES:
+// the group's plan picks the smallest that holds its copies); the library's chunks come
+// before the attractor's frag, whose names (mandelbrot's scale) then hide none of theirs
+function iteratorPrograms(name, frag, extra = []) {
+    const programs = {
+        [name]: {
+            name,
+            vs: {frags:[iteratorVert]},
+            fs: {frags:[colorizeFrag, ...extra, frag, iteratorMainFrag]},
+        },
+    };
+    for (const k of SMOOTH_GPU_COPIES) {
+        programs[name + 'Smooth' + k] = {
+            name: name + 'Smooth' + k,
+            defines: `#define SMOOTH_COPIES 1\n#define SMOOTH_K ${k}\n`,
+            vs: {frags:[iteratorVert]},
+            fs: {frags:[complexFrag, smoothCopiesFrag, colorizeFrag, frag, iteratorMainFrag]},
+        };
+    }
+    return programs;
 }
 
 const gpuCopy = {
@@ -135,7 +128,7 @@ const symmetrizationClass = {
     name: 'symmetrizationClass',
     defines: '#define NO_PLAIN_FOLD 1\n',
     vs: {frags:[symmetrizationVert]},
-    fs: {frags:[isplaneFrag, inversiveSamplerFrag, complexFrag, symClassPre, subgroupFoldFrag, symClassFrag]},
+    fs: {frags:[isplaneFrag, inversiveSamplerFrag, complexFrag, symClassPre, subgroupFoldFrag, smoothWordFrag, symClassFrag]},
 }
 
 const subgroupCell = {
@@ -152,14 +145,14 @@ const foldCounters = {
     name: 'foldCounters',
     defines: '#define NO_PLAIN_FOLD 1\n#define SUB_FOLD_CROSSED(side) countersCross(side)\n',
     vs: {frags:[symmetrizationVert]},
-    fs: {frags:[isplaneFrag, inversiveSamplerFrag, complexFrag, symClassPre, lastFoldsCommon, foldCountersPre, subgroupFoldFrag, foldCountersFrag]},
+    fs: {frags:[isplaneFrag, inversiveSamplerFrag, complexFrag, symClassPre, lastFoldsCommon, foldCountersPre, subgroupFoldFrag, smoothWordFrag, foldCountersFrag]},
 }
 
 const symmetrizationClassK = {
     name: 'symmetrizationClassK',
     defines: '#define NO_PLAIN_FOLD 1\n#define CLASS_FROM_COUNTERS 1\n',
     vs: {frags:[symmetrizationVert]},
-    fs: {frags:[isplaneFrag, inversiveSamplerFrag, complexFrag, symClassPre, lastFoldsCommon, subgroupFoldFrag, symClassFrag]},
+    fs: {frags:[isplaneFrag, inversiveSamplerFrag, complexFrag, symClassPre, lastFoldsCommon, subgroupFoldFrag, smoothWordFrag, symClassFrag]},
 }
 
 
@@ -168,12 +161,12 @@ export const AttPrograms = programBuilder({
     accumulator,
     histogramRenderer,
     gpuInitializer,
-    iteratorClifford,
-    iteratorDeJong,
-    iteratorConradi,
-    iteratorTinkerbell,
-    iteratorMandelbrot,
-    iteratorFieldIcons,
+    ...iteratorPrograms('iteratorClifford',   iteratorCliffordFrag),
+    ...iteratorPrograms('iteratorDeJong',     iteratorDeJongFrag),
+    ...iteratorPrograms('iteratorConradi',    iteratorConradiFrag),
+    ...iteratorPrograms('iteratorTinkerbell', iteratorTinkerbellFrag),
+    ...iteratorPrograms('iteratorMandelbrot', iteratorMandelbrotFrag),
+    ...iteratorPrograms('iteratorFieldIcons', iteratorFieldIconsFrag, [complexFrag]),
     gpuCopy,
     symmetrization,
     symmetrizationClass,

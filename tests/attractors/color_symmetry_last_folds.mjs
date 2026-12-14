@@ -295,9 +295,9 @@ assert.ok(tot.moved > 0.05 * tot.hits, `k > 1 should change the classes of some 
     };
     const fc = defOf('foldCounters'), ck = defOf('symmetrizationClassK');
     assert.ok(fc.includes(`#define SUB_FOLD_CROSSED(side) countersCross(side)\\n`), 'foldCounters defines SUB_FOLD_CROSSED');
-    assert.match(fc, /lastFoldsCommon, foldCountersPre, subgroupFoldFrag, foldCountersFrag/, 'the prototype before the fold, the frag after it');
+    assert.match(fc, /lastFoldsCommon, foldCountersPre, subgroupFoldFrag, smoothWordFrag, foldCountersFrag/, 'the prototype before the fold, the frag after it');
     assert.ok(ck.includes('#define CLASS_FROM_COUNTERS 1\\n'), 'symmetrizationClassK reads the counters');
-    assert.match(ck, /lastFoldsCommon, subgroupFoldFrag, symClassFrag/);
+    assert.match(ck, /lastFoldsCommon, subgroupFoldFrag, smoothWordFrag, symClassFrag/);
     assert.match(progSrc, /foldCounters,\s*symmetrizationClassK,\s*\}, false\);/, 'both registered');
 
     // every sampler of the programs' own chunks is bound by the GPU iterator's step with k > 1
