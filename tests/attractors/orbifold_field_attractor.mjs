@@ -14,6 +14,8 @@
        engine gives the canonical group (canonical: true; the box then moves nothing)
     5. a document of the first version (no 'scale') keeps its look: the upgrade gives it the
        gradient's scale; a document with the key keeps it
+    6. the engine tells its listeners (the panel's formula) when the attractor gets another
+       group ('attGroup'), not when the same group is set again (a refit of the box)
 */
 
 import assert from 'node:assert/strict';
@@ -178,6 +180,40 @@ for (const [g, canonical] of [[P4, false], [FRIEZE, false], [KLM, false], [FRIEZ
     assert.equal(cur.attractor.params.scale, 'derivative', 'a scale kept');
     const other = upgradeAttractorParams({ attType: 'Clifford', attractor: { params: { a: 1 } } });
     assert.ok(!('scale' in other.attractor.params), 'another attractor: no scale');
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  6. the engine's 'attGroup': the panel's formula follows the group
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    // a headless engine (tests/attractors/engine_undo_and_tools.mjs's stand-ins)
+    const store = new Map();
+    globalThis.localStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+    const fakeEl = () => ({ style: { setProperty() {}, getPropertyValue: () => '' }, classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+        appendChild() {}, insertBefore() {}, addEventListener() {}, removeEventListener() {}, setAttribute() {}, firstChild: null });
+    globalThis.window = { localStorage: globalThis.localStorage, devicePixelRatio: 1, location: { search: '', hash: '', pathname: '/apps/attractors/att_wp.html' }, addEventListener() {}, removeEventListener() {} };
+    globalThis.document = { createElement: fakeEl, createTextNode: (t) => ({ nodeValue: t }), getElementById: () => null, getElementsByTagName: () => [fakeEl()], head: fakeEl(), body: fakeEl(), documentElement: fakeEl() };
+    const { IteratedAttractorCreator } = await import('../../apps/attractors/js/modules.js');
+
+    const pat = quiet(() => { const e = IteratedAttractorCreator.create(); e.init(null); return e; });
+    quiet(() => pat.getParams().attType.setValue('Orbifold Field'));
+    const reasons = [];
+    pat.addListener((info) => reasons.push(info && info.reason));
+    const groupEvents = () => reasons.filter(r => r === 'attGroup').length;
+    const formula = () => pat.getAttractor().getFormula();
+
+    quiet(() => pat.setGroup(P4));
+    assert.equal(groupEvents(), 1, 'a new group: attGroup');
+    assert.match(formula(), /on wallpaper/);
+    quiet(() => pat.setGroup(P4));
+    assert.equal(groupEvents(), 1, 'the same group again: no attGroup');
+    quiet(() => pat.setGroup(SPH));
+    assert.equal(groupEvents(), 2, 'another group: attGroup');
+    assert.match(formula(), /on spherical/, 'the formula names the group the panel is told of');
+    // a change of a parameter: 'attractor' (the panel's formula follows it too)
+    const n = reasons.length;
+    quiet(() => pat.getAttractor().getParams().amp.setValue(5));
+    assert.ok(reasons.slice(n).includes('attractor'), 'a parameter change: attractor');
 }
 
 console.log('orbifold_field_attractor: all passed');

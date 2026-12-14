@@ -421,6 +421,8 @@ function IteratedAttractor() {
     // Auto-fit pattern box & group-relative transform state
     let mGroupTransform = { translationX: 0, translationY: 0, rotation: 0, scale: 1 };
     let mCanonicalGroup = null;
+    // the group syncAttractorGroup last gave the attractor
+    let mAttractorGroupSent = undefined;
     let mCanonicalGroupSig = '';
     let mCachedFdInfo = null;
     let mLocalBox0 = null;
@@ -1118,7 +1120,14 @@ function IteratedAttractor() {
         const att = mConfig.state.attractor;
         if (!att || typeof att.setGroupContext !== 'function') return;
         const canon = mConfig.state.group && mCanonicalGroup ? mCanonicalGroup : null;
-        att.setGroupContext(canon || mConfig.state.group || null, mConfig.bufTrans, canon ? ATT_GROUP_OPTIONS_CANONICAL : ATT_GROUP_OPTIONS);
+        const group = canon || mConfig.state.group || null;
+        att.setGroupContext(group, mConfig.bufTrans, canon ? ATT_GROUP_OPTIONS_CANONICAL : ATT_GROUP_OPTIONS);
+        // another group for the attractor (not a refit of the box: the canonical group is one
+        // object while the group is unchanged): the panel's formula names it
+        if (group !== mAttractorGroupSent) {
+            mAttractorGroupSent = group;
+            notifyUI({ reason: 'attGroup' });
+        }
     }
 
     /** the attractor's map is a map of the orbifold of the group already */
