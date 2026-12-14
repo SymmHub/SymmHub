@@ -2,7 +2,7 @@
   tests/attractors/app_catalog_and_presets.mjs — Verification for SymChaos:
     1. APP_CATALOG integrity for attractors (index, thumb, all 6 pages & thumbPages)
     2. Portal & HTML metadata integrity (boot loader, viewport, no stale typos)
-    3. All 122 published presets across all 6 manifests: JSON parse, companion PNG,
+    3. All 126 published presets across all 6 manifests: JSON parse, companion PNG,
        and SymRendererUpgradeData + AttractorUpgradeData migration checks
     4. Shared bootstrap (attractorsUI, attractorsUIOptions) across all 5 UI modes
     5. Pruned shader directory & AttPrograms integrity
@@ -107,7 +107,7 @@ const {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-//  3. All 122 Published Presets Across All 6 Manifests
+//  3. All 126 Published Presets Across All 6 Manifests
 // ═════════════════════════════════════════════════════════════════════════════
 {
     const manifests = [
@@ -178,7 +178,7 @@ const {
         console.log = origLog;
         console.warn = origWarn;
     }
-    assert.equal(totalPresets, 122, `expected 122 published SymChaos presets, verified ${totalPresets}`);
+    assert.equal(totalPresets, 126, `expected 126 published SymChaos presets, verified ${totalPresets}`);
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -224,4 +224,4 @@ const {
     assert.ok(AttPrograms && typeof AttPrograms.getProgram === 'function');
 }
 
-console.log('app_catalog_and_presets: ALL PASSED (122 presets, 6 variants, 5 UI modes)');
+console.log('app_catalog_and_presets: ALL PASSED (126 presets, 6 variants, 5 UI modes)');
