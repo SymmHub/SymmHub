@@ -18,8 +18,10 @@ const inversiveSamplerFrag = {obj:LibShaders, id: 'inversiveSampler'};
 const subgroupFoldFrag = {obj:LibShaders, id: 'subgroupFold'};
 // the copies of a point near the paired sides of F (the smoothing, SmoothCopies.js on the CPU)
 const smoothCopiesFrag = {obj:LibShaders, id: 'smoothCopies'};
-// the map of a wallpaper group's orbifold made of an equivariant field (OrbifoldField.js on the CPU)
+// the map of a wallpaper group's, a frieze's or a rosette's orbifold made of an equivariant field (OrbifoldField.js on the CPU)
 const orbifoldFieldFrag = {obj:LibShaders, id: 'orbifoldField'};
+// the map of any group's orbifold made of a field of bumps (BumpField.js on the CPU)
+const orbifoldBumpsFrag = {obj:LibShaders, id: 'orbifoldBumps'};
 // the tone mapping of the histogram, the library's (the colour picture of DensityLayers.js takes it too)
 const densityToneFrag = {obj:LibShaders, id: 'densityTone'};
 
@@ -40,6 +42,7 @@ const iteratorTinkerbellFrag   = {obj:AttShaders, id:'iterator_tinkerbell_frag' 
 const iteratorMandelbrotFrag   = {obj:AttShaders, id:'iterator_mandelbrot_frag' };
 const iteratorFieldIconsFrag   = {obj:AttShaders, id:'iterator_field_icons_frag' };
 const iteratorOrbifoldFieldFrag = {obj:AttShaders, id:'iterator_orbifold_field_frag' };
+const iteratorOrbifoldBumpsFrag = {obj:AttShaders, id:'iterator_orbifold_bumps_frag' };
 const iteratorMainFrag      = {obj:AttShaders, id:'iterator_main_frag' };
 
 const colorizeFrag          = {obj:AttShaders, id:'colorize_frag' };
@@ -182,6 +185,7 @@ export const AttPrograms = programBuilder({
     ...iteratorPrograms('iteratorMandelbrot', iteratorMandelbrotFrag),
     ...iteratorPrograms('iteratorFieldIcons', iteratorFieldIconsFrag, [complexFrag]),
     ...iteratorPrograms('iteratorOrbifoldField', iteratorOrbifoldFieldFrag, [complexFrag, orbifoldFieldFrag]),
+    ...iteratorPrograms('iteratorOrbifoldBumps', iteratorOrbifoldBumpsFrag, [complexFrag, orbifoldBumpsFrag]),
     gpuCopy,
     symmetrization,
     symmetrizationClass,

@@ -265,6 +265,14 @@ export function upgradeAttractorParams(raw) {
         pmap.attractor = att;
     }
 
+    // 8. The Orbifold Field of the first version (2026-12-14) scaled its field by the field's own
+    //    RMS; since then by its derivative's (docs/symchaos_orbifold_field_plan.md 9.1): a
+    //    document without the key keeps its look
+    if (attType === 'Orbifold Field' && pmap.attractor && pmap.attractor.params
+        && typeof pmap.attractor.params === 'object' && !('scale' in pmap.attractor.params)) {
+        pmap.attractor = { ...pmap.attractor, params: { ...pmap.attractor.params, scale: 'gradient' } };
+    }
+
     // Ensure attType is the first key so ParamChoice switches attractor before attractor params apply
     const { attType: _ignored, ...rest } = pmap;
     return { attType, ...rest };

@@ -119,6 +119,9 @@ export {
     OF_MAX_FREQ,
     OF_MULTIPLIERS,
     OF_IDENTITY,
+    OF_SCALE_DERIVATIVE,
+    OF_SCALE_GRADIENT,
+    OF_SQUEEZE,
     multiplierSearchRange,
     searchChaoticMap,
     orbifoldGroupData,
@@ -127,6 +130,9 @@ export {
     orbifoldFieldMap,
     orbifoldFieldUniforms,
     probeOrbifoldMap,
+    makeBumpField,
+    bumpFieldMap,
+    bumpFieldUniforms,
 } from '../../../lib/grouplib/grouplib.js';
 
 export {

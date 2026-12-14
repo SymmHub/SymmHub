@@ -8,6 +8,9 @@ import {
     OF_MAX_FREQ,
     OF_MULTIPLIERS,
     OF_IDENTITY,
+    OF_SCALE_DERIVATIVE,
+    OF_SCALE_GRADIENT,
+    OF_SQUEEZE,
     multiplierSearchRange,
     searchChaoticMap,
     orbifoldGroupData,
@@ -16,41 +19,62 @@ import {
     orbifoldFieldMap,
     orbifoldFieldUniforms,
     probeOrbifoldMap,
+    makeBumpField,
+    bumpFieldMap,
+    bumpFieldUniforms,
 } from './modules.js';
 
 //
-//  attractor_orbifold_field.js — the attractor whose map is a map of the orbifold of the
-//  wallpaper group the points fold by (docs/symchaos_orbifold_field_plan.md, outside the
-//  repository; the library's lib/grouplib/OrbifoldField.js):
+//  attractor_orbifold_field.js — the attractor whose map is a map of the orbifold of the group
+//  the points fold by (docs/symchaos_orbifold_field_plan.md, outside the repository; the
+//  library's lib/grouplib/OrbifoldField.js and BumpField.js):
 //
-//      z' = c + M (z - c) + M v(z),   v = amp * (grad a + J grad b),   M a multiplier that passes
+//      z' = c + M (S (z - c) + v(z)),   v = amp * ((1 - curl) grad a + curl J grad b),
 //
-//  in the group's coordinates: a and b are random waves summed over G / L, so v is
-//  equivariant and the folded orbits never jump at a seam of F. The other attractors know no
-//  group; this one takes the group the points fold by and the transform between the
+//  M a multiplier that passes, S the squeeze toward a frieze's axis or a rosette's centre (the
+//  identity on a compact orbifold), in the group's coordinates; on a hyperbolic or spherical
+//  group the geodesic step z' = exp_z(v(z)). The field (the row 'field'):
+//    - waves: a and b random waves summed over G / L (the wallpaper groups, the friezes, the
+//      rosettes of order at most 64);
+//    - bumps: a and b sums of bumps at the orbit points of a few centres (every group with a
+//      circle absolute or none: hyperbolic and spherical ones too).
+//  v is equivariant, so the folded orbits never jump at a seam of F. The other attractors know
+//  no group; this one takes the group the points fold by and the transform between the
 //  attractor's coordinates and the group's from the engine (setGroupContext, at every
 //  restart; the transform read as it is when the map runs), and steps in the group's
-//  coordinates, so the transform of the attractor changes nothing in the picture.
+//  coordinates, so the transform of the attractor changes nothing in the picture. The engine
+//  gives the group in its maker's coordinates (canonical): the pattern box, fitted to the
+//  attractor on a frieze or a rosette, moves the group the points fold by, not this one.
 //
-//  A group that is not a wallpaper group (none, a rosette, a frieze, hyperbolic, spherical)
-//  gets the field of the square torus of side 1: no map of that group's orbifold.
+//  A group of no such kind (none, a Kleinian group, the upper half plane's) gets the waves of
+//  the square torus of side 1: no map of that group's orbifold.
 //
 
 const MYNAME = 'OrbifoldFieldAttractor';
 const DEBUG = false;
 
 // the names of the parameters the locks, the animation and setParamValues know, in order
-const paramNames = ['amp', 'curl', 'morph', 'seed'];
+const paramNames = ['amp', 'curl', 'morph', 'seed', 'squeeze'];
 // the animation drives the continuous ones only
-const ANIMATED = ['amp', 'curl', 'morph'];
-// no one set of parameters is chaotic on all 17 wallpaper groups: the engine has the attractor
-// search on the group when the user picks it (fitToGroup)
-const DEFAULTS = { seed: 6, amp: 0.55, curl: 0.5, morph: 0, freq: 1, multiplier: OF_IDENTITY };
+const ANIMATED = ['amp', 'curl', 'morph', 'squeeze'];
+const OF_FIELD_WAVES = 'waves';
+const OF_FIELD_BUMPS = 'bumps';
+// no one set of parameters is chaotic on every group: the engine has the attractor search on
+// the group when the user picks it, and so do Defaults and a change of multiplier or field
+// (fitToGroup)
+const DEFAULTS = {
+    field: OF_FIELD_WAVES, multiplier: OF_IDENTITY, seed: 6, amp: 4, curl: 0.5, morph: 0, freq: 1,
+    squeeze: OF_SQUEEZE, scale: OF_SCALE_DERIVATIVE,
+};
 const MULTIPLIER_NAMES = OF_MULTIPLIERS.map(m => m.name);
 // the search draws amp (log-uniform) and curl from the multiplier's ranges (multiplierSearchRange,
-// docs/symchaos_orbifold_field_plan.md section 6)
+// docs/symchaos_orbifold_field_plan.md sections 6 and 9.6), a frieze's or a rosette's squeeze
+// from SQUEEZE_RANGE over the multiplier's factor across
 const SEARCH_TRIES = 120;
 const MUTATE_TRIES = 30;
+const SQUEEZE_RANGE = [0.5, 0.95];
+// a map is taken as chaotic when this many probes in a row say so
+const CONFIRM_PROBES = 3;
 
 function OrbifoldFieldAttractor() {
 
@@ -66,8 +90,12 @@ function OrbifoldFieldAttractor() {
     let mTable = multiplierTable(mData);
     let mField = null;
     let mUniforms = null;
-    // the engine's bufTrans: transScale, transCenter (attractor -> group coordinates)
+    // the engine's bufTrans: transScale, transCenter (attractor -> the box's coordinates, the
+    // group's), canonScale, canonCenter (attractor -> the canonical ones, the group's with canonical)
     let mTrans = null;
+    let mCanonical = false;
+    // the engine's test: is a change of a parameter the user's (not a load, not an undo)
+    let mUserEdit = () => false;
     const mOut = [0, 0];
 
     initialize();
@@ -81,28 +109,51 @@ function OrbifoldFieldAttractor() {
 
     /**
      * the group the points fold by (the box's coordinates) and the engine's bufTrans; the
-     * field is made again when the group is another. The menu of multipliers lists those that
-     * pass for the group, and the one chosen (one that does not pass runs as the identity)
+     * field is made again when the group is another. The menus list the fields and the
+     * multipliers the group has, and the ones chosen (a value the group does not have runs
+     * as bumps or the identity)
      */
-    function setGroupContext(group, bufTrans) {
+    function setGroupContext(group, bufTrans, options = null) {
         mTrans = bufTrans || null;
+        mCanonical = !!(options && options.canonical);
+        if (options && typeof options.userEdit === 'function') mUserEdit = options.userEdit;
         if (group === mGroup) return;
         mGroup = group;
         mData = orbifoldGroupData(group || null);
         mTable = multiplierTable(mData);
         mField = null;
-        updateMultiplierChoices();
+        updateChoices();
     }
 
-    function updateMultiplierChoices() {
-        const names = MULTIPLIER_NAMES.filter(n => mTable.has(n));
+    /** the field that runs: bumps where chosen or where the group has no waves (a curved group), waves on the torus */
+    function fieldKind() {
+        if (!mData.sides) return OF_FIELD_WAVES;
+        if (mConfig.field === OF_FIELD_BUMPS || !(mData.euclidean && mData.wavesOK)) return OF_FIELD_BUMPS;
+        return OF_FIELD_WAVES;
+    }
+
+    /** the multiplier passes for the group and the field (bumps: not c + v) */
+    function multiplierPasses(name, kind = fieldKind()) {
+        const m = mTable.get(name);
+        return !!m && (kind === OF_FIELD_WAVES || m.across > 0);
+    }
+
+    function updateChoices() {
+        const fields = !mData.sides ? [OF_FIELD_WAVES]
+            : (mData.euclidean && mData.wavesOK ? [OF_FIELD_WAVES, OF_FIELD_BUMPS] : [OF_FIELD_BUMPS]);
+        if (!fields.includes(mConfig.field)) fields.push(mConfig.field);
+        if (mParams.field.updateChoices) mParams.field.updateChoices(fields);
+        const names = MULTIPLIER_NAMES.filter(n => multiplierPasses(n));
         if (!names.includes(mConfig.multiplier)) names.push(mConfig.multiplier);
         if (mParams.multiplier.updateChoices) mParams.multiplier.updateChoices(names);
     }
 
+    // the multiplier that runs (the identity where the chosen one does not pass)
+    const runningMultiplier = () => multiplierPasses(mConfig.multiplier) ? mConfig.multiplier : OF_IDENTITY;
+
     function field() {
         if (!mField) {
-            mField = makeOrbifoldField(mData, {
+            const opts = {
                 seed:       Math.round(mConfig.seed),
                 freq:       Math.round(mConfig.freq),
                 morph:      mConfig.morph,
@@ -110,8 +161,19 @@ function OrbifoldFieldAttractor() {
                 curl:       mConfig.curl,
                 multiplier: mConfig.multiplier,
                 table:      mTable,
-            });
-            mUniforms = orbifoldFieldUniforms(mField);
+                scale:      mConfig.scale,
+                squeeze:    mConfig.squeeze,
+            };
+            const kind = fieldKind();
+            const B = kind === OF_FIELD_BUMPS ? makeBumpField(mData, opts) : null;
+            if (B) {
+                mField = { kind, B, multiplier: B.multiplier, substituted: B.substituted, n: B.n };
+                mUniforms = bumpFieldUniforms(B);
+            } else {
+                const F = makeOrbifoldField(mData, opts);
+                mField = { kind: OF_FIELD_WAVES, F, multiplier: F.multiplier, substituted: F.substituted, n: F.n };
+                mUniforms = orbifoldFieldUniforms(F);
+            }
         }
         return mField;
     }
@@ -120,16 +182,27 @@ function OrbifoldFieldAttractor() {
 
     /** the map in the group's coordinates */
     function groupMap(x, y, out) {
-        return orbifoldFieldMap(field(), x, y, out);
+        const f = field();
+        return f.B ? bumpFieldMap(f.B, x, y, out) : orbifoldFieldMap(f.F, x, y, out);
+    }
+
+    // the attractor's coordinates to the group's: z = s p + c
+    function transScaleOf() {
+        if (!mTrans) return ONE;
+        return (mCanonical ? mTrans.canonScale : mTrans.transScale) || ONE;
+    }
+    function transCenterOf() {
+        if (!mTrans) return ZERO;
+        return (mCanonical ? mTrans.canonCenter : mTrans.transCenter) || ZERO;
     }
 
     function cpuIteratePoint(pnt0, pnt1) {
-        const s = mTrans && mTrans.transScale ? mTrans.transScale : ONE;
-        const c = mTrans && mTrans.transCenter ? mTrans.transCenter : ZERO;
+        const s = transScaleOf();
+        const c = transCenterOf();
         // z = s p + c (complex)
         const zx = s[0]*pnt0.x - s[1]*pnt0.y + c[0];
         const zy = s[0]*pnt0.y + s[1]*pnt0.x + c[1];
-        orbifoldFieldMap(field(), zx, zy, mOut);
+        groupMap(zx, zy, mOut);
         // p = (z - c) / s
         const dx = mOut[0] - c[0], dy = mOut[1] - c[1];
         const d = s[0]*s[0] + s[1]*s[1];
@@ -139,8 +212,8 @@ function OrbifoldFieldAttractor() {
 
     function getUniforms() {
         field();
-        const s = mTrans && mTrans.transScale ? mTrans.transScale : ONE;
-        const c = mTrans && mTrans.transCenter ? mTrans.transCenter : ZERO;
+        const s = transScaleOf();
+        const c = transCenterOf();
         return { ...mUniforms, uOfTransScale: [s[0], s[1]], uOfTransCenter: [c[0], c[1]] };
     }
 
@@ -152,6 +225,12 @@ function OrbifoldFieldAttractor() {
         return probeOrbifoldMap(mData, groupMap);
     }
 
+    /** chaotic by CONFIRM_PROBES probes in a row (one probe's verdict is random at the window's edges) */
+    function isChaotic() {
+        for (let k = 0; k < CONFIRM_PROBES; k++) if (!probe().chaotic) return false;
+        return true;
+    }
+
     const round4 = (v) => Math.round(v * 10000) / 10000;
 
     /**
@@ -161,20 +240,23 @@ function OrbifoldFieldAttractor() {
      */
     function search(propose, tries, lockedSet, bisect = false) {
         const locked = lockedSet instanceof Set ? lockedSet : new Set(lockedSet || []);
-        const keys = new Set(['seed', 'amp', 'curl', 'morph'].filter(k => !locked.has(k)));
+        const keys = new Set(['seed', 'amp', 'curl', 'morph', 'squeeze'].filter(k => !locked.has(k)));
         if (!keys.size) return false;
         const saved = { ...mConfig };
         const res = searchChaoticMap(
             (params) => { Object.assign(mConfig, params); return probe(); },
             () => { Object.assign(mConfig, saved); propose(keys, saved); return { ...mConfig }; },
-            { tries, ampRange: bisect && keys.has('amp') ? searchRange().amp : null, lyap0: (mTable.get(mConfig.multiplier) || mTable.get(OF_IDENTITY)).lyap0, round: round4 });
+            { tries, ampRange: bisect && keys.has('amp') ? searchRange().amp : null, lyap0: mTable.get(runningMultiplier()).lyap0, confirm: CONFIRM_PROBES - 1, round: round4 });
         Object.assign(mConfig, res.params || saved);
         mField = null;
         return true;
     }
 
     // the ranges of the multiplier the map uses (the identity's where it does not pass)
-    const searchRange = () => multiplierSearchRange(mTable.has(mConfig.multiplier) ? mConfig.multiplier : OF_IDENTITY);
+    const searchRange = () => multiplierSearchRange(runningMultiplier());
+
+    // the squeeze matters on a frieze or a rosette, for a multiplier with a linear part
+    const squeezes = () => mData.euclidean && mData.rank < 2 && mTable.get(runningMultiplier()).across > 0;
 
     // a random proposal for the unlocked keys: a new seed shows its own waves (morph 0); with
     // the seed locked the morph moves them
@@ -184,9 +266,16 @@ function OrbifoldFieldAttractor() {
         if (keys.has('amp')) mConfig.amp = round4(amp[0] * Math.pow(amp[1] / amp[0], Math.random()));
         if (keys.has('curl')) mConfig.curl = round4(curl[0] + (curl[1] - curl[0]) * Math.random());
         if (keys.has('morph')) mConfig.morph = keys.has('seed') ? 0 : round4(Math.random());
+        if (keys.has('squeeze') && squeezes()) {
+            const across = Math.max(1, mTable.get(runningMultiplier()).across);
+            mConfig.squeeze = round4((SQUEEZE_RANGE[0] + (SQUEEZE_RANGE[1] - SQUEEZE_RANGE[0]) * Math.random()) / across);
+        }
     }
 
     function randomize(lockedSet) {
+        // the search's ranges are those of the derivative's scale (a document of the first
+        // version moves to it)
+        mConfig.scale = OF_SCALE_DERIVATIVE;
         const changed = search(propose, SEARCH_TRIES, lockedSet, true);
         if (!changed) return false;
         updateDisplays();
@@ -197,9 +286,10 @@ function OrbifoldFieldAttractor() {
     function mutate(strength = 0.05, lockedSet = null) {
         const changed = search((keys, saved) => {
             const r = () => 2 * Math.random() - 1;
-            if (keys.has('amp')) mConfig.amp = round4(Math.max(0.001, Math.min(2, saved.amp * Math.exp(2 * strength * r()))));
+            if (keys.has('amp')) mConfig.amp = round4(Math.max(0.001, Math.min(40, saved.amp * Math.exp(2 * strength * r()))));
             if (keys.has('curl')) mConfig.curl = round4(Math.max(0, Math.min(1, saved.curl + strength * r())));
             if (keys.has('morph')) mConfig.morph = round4(Math.max(0, Math.min(1, saved.morph + strength * r())));
+            if (keys.has('squeeze') && squeezes()) mConfig.squeeze = round4(Math.max(0.01, Math.min(1, saved.squeeze + strength * r())));
         }, MUTATE_TRIES, lockedSet);
         if (!changed) return false;
         updateDisplays();
@@ -209,20 +299,44 @@ function OrbifoldFieldAttractor() {
 
     /**
      * the parameters made chaotic on the group when they are not (the engine, when the user
-     * chooses this attractor): the search of randomize, quietly (the engine restarts)
+     * chooses this attractor; Defaults; a user's change of multiplier or field): the search of
+     * randomize, quietly (the caller restarts)
      */
     function fitToGroup() {
-        if (probe().chaotic) return false;
+        // the row shows the field that runs (a curved group has bumps only)
+        if (mConfig.field !== fieldKind()) {
+            mConfig.field = fieldKind();
+            updateChoices();
+            mParams.field.updateDisplay();
+        }
+        if (isChaotic()) return false;
+        mConfig.scale = OF_SCALE_DERIVATIVE;
         search(propose, SEARCH_TRIES, null, true);
         updateDisplays();
         return true;
     }
 
+    /** the defaults, made chaotic on the group when they are not (plan G3) */
     function resetDefaults() {
         Object.assign(mConfig, DEFAULTS);
         mField = null;
-        updateMultiplierChoices();
+        updateChoices();
+        fitToGroup();
         updateDisplays();
+        onParamChanged();
+    }
+
+    /**
+     * a change of the multiplier or the field: the user's runs fitToGroup (plan G1: the window
+     * moves with them); a load's or an undo's keeps the values it brings
+     */
+    function onMapChanged() {
+        // the multipliers the field allows (bumps: no c + v)
+        updateChoices();
+        if (mUserEdit()) {
+            mConfig.scale = OF_SCALE_DERIVATIVE;
+            fitToGroup();
+        }
         onParamChanged();
     }
 
@@ -230,18 +344,29 @@ function OrbifoldFieldAttractor() {
 
     function makeParams(cfg, onc) {
         return {
-            multiplier: ParamChoice({ obj: cfg, key: 'multiplier', choice: MULTIPLIER_NAMES.filter(n => mTable.has(n)), onChange: onc }),
+            field:      ParamChoice({ obj: cfg, key: 'field', choice: [OF_FIELD_WAVES, OF_FIELD_BUMPS], onChange: () => onMapChanged() }),
+            multiplier: ParamChoice({ obj: cfg, key: 'multiplier', choice: MULTIPLIER_NAMES.filter(n => multiplierPasses(n, OF_FIELD_WAVES)), onChange: () => onMapChanged() }),
             seed:       ParamInt({ obj: cfg, key: 'seed', min: 0, max: 99999, onChange: onc }),
-            amp:        ParamFloat({ obj: cfg, key: 'amp', min: 0, max: 2, step: 0.0001, onChange: onc }),
+            amp:        ParamFloat({ obj: cfg, key: 'amp', min: 0, max: 40, step: 0.0001, onChange: onc }),
             curl:       ParamFloat({ obj: cfg, key: 'curl', min: 0, max: 1, step: 0.0001, onChange: onc }),
             morph:      ParamFloat({ obj: cfg, key: 'morph', min: 0, max: 1, step: 0.0001, onChange: onc }),
             freq:       ParamInt({ obj: cfg, key: 'freq', min: 1, max: OF_MAX_FREQ, onChange: onc }),
+            // a frieze's or a rosette's: the contraction toward its axis or centre
+            squeeze:    ParamFloat({ obj: cfg, key: 'squeeze', min: 0, max: 1, step: 0.0001, onChange: onc }),
             random:     ParamFunc({ func: () => randomize(), name: 'Random!' }),
+            // saved, not shown: the field's scale (OF_SCALE_*; a document without it the first version's)
+            scale:      ParamChoice({ obj: cfg, key: 'scale', choice: [OF_SCALE_DERIVATIVE, OF_SCALE_GRADIENT], onChange: onc }),
         };
     }
 
+    /** the panel's rows: the saved ones but the scale */
+    function getPanelParams() {
+        const { scale, ...shown } = mParams;
+        return shown;
+    }
+
     function updateDisplays() {
-        for (const k of ['multiplier', 'seed', 'amp', 'curl', 'morph', 'freq']) mParams[k].updateDisplay();
+        for (const k of ['field', 'multiplier', 'seed', 'amp', 'curl', 'morph', 'freq', 'squeeze']) mParams[k].updateDisplay();
     }
 
     function setParamValues(values) {
@@ -254,15 +379,22 @@ function OrbifoldFieldAttractor() {
     }
 
     function getFormula() {
-        const F = field();
-        const name = F.multiplier;
-        const map = name === OF_IDENTITY ? 'z′ = z + v(z)'
-            : (name === 'c + v' ? 'z′ = c + v(z)' : `z′ = c + M(z − c + v(z)), M = ${name}`);
-        const where = mData.euclidean
-            ? `on G: |G/L| = ${mData.order}, ${F.n} waves`
-            : 'the square torus: no wallpaper group';
-        const note = F.substituted ? ` (${mConfig.multiplier} does not pass to this orbifold: z + v)` : '';
-        return `${map}, v = amp·(∇a + J∇b) ${where}${note}`;
+        const f = field();
+        const name = f.multiplier;
+        const curved = mData.curved;
+        const sq = squeezes() ? 'S(z − c)' : 'z − c';
+        const map = curved ? 'z′ = exp_z(v(z))'
+            : (name === OF_IDENTITY ? (squeezes() ? 'z′ = c + S(z − c) + v(z)' : 'z′ = z + v(z)')
+            : (name === 'c + v' ? 'z′ = c + v(z)' : `z′ = c + M(${sq} + v(z)), M = ${name}`));
+        const v = f.kind === OF_FIELD_BUMPS ? 'bumps' : 'waves';
+        const where = mData.orbifold
+            ? `${mData.kind}${mData.euclidean ? ` |G/L| = ${mData.order}` : ''}, ${f.n} ${f.kind === OF_FIELD_BUMPS ? 'orbit points' : 'waves'}`
+            : 'the square torus: no group the field knows';
+        const notes = [];
+        if (squeezes()) notes.push(`S squeezes by ${mConfig.squeeze} ${mData.rank === 1 ? 'toward the axis' : 'toward the centre'}`);
+        if (f.substituted) notes.push(`${mConfig.multiplier} does not pass here: the identity`);
+        if (mConfig.field !== f.kind) notes.push(`no ${mConfig.field} for this group: ${f.kind}`);
+        return `${map}, v = amp·(∇a + J∇b), ${v} on ${where}${notes.length ? ' (' + notes.join('; ') + ')' : ''}`;
     }
 
     // ── events ───────────────────────────────────────────────────────────────
@@ -279,11 +411,13 @@ function OrbifoldFieldAttractor() {
 
     // smooth: 0, or the copies of the smooth variant (the engine smooths no map of the orbifold)
     function getIteratorProgram(gl, smooth = 0) {
-        return AttPrograms.getProgram(gl, smooth ? 'iteratorOrbifoldFieldSmooth' + smooth : 'iteratorOrbifoldField');
+        const name = field().kind === OF_FIELD_BUMPS ? 'iteratorOrbifoldBumps' : 'iteratorOrbifoldField';
+        return AttPrograms.getProgram(gl, smooth ? name + 'Smooth' + smooth : name);
     }
 
     myself = {
         getParams:          () => mParams,
+        getPanelParams,
         getParamNames:      () => paramNames,
         getFormula,
         getClassName:       () => MYNAME,
@@ -298,10 +432,12 @@ function OrbifoldFieldAttractor() {
         // the engine's hooks: the group the points fold by, and a map of the orbifold already
         setGroupContext,
         fitToGroup,
-        isOrbifoldMap:      () => mData.euclidean,
-        // for the tests: the map in the group's coordinates, its dynamics
+        isOrbifoldMap:      () => mData.orbifold,
+        // for the tests: the map in the group's coordinates, its dynamics, the field that runs
         groupMap,
         probe,
+        isChaotic,
+        fieldKind,
     };
     return myself;
 }
