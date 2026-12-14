@@ -922,6 +922,7 @@ function IteratedAttractor() {
         state.group = group;
         // the chooser reads the table of the group: none while it is calculated
         if (mChooser) mChooser.onGroupChanged();
+        syncAttractorGroup();
 
         if (meta && meta.groupTransform) {
             mGroupTransform = normalizeGroupTransform(meta.groupTransform);
@@ -1092,8 +1093,26 @@ function IteratedAttractor() {
     function smoothActive() {
         const sym = mConfig.symmetry;
         if (smoothModeOf(sym.smooth) === SMOOTH_OFF) return false;
+        // a map of the orbifold already (the Orbifold Field on a wallpaper group): nothing to smooth
+        if (attractorIsOrbifoldMap()) return false;
         const rule = colorRuleOf(sym);
         return !!(sym.enabled || rule !== COLOR_RULE_OFF);
+    }
+
+    /**
+     * an attractor that steps in the group's coordinates (the Orbifold Field) hears of the
+     * group the points fold by and of the transform between its coordinates and the group's
+     * (bufTrans, read as it is when the map runs)
+     */
+    function syncAttractorGroup() {
+        const att = mConfig.state.attractor;
+        if (att && typeof att.setGroupContext === 'function') att.setGroupContext(mConfig.state.group || null, mConfig.bufTrans);
+    }
+
+    /** the attractor's map is a map of the orbifold of the group already */
+    function attractorIsOrbifoldMap() {
+        const att = mConfig.state.attractor;
+        return !!(att && typeof att.isOrbifoldMap === 'function' && att.isOrbifoldMap());
     }
 
     function restartIterator() {
@@ -1106,6 +1125,7 @@ function IteratedAttractor() {
             applyAutoPlan();
         }
         const { state } = mConfig;
+        syncAttractorGroup();
         // the subgroup's domain from the group the points are folded by (null: the plain fold),
         // and the histogram's cells, one a class
         const colorSym = mColorSym.update(mConfig.symmetry, state.group, {
@@ -2063,6 +2083,10 @@ function IteratedAttractor() {
         state.attractor = newAtt;
         state.attAnimator.setParamSource(newAtt);
         state.attractor.addEventListener('attractorChanged', onAttractorChanged);
+        syncAttractorGroup();
+        // a user's switch (no load, no undo): an attractor that steps in the group's coordinates
+        // looks for chaotic parameters on this group, its defaults suiting one frame of a group only
+        if (mOwn === 0 && mLoading === 0 && typeof newAtt.fitToGroup === 'function') newAtt.fitToGroup();
         pruneLocksForCurrentAttractor();
         recordParamChange();
         onRestart();
