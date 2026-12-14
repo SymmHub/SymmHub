@@ -532,10 +532,19 @@ export function createAttractorPanel(host) {
     formulaCard.append(formulaText, lockRow);
     interior.appendChild(formulaCard);
 
+    // the formula alone: it names the group and the values of some parameters, so it follows
+    // a change of either (the text set only when it changes; the animation changes parameters
+    // at every frame)
+    function syncFormula() {
+        const att = pattern && pattern.getAttractor ? pattern.getAttractor() : null;
+        const text = (att && att.getFormula) ? att.getFormula() : '';
+        if (formulaText.textContent !== text) formulaText.textContent = text;
+        formulaText.hidden = !text;
+    }
+
     function rebuildFormulaAndLocks() {
         const att = pattern && pattern.getAttractor ? pattern.getAttractor() : null;
-        formulaText.textContent = (att && att.getFormula) ? att.getFormula() : '';
-        formulaText.hidden = !formulaText.textContent;
+        syncFormula();
 
         lockRow.replaceChildren();
         const names = (att && att.getParamNames) ? att.getParamNames() : [];
@@ -1216,6 +1225,8 @@ export function createAttractorPanel(host) {
                 rebuildFormulaAndLocks();
             } else if (info?.reason === 'locks') {
                 rebuildFormulaAndLocks();
+            } else if (info?.reason === 'attGroup' || info?.reason === 'attractor') {
+                syncFormula();
             } else if (info?.reason === 'autoBox') {
                 if (host.refreshToolUI) host.refreshToolUI();
             }
