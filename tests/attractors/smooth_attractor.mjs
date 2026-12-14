@@ -9,12 +9,14 @@
        number for number
     2. δ -> 0: every mode steps the points as today, number for number, the classes of the
        rule 'last fold' too
-    3. mean and equivariant: a step is the library's smoothed map of the point in the
-       group's coordinates, folded; some points mix copies
+    3. mean, equivariant and shortest: a step is the library's smoothed map of the point in
+       the group's coordinates, folded; some points mix copies; under shortest the class is
+       the plain fold's of the step (no walk)
     4. random: a step takes the copy the random number draws (the library's weights), the
        class walks the copy's sides before the fold's (fastFoldPoint from that class)
     5. the engine: off and 0.05 by default; saved and loaded; a document without the keys
-       opens with off; AutoPerf runs a smoothed workload on the GPU (since phase B), at a higher cost
+       opens with off; AutoPerf runs a smoothed workload on the GPU (since phase B), at a higher
+       cost, shortest's higher still
 
   Wallpaper groups and a hyperbolic triangle group, the Clifford attractor in a box turned
   and scaled against the group.
@@ -92,7 +94,7 @@ const quiet = (fn) => {
 const POINTS = 200;
 const STEPS = 8;
 const MAX_ITER = 60;
-const MODES = ['random', 'mean', 'equivariant'];
+const MODES = ['random', 'mean', 'equivariant', 'shortest'];
 
 const asGroup = (g) => (g instanceof Group) ? g : new Group(g);
 const GROUPS = [
@@ -192,13 +194,14 @@ for (const [label, group] of GROUPS) {
         tot.zero++;
     }
 
-    // ---- 3. mean and equivariant: the library's map, folded
-    for (const mode of ['mean', 'equivariant']) {
+    // ---- 3. mean, equivariant and shortest: the library's map, folded
+    for (const mode of ['mean', 'equivariant', 'shortest']) {
         const plan = makeSmoothPlan(group, { mode, width: 0.25 });
         const a = startArray(arg);
+        const cls = new Uint8Array(POINTS);
         for (let t = 0; t < 3; t++) {
             const prev = a.slice();
-            iterateCpuBatch({ ...arg, array: a, smooth: plan });
+            iterateCpuBatch({ ...arg, array: a, smooth: plan, colorSym: st, classes: cls });
             const buf = makeSmoothBuffer();
             for (let j = 0; j < POINTS; j++) {
                 const q = 4 * j;
@@ -206,10 +209,11 @@ for (const [label, group] of GROUPS) {
                 const out = [0, 0];
                 const n = smoothPoint(plan, buf, g[0], g[1], mapG, out);
                 if (n > 1) tot.mixed++;
-                const folded = fastFoldPoint(group, out, { plan: foldPlan, maxResidualSteps: MAX_ITER }).p;
-                const want = toAtt(folded);
+                const res = fastFoldPoint(group, out, { plan: foldPlan, subNext: st.next, initClass: 0, maxResidualSteps: MAX_ITER });
+                const want = toAtt(res.p);
                 const err = Math.hypot(want[0] - a[q], want[1] - a[q + 1]);
                 assert.ok(err < 1e-9, `${label} ${mode}: step ${t}, point ${j}: ${err} from the library's`);
+                assert.equal(cls[j], res.cls, `${label} ${mode}: step ${t}, point ${j}: the class the plain fold's`);
                 tot.checked++;
             }
         }
@@ -294,6 +298,10 @@ assert.ok(tot.classes > 0, `copies in another class: ${tot.classes}`);
     assert.equal(planAutoRun({ caps, mode: PERF_MODE_AUTO, workload: { symmetryEnabled: false, smooth: 'mean' } }).useGPU, true,
         'no fold, no smoothing');
     assert.ok(computeWorkloadCost({ ...work, smooth: 'random' }, false) > computeWorkloadCost(work, false));
+    for (const gpu of [true, false]) {
+        assert.ok(computeWorkloadCost({ ...work, smooth: 'shortest' }, gpu) > computeWorkloadCost({ ...work, smooth: 'mean' }, gpu),
+            'shortest costs more than mean');
+    }
 }
 
 console.log(`smooth_attractor: ${GROUPS.length} groups; off ${tot.off}, δ = 0 ${tot.zero} runs as today; ` +
