@@ -88,7 +88,9 @@ const gpuInitializer = {
 // getIteratorProgram(gl, k)) map a point near the paired sides of F by the mix of the map at
 // its copies (docs/symchaos_smooth_attractor_plan.md), at most k of them (SMOOTH_GPU_COPIES:
 // the group's plan picks the smallest that holds its copies); the library's chunks come
-// before the attractor's frag, whose names (mandelbrot's scale) then hide none of theirs
+// before the attractor's frag, whose names (mandelbrot's scale) then hide none of theirs.
+// Their 'H' variants (name + 'Smooth' + k + 'H', getIteratorProgram(gl, k + 'H')) smooth on
+// the subgroup's orbifold of the rule 'subgroup domain', with its class table and cells
 function iteratorPrograms(name, frag, extra = []) {
     const programs = {
         [name]: {
@@ -103,6 +105,13 @@ function iteratorPrograms(name, frag, extra = []) {
             defines: `#define SMOOTH_COPIES 1\n#define SMOOTH_K ${k}\n`,
             vs: {frags:[iteratorVert]},
             fs: {frags:[complexFrag, smoothCopiesFrag, colorizeFrag, frag, iteratorMainFrag]},
+        };
+        programs[name + 'Smooth' + k + 'H'] = {
+            name: name + 'Smooth' + k + 'H',
+            defines: `#define SMOOTH_COPIES 1\n#define SMOOTH_K ${k}\n#define SMOOTH_CELLS 1\n#define NO_FOLD_CODE 1\n`,
+            vs: {frags:[iteratorVert]},
+            fs: {frags:[isplaneFrag, inversiveSamplerFrag, complexFrag, symClassPre, subgroupFoldFrag,
+                        smoothCopiesFrag, colorizeFrag, frag, iteratorMainFrag]},
         };
     }
     return programs;

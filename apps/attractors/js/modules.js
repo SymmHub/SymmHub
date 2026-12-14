@@ -111,6 +111,7 @@ export {
     makeSmoothPlan,
     makeSmoothBuffer,
     smoothPoint,
+    smoothCellPoint,
     copyWord,
     smoothUniforms,
     SMOOTH_GPU_COPIES,

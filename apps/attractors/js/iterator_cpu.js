@@ -12,6 +12,7 @@ import {
     foldWordPerm,
     makeSmoothBuffer,
     smoothPoint,
+    smoothCellPoint,
     copyWord,
 } from './modules.js';
 
@@ -60,11 +61,13 @@ function computePointColorValue(coloringTypeIdx, x0, y0, x1, y1) {
  * 0), every counter walks the fold, and the class is the counter (t+1) mod k, which has
  * walked the folds of the last k steps (the GPU's foldCounters).
  *
- * With the smoothing on (docs/symchaos_smooth_attractor_plan.md), while the points are folded
- * and not by the rule 'subgroup domain', a point of F near a paired side is mapped by the mix
- * of the map at its copies near F (grouplib SmoothCopies.js), in the group's coordinates. With
- * 'random' the step first moves the point to the copy it draws: the classes walk the sides
- * crossed to it before the fold's. Returns the mean colour value.
+ * With the smoothing on (docs/symchaos_smooth_attractor_plan.md), while the points are folded,
+ * a point of F near a paired side is mapped by the mix of the map at its copies near F
+ * (grouplib SmoothCopies.js), in the group's coordinates. With 'random' the step first moves
+ * the point to the copy it draws: the classes walk the sides crossed to it before the fold's.
+ * By the rule 'subgroup domain' the copies are the subgroup's, near its domain
+ * (smoothCellPoint): the point of class c at T_c x, its copies at T_{c_k} y_k; random moves
+ * to the copy drawn, and the class is the fold's alone. Returns the mean colour value.
  */
 export function iterateCpuBatch(arg) {
     const { attractor, group, symmetry, bufTrans, coloringTypeIdx, array } = arg;
@@ -118,10 +121,13 @@ export function iterateCpuBatch(arg) {
     }
     const cells = (cs && cs.moveToCell) ? cs.cells : null;
 
-    // the smoothing: a plan with paired sides, the points folded, not the second colour rule
+    // the smoothing: a plan with paired sides, the points folded; by the second colour rule
+    // over the subgroup's copies (the class and the moved point of each point in cellArg)
     const sp = arg.smooth;
-    const smooth = (doFold && !cells && sp && !sp.problem && sp.paired > 0) ? sp : null;
+    const smooth = (doFold && sp && !sp.problem && sp.paired > 0) ? sp : null;
     const sbuf = smooth ? (arg.smoothBuf || makeSmoothBuffer()) : null;
+    const cellArg = (smooth && cells) ? { cls: 0, next: cs.next, cells, zx: 0, zy: 0 } : null;
+    let sx = 0, sy = 0;   // the point before the second rule's move, in the group's coordinates
     const random = arg.random || Math.random;
     const sOut = [0, 0];
     const q0 = { x: 0, y: 0 };
@@ -151,6 +157,11 @@ export function iterateCpuBatch(arg) {
         pnt0.y = array[i + 1];
         if (cells) {
             const c = classes[i >> 2];
+            if (cellArg) {
+                cellArg.cls = c;
+                sx = sr * pnt0.x - si * pnt0.y + cr;
+                sy = sr * pnt0.y + si * pnt0.x + ci;
+            }
             if (c > 0) {
                 // the second rule: z = T_c(x), in the group's coordinates (T_0 is the identity)
                 const bx = sr * pnt0.x - si * pnt0.y + cr;
@@ -168,13 +179,22 @@ export function iterateCpuBatch(arg) {
         if (smooth) {
             gx0 = sr * pnt0.x - si * pnt0.y + cr;
             gy0 = sr * pnt0.y + si * pnt0.x + ci;
-            const n = smoothPoint(smooth, sbuf, gx0, gy0, mapG, sOut, random);
+            let n;
+            if (cellArg) {
+                // the subgroup's copies: x before the move, the map's own z = pnt0
+                cellArg.zx = gx0;
+                cellArg.zy = gy0;
+                n = smoothCellPoint(smooth, sbuf, sx, sy, cellArg, mapG, sOut, random);
+            } else {
+                n = smoothPoint(smooth, sbuf, gx0, gy0, mapG, sOut, random);
+            }
             if (n <= 1 || sbuf.chosen === 0) {
                 // nothing mixed, or random took the point itself: the map of pnt0
                 x1 = pnt1.x;
                 y1 = pnt1.y;
             } else {
-                if (sbuf.chosen > 0) copied = copyWord(sbuf, sbuf.chosen);
+                // random from a copy walks its sides (by the second rule the class is the fold's alone)
+                if (sbuf.chosen > 0 && !cellArg) copied = copyWord(sbuf, sbuf.chosen);
                 const dx = sOut[0] - cr;
                 const dy = sOut[1] - ci;
                 x1 = (dx * sr + dy * si) * invScaleSq;

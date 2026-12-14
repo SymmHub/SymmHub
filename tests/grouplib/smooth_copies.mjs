@@ -21,6 +21,12 @@
        words of four sides finds; the fold lands in F; at the seams the two points' steps are
        one point of the orbifold, but where copies of an image tie for the nearest (counted,
        few at 0.03); beyond the band the map itself
+    7. a subgroup's orbifold (phase D, smoothCellPoint), the subgroups of index 2 and 3 of the
+       presets' groups: every copy is the point by the subgroup (the subgroup's fold of both
+       the same); at a seam of F the two states of a point step to the same point (mean), to
+       points carried by the subgroup's element (equivariant), where the plain step jumps at
+       the seams of the subgroup's domain; a point near sides inside that domain only steps
+       as the map itself; δ -> 0 the map, number for number; shortest is the mean
 */
 
 import assert from 'node:assert/strict';
@@ -410,10 +416,140 @@ const short = { walks: 0, steps: 0, pairs: 0, ties: [0, 0, 0], worstMedian: 0, f
     assert.ok(short.ties[0] <= 0.02 * short.pairs / WIDTHS.length, `shortest ties at width 0.03: ${short.ties[0]}`);
 }
 
+// ═════════════════════════════════════════════════════════════════════════════
+//  7. a subgroup's orbifold
+// ═════════════════════════════════════════════════════════════════════════════
+const sub = { subgroups: 0, copies: 0, pairs: 0, plainJumps: 0, worstMean: 0, worstEquiv: 0, inside: 0, zero: 0 };
+{
+    const SD = await import('../../lib/grouplib/SubgroupDomain.js');
+    const { groupPresentation } = await import('../../lib/grouplib/GroupPresentation.js');
+    const { subgroupsData } = await import('../../lib/sublib/src/sublib.js');
+    for (const { label, group } of groups.values()) {
+        const base = makeSmoothPlan(group, { mode: SMOOTH_MEAN, width: 0.1, cells: true });
+        if (base.problem || base.paired === 0) continue;
+        const pres = groupPresentation(group);
+        let subs;
+        try {
+            subs = quiet(() => subgroupsData({ name: 'g', gens: pres.gens, relators: pres.relators, maxIndex: 3 })).subgroups.filter(s => s.index >= 2);
+        } catch (e) { continue; }
+        for (const sg of subs.slice(0, 2)) {
+            let domain;
+            try {
+                if (SD.cosetTableProblems({ group, cosets: sg.cosets }).length) continue;
+                domain = quiet(() => SD.buildSubgroupDomain({ group, cosets: sg.cosets }));
+            } catch (e) { continue; }
+            const table = SD.subgroupDomainTable(domain);
+            const cells = domain.cells.map(c => c.itrans);
+            const n = domain.n;
+            sub.subgroups++;
+            const move = (c, p) => c > 0 ? cells[c].transform(iPoint([p[0], p[1], 0, 0])).v.slice(0, 2) : [p[0], p[1]];
+            const hFold = (p) => SD.subgroupFold({ group, table, pnt: iPoint([p[0], p[1], 0, 0]), maxIterations: 200 });
+            const cellOf = (x, c) => ({ cls: c, next: table.next, cells, zx: move(c, x)[0], zy: move(c, x)[1] });
+            const pts = pointsOfF(base, group, 25);
+            for (const width of [0.1, 0.25]) {
+                const plans = {
+                    mean: makeSmoothPlan(group, { mode: SMOOTH_MEAN, width, cells: true }),
+                    equivariant: makeSmoothPlan(group, { mode: SMOOTH_EQUIVARIANT, width, cells: true }),
+                    shortest: makeSmoothPlan(group, { mode: SMOOTH_SHORTEST, width, cells: true }),
+                };
+                assert.equal(plans.shortest.shortest, false, 'shortest in a subgroup: the mean');
+                assert.match(plans.shortest.note, /subgroup/);
+                const f = makeMap(plans.mean), R = plans.mean.R, tol = 1e-6 * Math.max(1, R);
+                const a1 = [0, 0], a2 = [0, 0], fz = [0, 0];
+                for (let i = 0; i < plans.mean.m; i++) {
+                    if (plans.mean.mirror[i]) continue;
+                    for (const p0 of pts) {
+                        const p = onSide(plans.mean.fd[i], p0);
+                        const pin = inward(plans.mean.fd[i], p, 1e-9 * R), pout = inward(plans.mean.fd[i], p, -1e-9 * R);
+                        if (!G.inDomain(plans.mean, ...pin)) continue;
+                        const c0 = Math.floor(rnd() * n);
+                        // the other state of the point: the point beyond the side folded across it,
+                        // its class walked across it (T_c2 x2 = h T_c0 pout, h = T_c2 rev[i] T_c0^-1 in the subgroup)
+                        const x2 = plans.mean.rev[i].transform(iPoint([pout[0], pout[1], 0, 0])).v.slice(0, 2);
+                        const c2 = table.next[c0][i];
+                        if (!G.inDomain(plans.mean, ...x2)) continue;
+                        const cell1 = cellOf(pin, c0), cell2 = cellOf(x2, c2);
+                        // the mean: the same point
+                        G.smoothCellPoint(plans.mean, buf, pin[0], pin[1], cell1, f, a1);
+                        G.smoothCellPoint(plans.mean, bufQ, x2[0], x2[1], cell2, f, a2);
+                        const dm = Math.hypot(a1[0] - a2[0], a1[1] - a2[1]) / R;
+                        sub.worstMean = Math.max(sub.worstMean, dm);
+                        assert.ok(dm < 1e-6, `${label} [${sg.index}] w=${width}: the mean at a seam jumps ${dm} R`);
+                        // shortest is the mean
+                        G.smoothCellPoint(plans.shortest, bufQ, pin[0], pin[1], cell1, f, a2);
+                        assert.ok(a1[0] === a2[0] && a1[1] === a2[1], 'shortest in a subgroup: the mean');
+                        // the equivariant mean: carried by the subgroup's element h (T_c2 x2 = h z_out)
+                        G.smoothCellPoint(plans.equivariant, buf, pin[0], pin[1], cell1, f, a1);
+                        G.smoothCellPoint(plans.equivariant, bufQ, x2[0], x2[1], cell2, f, a2);
+                        let back = iPoint([a2[0], a2[1], 0, 0]);
+                        if (c2 > 0) back = cells[c2].inverseTransform(back);
+                        back = plans.mean.rev[i].inverseTransform(back);
+                        if (c0 > 0) back = cells[c0].transform(back);
+                        back = back.v;
+                        const de = Math.hypot(a1[0] - back[0], a1[1] - back[1]) / R;
+                        sub.worstEquiv = Math.max(sub.worstEquiv, de);
+                        assert.ok(de < 1e-6, `${label} [${sg.index}] w=${width}: the equivariant mean at a seam is off by ${de} R`);
+                        // the plain step: f at the two states' points
+                        const p1 = f(...cell1.zx !== undefined ? [cell1.zx, cell1.zy] : pin, [0, 0]);
+                        const p2 = f(cell2.zx, cell2.zy, [0, 0]);
+                        if (Math.hypot(p1[0] - p2[0], p1[1] - p2[1]) > 1e-3 * R) sub.plainJumps++;
+                        sub.pairs++;
+                    }
+                }
+                // points of F (off the sides) of every class: every copy is the point by the
+                // subgroup; one whose copies are all itself steps as the map
+                for (const p of pts) {
+                    const cell = cellOf(p, Math.floor(rnd() * n));
+                    const k = smoothCellPointChecked(plans.mean, p, cell);
+                    if (!k.inside) continue;
+                    G.smoothCellPoint(plans.mean, buf, p[0], p[1], cell, f, a1);
+                    f(cell.zx, cell.zy, fz);
+                    assert.ok(Math.hypot(a1[0] - fz[0], a1[1] - fz[1]) < 1e-12 * Math.max(1, R), `${label}: inside the subgroup's domain the map`);
+                    sub.inside++;
+                }
+            }
+            // δ -> 0: the map of z, number for number
+            const z0 = makeSmoothPlan(group, { mode: SMOOTH_EQUIVARIANT, width: SMOOTH_MIN_WIDTH, cells: true });
+            z0.delta = 0;
+            const f0 = makeMap(z0), o1 = [0, 0], o2 = [0, 0];
+            for (const p of pts) {
+                const cell = cellOf(p, Math.floor(rnd() * n));
+                G.smoothCellPoint(z0, buf, p[0], p[1], cell, f0, o1);
+                f0(cell.zx, cell.zy, o2);
+                assert.ok(o1[0] === o2[0] && o1[1] === o2[1], 'δ = 0: the map');
+                sub.zero++;
+            }
+
+            // the copies of x: each its point by the subgroup
+            function smoothCellPointChecked(plan, x, cell) {
+                const nk = G.smoothCellPoint(plan, buf, x[0], x[1], cell, (a, b, o) => { o[0] = a; o[1] = b; return o; }, [0, 0]);
+                const zf = hFold([cell.zx, cell.zy]);
+                let inside = nk > 1;
+                for (let k = 1; k < nk; k++) {
+                    if (buf.cls[k] < 0) continue;
+                    inside = false;
+                    const kf = hFold([buf.cx[k], buf.cy[k]]);
+                    assert.equal(kf.cls, zf.cls, `${label}: copy ${k} in the point's class`);
+                    assert.ok(Math.hypot(kf.pnt.v[0] - zf.pnt.v[0], kf.pnt.v[1] - zf.pnt.v[1]) < tolOf(plan), `${label}: copy ${k} is the point by the subgroup`);
+                    sub.copies++;
+                }
+                return { n: nk, inside };
+            }
+        }
+    }
+    assert.ok(sub.subgroups >= 20, `subgroups: ${sub.subgroups}`);
+    assert.ok(sub.pairs > 2000 && sub.plainJumps > 200, `seam pairs ${sub.pairs}, plain jumps ${sub.plainJumps}`);
+    assert.ok(sub.copies > 500 && sub.inside > 20, `copies ${sub.copies}, inside ${sub.inside}`);
+}
+function tolOf(plan) { return 1e-7 * Math.max(1, 3 * plan.R); }
+
 console.log(`smooth_copies: ${groups.size} groups of the presets, ${tot.groups} with paired sides; ${tot.seams} seams at ${WIDTHS.length} widths, ` +
     `${tot.pairs} pairs of points: today's map jumps up to ${tot.jumpToday.toFixed(2)} R; the copies differ by ${tot.worstSet.toExponential(1)}, ` +
     `the mean by ${tot.worstMean.toExponential(1)} R, the equivariant mean by ${tot.worstEqv.toExponential(1)}; ` +
     `${(tot.copies / tot.steps).toFixed(2)} copies a point on average; ${tot.truncated} points with too many copies`);
 console.log(`shortest: ${short.walks} walks the nearest copy (${short.steps} steps), ${short.folds} folds into F; ${short.pairs} seam pairs, ` +
     `median jump at most ${short.worstMedian.toExponential(1)} R, ties at ${WIDTHS.join(' / ')}: ${short.ties.join(' / ')}; ${short.far} points beyond the band the map itself`);
+console.log(`a subgroup's orbifold: ${sub.subgroups} subgroups; ${sub.copies} copies the point by the subgroup; ${sub.pairs} seam pairs ` +
+    `(the plain step jumps at ${sub.plainJumps}): the mean off by at most ${sub.worstMean.toExponential(1)} R, the equivariant mean ` +
+    `${sub.worstEquiv.toExponential(1)} R; ${sub.inside} points inside the subgroup's domain the map; δ = 0 ${sub.zero} the map`);
 console.log('smooth_copies: all passed');

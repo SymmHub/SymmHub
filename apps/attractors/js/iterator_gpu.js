@@ -294,23 +294,32 @@ export function IteratorGPU() {
     /**
      * the uniforms of the iterator's smooth variant, null when the step is not smoothed: the
      * plan of the smoothing (iterParams.smooth, made by IteratedAttractors.js as the CPU's,
-     * with the group's sides and pairings for the shader), the points folded and not by the
-     * rule 'subgroup domain' (the CPU's iterateCpuBatch). With colour and random the iterator
-     * writes the code of the copy drawn into w, for the colour passes to walk
+     * with the group's sides and pairings for the shader), the points folded (the CPU's
+     * iterateCpuBatch). With colour and random the iterator writes the code of the copy drawn
+     * into w, for the colour passes to walk; by the rule 'subgroup domain' the 'H' variant
+     * takes the subgroup's domain (uSubData) and walks no word (the class is the fold's)
      */
     function smoothIteratorUniforms(transScale, transCenter) {
         const plan = mIterParams.smooth || null;
         const colorSym = (mIterParams.colorSym && mIterParams.group) ? mIterParams.colorSym : null;
         const folded = !!colorSym || !!(mIterParams.symmetry && mIterParams.symmetry.enabled);
-        if (!plan || !folded || (colorSym && colorSym.moveToCell)) return null;
+        if (!plan || !folded) return null;
         const uni = smoothUniforms(plan);
         if (!(uni.uSmoothMode > 0)) return null;
+        const cells = !!(colorSym && colorSym.moveToCell);
         return {
             ...uni,
             uTransScale:  transScale,
             uTransCenter: transCenter,
-            uSmoothWord:  !!colorSym && uni.uSmoothMode === 1,
+            uSmoothWord:  !!colorSym && !cells && uni.uSmoothMode === 1,
+            ...(cells ? { uSubData: colorSym.sampler } : {}),
         };
+    }
+
+    /** the iterator's smooth variant takes the subgroup's domain (the rule 'subgroup domain') */
+    function smoothCells() {
+        const colorSym = (mIterParams.colorSym && mIterParams.group) ? mIterParams.colorSym : null;
+        return !!(colorSym && colorSym.moveToCell);
     }
 
     function iterate(pointsData, iterUni, symUni, coloringUni) {
@@ -321,7 +330,9 @@ export function IteratorGPU() {
         gl.disable(gl.BLEND);
         gl.viewport(0, 0, pointsData.width, pointsData.height);
 
-        if (colorSym && colorSym.moveToCell && mGpuConfig.classValid) {
+        // the class in w (the points folded once since the restart): the second rule moves them
+        const classValid = mGpuConfig.classValid;
+        if (colorSym && colorSym.moveToCell && classValid) {
             // the second rule: a point of class c moves into the c-th tile of the subgroup's domain
             const cellProg = AttPrograms.getProgram(gl, 'subgroupCell');
             cellProg.bind();
@@ -332,13 +343,16 @@ export function IteratorGPU() {
         }
 
         // the smooth variant with the array of copies the group's plan asks for
+        // (by the rule 'subgroup domain' its 'H' variant, the class in w once the points are folded)
         const smoothing = iterUni.uSmoothMode > 0;
-        const iterProg = attractor.getIteratorProgram(gl, smoothing ? mIterParams.smooth.gpu.copies : 0);
+        const cells = smoothing && smoothCells();
+        const iterProg = attractor.getIteratorProgram(gl, smoothing ? mIterParams.smooth.gpu.copies + (cells ? 'H' : '') : 0);
         iterProg.bind();
         iterProg.setUniforms(iterUni);
         iterProg.setUniforms({ uPointsData: pointsData.read });
         if (smoothing) {
             iterProg.setUniforms({ uSmoothSeed: (mGpuConfig.smoothSeed = (mGpuConfig.smoothSeed + 1) >>> 0) });
+            if (cells) iterProg.setUniforms({ uSmoothCellW: classValid });
         }
         iterProg.setUniforms(coloringUni);
         iterProg.blit(pointsData.write);

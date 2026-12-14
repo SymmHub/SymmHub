@@ -13,6 +13,11 @@
 //  copy drawn (SmoothCopies.smoothWordCode), which the colour passes walk before the fold's
 //  sides (symmetrization_class.glsl.mjs smooth_word).
 //
+//  With SMOOTH_CELLS (the rule 'subgroup domain'; the program's 'H' variant, with the
+//  subgroup's chunk) the point comes moved into its cell, T_c x, its class c in w when
+//  uSmoothCellW (after the first fold), and the copies are the subgroup's: the chunk's cell
+//  hooks read the subgroup's class table and cells (uSubData).
+//
 export const iterator_main_frag =
 /*glsl*/`
 uniform sampler2D uPointsData;
@@ -33,6 +38,22 @@ vec2 smoothMap(vec2 z){
     return smToGroup(iterate(smToAttractor(z)));
 }
 
+#ifdef SMOOTH_CELLS
+uniform bool uSmoothCellW;   // w holds the point's class (the points have been folded)
+
+int smoothCellNext(int cls, int side){
+    return subNextClass(cls, side);
+}
+
+vec2 smoothCellMove(int cls, vec2 p, bool inverse){
+    if(cls <= 0) return p;
+    vec3 q = vec3(p, 0.);
+    float scale = 1.;
+    subCellTransform(cls, inverse, q, scale);
+    return q.xy;
+}
+#endif
+
 // the seed of the point's random draw at this step
 uint smSeed(){
     uvec2 q = uvec2(gl_FragCoord.xy);
@@ -49,6 +70,11 @@ void main () {
 #ifdef SMOOTH_COPIES
     int code = 0;
     if(uSmoothMode != 0){
+#ifdef SMOOTH_CELLS
+        // the class of the point, as the cell pass read it (none: F itself)
+        scCell0 = uSmoothCellW ? int(p0.w + 0.5) : 0;
+        if(scCell0 <= 0 || scCell0 >= subCellCount()) scCell0 = 0;
+#endif
         vec2 fx;
         int n = smoothStep(smToGroup(p0.xy), smToGroup(p1), smSeed(), fx, code);
         // random from the point itself keeps its plain image
