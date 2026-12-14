@@ -52,7 +52,6 @@ import {
     isVisualSymmetryEnabled,
     computeAutoPatternBox,
     COLOR_RULE_OFF,
-    COLOR_RULE_SUBGROUP_DOMAIN,
     COLOR_RULES,
     MAX_LAYERS,
     COLOR_MAX_LAST_FOLDS,
@@ -1087,14 +1086,13 @@ function IteratedAttractor() {
     }
 
     /**
-     * the map is smoothed on the orbifold: a mode other than off while the points are folded,
-     * and not by the rule 'subgroup domain' (its second rule moves the point to its cell)
+     * the map is smoothed on the orbifold: a mode other than off while the points are folded
+     * (by the rule 'subgroup domain' on the subgroup's orbifold: SmoothCopies.smoothCellPoint)
      */
     function smoothActive() {
         const sym = mConfig.symmetry;
         if (smoothModeOf(sym.smooth) === SMOOTH_OFF) return false;
         const rule = colorRuleOf(sym);
-        if (rule === COLOR_RULE_SUBGROUP_DOMAIN) return false;
         return !!(sym.enabled || rule !== COLOR_RULE_OFF);
     }
 
@@ -1123,6 +1121,7 @@ function IteratedAttractor() {
         mSmoothPlan = smoothActive() ? makeSmoothPlan(state.group, {
             mode:  mConfig.symmetry.smooth,
             width: mConfig.symmetry.smoothWidth,
+            cells: !!(colorSym && colorSym.moveToCell),
         }) : null;
         if (mSmoothPlan && (mSmoothPlan.problem || mSmoothPlan.note)) {
             console.info(`${MYNAME}: smoothing: ${mSmoothPlan.problem || mSmoothPlan.note}`);

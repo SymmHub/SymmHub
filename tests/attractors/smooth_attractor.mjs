@@ -14,6 +14,9 @@
        the plain fold's of the step (no walk)
     4. random: a step takes the copy the random number draws (the library's weights), the
        class walks the copy's sides before the fold's (fastFoldPoint from that class)
+    4b. the rule 'subgroup domain' (phase D): δ -> 0 steps as today, classes too; a step is
+       the library's smoothCellPoint of the point before its move, at the moved point, folded
+       with the class from F's (random: the copy drawn, no walk)
     5. the engine: off and 0.05 by default; saved and loaded; a document without the keys
        opens with off; AutoPerf runs a smoothed workload on the GPU (since phase B), at a higher
        cost, shortest's higher still
@@ -63,6 +66,7 @@ const {
     iterateCpuBatch,
     createAttractorColorSym,
     COLOR_RULE_LAST_FOLD,
+    COLOR_RULE_SUBGROUP_DOMAIN,
     buildFastFoldPlan,
     fastFoldPoint,
     makeSmoothPlan,
@@ -81,7 +85,8 @@ const {
 } = await import('../../apps/attractors/js/modules.js');
 
 const { Group } = await import('../../lib/invlib/invlib.js');
-const { Group_WP, Group_KLM, smoothCopies, smoothPoint, copyWord } = await import('../../lib/grouplib/grouplib.js');
+const { Group_WP, Group_KLM, smoothCopies, smoothPoint, smoothCellPoint, copyWord } = await import('../../lib/grouplib/grouplib.js');
+const { iPoint } = await import('../../lib/invlib/invlib.js');
 const { groupPresentation } = await import('../../lib/grouplib/GroupPresentation.js');
 const { subgroupsData } = await import('../../lib/sublib/src/sublib.js');
 
@@ -139,7 +144,7 @@ function startArray(arg) {
 }
 
 const same = (a, b) => a.length === b.length && a.every((v, k) => v === b[k] || (Number.isNaN(v) && Number.isNaN(b[k])));
-const tot = { off: 0, zero: 0, mixed: 0, checked: 0, random: 0, copied: 0, classes: 0 };
+const tot = { off: 0, zero: 0, mixed: 0, checked: 0, random: 0, copied: 0, classes: 0, cellZero: 0, cellSteps: 0, cellMixed: 0, cellMoved: 0 };
 
 for (const [label, group] of GROUPS) {
     const plan0 = makeSmoothPlan(group, { mode: 'mean', width: 0.1 });
@@ -253,6 +258,77 @@ for (const [label, group] of GROUPS) {
         }
     }
 }
+// ---- 4b. the rule 'subgroup domain'
+for (const [label, group] of GROUPS) {
+    const plan0 = makeSmoothPlan(group, { mode: 'mean', width: 0.1 });
+    const { bufTrans, toGroup, toAtt } = boxFor(plan0);
+    const foldPlan = buildFastFoldPlan(group);
+    const symmetry = { enabled: true, maxIter: MAX_ITER };
+    const arg = { attractor: clifford, group, symmetry, bufTrans, coloringTypeIdx: 0, plan: foldPlan };
+    const mapG = (gx, gy, res) => {
+        const q = toAtt([gx, gy]);
+        const p1 = { x: 0, y: 0 };
+        clifford.cpuIteratePoint({ x: q[0], y: q[1] }, p1);
+        const z = toGroup(p1.x, p1.y);
+        res[0] = z[0]; res[1] = z[1];
+        return res;
+    };
+    const pres = groupPresentation(group);
+    const sub = quiet(() => subgroupsData({ name: 'g', gens: pres.gens, relators: pres.relators, maxIndex: 3 }))
+        .subgroups.find(s => s.index >= 2);
+    const cs = createAttractorColorSym();
+    cs.init(null);
+    const st = quiet(() => cs.update({ colorRule: COLOR_RULE_SUBGROUP_DOMAIN, cosets: sub.cosets }, group, { width: 1000 }));
+    assert.ok(st && st.moveToCell && st.cells, `${label}: the second rule's state`);
+    // the points folded once with their classes (the second rule's points, as a run has them)
+    const startCells = () => {
+        const a = startArray(arg), c = new Uint8Array(POINTS);
+        iterateCpuBatch({ ...arg, array: a, colorSym: st, classes: c });
+        return [a, c];
+    };
+    for (const mode of MODES) {
+        const plan = makeSmoothPlan(group, { mode, width: 0.1, cells: true });
+        plan.delta = 0;
+        const [a0, c0] = startCells(), a1 = a0.slice(), c1 = c0.slice();
+        for (let t = 0; t < STEPS; t++) {
+            iterateCpuBatch({ ...arg, array: a0, colorSym: st, classes: c0 });
+            iterateCpuBatch({ ...arg, array: a1, colorSym: st, classes: c1, smooth: plan, random: lcg(t) });
+        }
+        assert.ok(same(a0, a1), `${label} ${mode}: δ = 0 by the second rule steps as today`);
+        assert.ok(same(c0, c1), `${label} ${mode}: δ = 0 by the second rule, the classes as today`);
+        tot.cellZero++;
+    }
+    for (const mode of ['random', 'mean', 'equivariant', 'shortest']) {
+        const plan = makeSmoothPlan(group, { mode, width: 0.25, cells: true });
+        const [a, cls] = startCells();
+        for (let t = 0; t < 3; t++) {
+            const prev = a.slice(), prevCls = cls.slice();
+            iterateCpuBatch({ ...arg, array: a, colorSym: st, classes: cls, smooth: plan, random: lcg(300 + t) });
+            const replay = lcg(300 + t);
+            const buf = makeSmoothBuffer();
+            for (let j = 0; j < POINTS; j++) {
+                const q = 4 * j;
+                const c = prevCls[j];
+                const x = toGroup(prev[q], prev[q + 1]);
+                // the moved point as the iterator has it: z, in the attractor's coordinates, back
+                const zg = c > 0 ? st.cells[c].transform(iPoint([x[0], x[1], 0, 0])).v : x;
+                const z = toGroup(...toAtt(zg));
+                const out = [0, 0];
+                const n = smoothCellPoint(plan, buf, x[0], x[1], { cls: c, next: st.next, cells: st.cells, zx: z[0], zy: z[1] }, mapG, out, replay);
+                if (n > 1) tot.cellMixed++;
+                if (mode === 'random' && n > 1 && buf.chosen > 0) tot.cellMoved++;
+                const res = fastFoldPoint(group, out, { plan: foldPlan, subNext: st.next, initClass: 0, maxResidualSteps: MAX_ITER });
+                const want = toAtt(res.p);
+                const err = Math.hypot(want[0] - a[q], want[1] - a[q + 1]);
+                assert.ok(err < 1e-9, `${label} ${mode}: step ${t}, point ${j}: ${err} from the library's`);
+                assert.equal(cls[j], res.cls, `${label} ${mode}: step ${t}, point ${j}: the class the fold's`);
+                tot.cellSteps++;
+            }
+        }
+    }
+}
+assert.ok(tot.cellMixed > 50 && tot.cellMoved > 20, `by the second rule: ${tot.cellMixed} mixed, random from another point ${tot.cellMoved}`);
+
 assert.ok(tot.mixed > 50, `points that mix copies: ${tot.mixed}`);
 assert.ok(tot.copied > 20, `steps from a copy: ${tot.copied}`);
 assert.ok(tot.classes > 0, `copies in another class: ${tot.classes}`);
@@ -306,4 +382,6 @@ assert.ok(tot.classes > 0, `copies in another class: ${tot.classes}`);
 
 console.log(`smooth_attractor: ${GROUPS.length} groups; off ${tot.off}, δ = 0 ${tot.zero} runs as today; ` +
     `${tot.checked} steps the library's (${tot.mixed} mixed); ${tot.random} random steps, ${tot.copied} from a copy (${tot.classes} in another class)`);
+console.log(`by the rule 'subgroup domain': δ = 0 ${tot.cellZero} runs as today; ${tot.cellSteps} steps the library's ` +
+    `(${tot.cellMixed} mixed; random took another point ${tot.cellMoved} times)`);
 console.log('smooth_attractor: all passed');

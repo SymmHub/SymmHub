@@ -10,7 +10,8 @@
        size of SMOOTH_GPU_COPIES; one main (iterator_main.glsl.mjs), the attractor's frags
        none; the smooth ones define SMOOTH_COPIES and their SMOOTH_K, and put the library's
        chunk before the attractor's frag; getIteratorProgram(gl, k) takes the size k; the
-       colour passes include the word's chunk
+       colour passes include the word's chunk; the 'H' variants (k + 'H', the rule 'subgroup
+       domain') define SMOOTH_CELLS and have the subgroup's chunk and the main's cell hooks
     3. the uniforms (smoothUniforms): the mode, the mirrors, the sides and pairings, the
        geometry; mode 0 without a plan, with every side a mirror, without GPU data
     4. the shader's step, ported line for line to JS and run on the uniforms (float32, as the
@@ -21,8 +22,11 @@
     5. the word in w: the code round trips, a float holds it (base^maxDepth <= 2^24), the
        class passes' decode (smoothWordCode, smoothWordTop) gives the sides first crossed
        first
-    6. the engine: the GPU smooths when the plan has GPU data (the CPU otherwise), not by the
-       rule 'subgroup domain', with the program of the plan's size
+    6. the engine: the GPU smooths when the plan has GPU data (the CPU otherwise), with the
+       program of the plan's size, by the rule 'subgroup domain' its 'H' variant with the
+       subgroup's data and no word
+    7. the subgroup's domain (phase D): the shader's step with the cells, ported, on points of F
+       of every class, is the CPU's smoothCellPoint (mean, equivariant; shortest is the mean)
 
   Wallpaper, frieze, KLM and spherical groups, widths 0.03, 0.1 and 0.25 of F's radius.
 */
@@ -35,7 +39,7 @@ const { iPoint, SPLANE_PLANE } = await import('../../lib/invlib/invlib.js');
 const { ShaderFragments } = await import('../../lib/shaders/shaders.js');
 const quiet = (fn) => { const l = console.log, w = console.warn, e = console.error; console.log = console.warn = console.error = () => {}; try { return fn(); } finally { console.log = l; console.warn = w; console.error = e; } };
 
-const tot = { programs: 0, groups: 0, points: 0, near: 0, copies: 0, mostCopies: 0, words: 0, shortest: 0 };
+const tot = { programs: 0, groups: 0, points: 0, near: 0, copies: 0, mostCopies: 0, words: 0, shortest: 0, subgroups: 0, cellSteps: 0, cellSelf: 0 };
 
 // ═════════════════════════════════════════════════════════════════════════════
 //  1. the limits
@@ -117,6 +121,16 @@ assert.ok(!/^\S.*\[SMOOTH_K\]/m.test(chunk.slice(0, chunk.indexOf('int smoothSte
             assert.ok(step > 0 && iter > step && main > iter, `${name}Smooth${k}: the chunk, the attractor, the main`);
             assert.ok(sm.indexOf('vec2 cMul(') < step, 'the complex chunk before');
             assert.match(sm, /vec2 smoothMap\(vec2 z\)\{/, 'the main defines the map');
+            assert.ok(!sm.includes('#define SMOOTH_CELLS'), `${name}Smooth${k}: no cells`);
+            // the subgroup's domain: its chunk before the step, the hooks in the main
+            const sh = fsOf(`${name}Smooth${k}H`);
+            tot.programs++;
+            assert.equal(mains(sh), 1, `${name}Smooth${k}H: one main`);
+            assert.ok(sh.includes(`#define SMOOTH_K ${k}\n#define SMOOTH_CELLS 1\n#define NO_FOLD_CODE 1\n`), `${name}Smooth${k}H: its defines`);
+            const hStep = sh.indexOf('int smoothStep('), cellT = sh.indexOf('void subCellTransform(');
+            assert.ok(cellT > 0 && cellT < hStep, `${name}Smooth${k}H: the subgroup's chunk before the step`);
+            assert.match(sh, /vec2 smoothCellMove\(int cls, vec2 p, bool inverse\)\{/, 'the main moves to the cells');
+            assert.match(sh, /scCell0 = uSmoothCellW \? int\(p0\.w \+ 0\.5\) : 0;/, 'the class from w');
         }
         // the attractor picks the program of the size
         const att = name.replace('iterator', '');
@@ -134,7 +148,7 @@ assert.ok(!/^\S.*\[SMOOTH_K\]/m.test(chunk.slice(0, chunk.indexOf('int smoothSte
 //  3 and 4: the uniforms and the shader's step in JS
 // ═════════════════════════════════════════════════════════════════════════════
 // the step of smoothCopies.glsl.mjs, line for line, on the uniforms
-function shaderStep(u, K, x, fx0, map, rnd) {
+function shaderStep(u, K, x, fx0, map, rnd, cell = null) {
     const m = u.uSmoothSideCount, delta = u.uSmoothDelta;
     const mirror = (i) => ((u.uSmoothMirrors >> i) & 1) !== 0;
     const dist = (j, p) => {
@@ -262,6 +276,28 @@ function shaderStep(u, K, x, fx0, map, rnd) {
         return b;
     };
 
+    // the subgroup's domain (SMOOTH_CELLS): the includer's hooks, the class of a code
+    const cellMove = (c, p, inverse) => {
+        if (c <= 0) return p;
+        const q = iPoint([p[0], p[1], 0, 0]);
+        return (inverse ? cell.cells[c].inverseTransform(q) : cell.cells[c].transform(q)).v.slice(0, 2);
+    };
+    const cellOf = (code) => {
+        const depth = depthOf(code);
+        let pw = 1;
+        for (let s = 1; s < depth; s++) pw *= base;
+        let c = cell.cls;
+        for (let s = 0; s < depth; s++) {
+            const d = Math.floor(code / pw);
+            code -= d * pw;
+            pw = Math.floor(pw / base);
+            c = cell.next[c][d - 1];
+        }
+        return c;
+    };
+    const z0 = x;
+    if (cell && cell.cls > 0) x = cellMove(cell.cls, z0, true);
+
     const res = { n: 1, fx: fx0, code: 0, copies: [], truncated: false };
     let rho0 = 1, near = false;
     for (let j = 0; j < m; j++) {
@@ -294,7 +330,20 @@ function shaderStep(u, K, x, fx0, map, rnd) {
             cp.push([z[0], z[1], zc]);
             res.copies.push({ x: z[0], y: z[1], code: zc, rho: r });
             total += r;
-            if (random) {
+            if (cell) {
+                const ck = cellOf(zc);
+                const zh = cellMove(ck, z, false);
+                const self = Math.abs(zh[0] - z0[0]) + Math.abs(zh[1] - z0[1]) < u.uSmoothSame;
+                if (random) {
+                    if (rnd(cp.length) * total < r) { drawn = zh; res.code = self ? 0 : zc; }
+                } else if (self) {
+                    meanAdd(fx0, r);
+                } else {
+                    let f = map(zh);
+                    if (carry) f = cellMove(cell.cls, carryBack(zc, cellMove(ck, f, true)), false);
+                    meanAdd(f, r);
+                }
+            } else if (random) {
                 if (rnd(cp.length) * total < r) { drawn = z; res.code = zc; }
             } else if (!shortest) {
                 let f = map(z);
@@ -467,14 +516,73 @@ for (const [cls, params] of GROUPS) {
 {
     const gpuSrc = readFileSync(new URL('../../apps/attractors/js/iterator_gpu.js', import.meta.url), 'utf8');
     const uniSrc = gpuSrc.slice(gpuSrc.indexOf('function smoothIteratorUniforms('), gpuSrc.indexOf('function iterate('));
-    assert.match(uniSrc, /if \(!plan \|\| !folded \|\| \(colorSym && colorSym\.moveToCell\)\) return null;/, 'not by the rule subgroup domain');
-    assert.match(uniSrc, /uSmoothWord:\s*!!colorSym && uni\.uSmoothMode === 1/, 'the word under random with colour');
-    assert.match(gpuSrc, /attractor\.getIteratorProgram\(gl, smoothing \? mIterParams\.smooth\.gpu\.copies : 0\)/, 'the program of the plan\'s size');
+    assert.match(uniSrc, /if \(!plan \|\| !folded\) return null;/, 'by every rule');
+    assert.match(uniSrc, /uSmoothWord:\s*!!colorSym && !cells && uni\.uSmoothMode === 1/, 'the word under random with colour, not by the second rule');
+    assert.match(uniSrc, /cells \? \{ uSubData: colorSym\.sampler \}/, 'the subgroup\'s data by the second rule');
+    assert.match(gpuSrc, /attractor\.getIteratorProgram\(gl, smoothing \? mIterParams\.smooth\.gpu\.copies \+ \(cells \? 'H' : ''\) : 0\)/, 'the program of the plan\'s size');
+    assert.match(gpuSrc, /if \(cells\) iterProg\.setUniforms\(\{ uSmoothCellW: classValid \}\);/, 'the class in w once folded');
     const attSrc = readFileSync(new URL('../../apps/attractors/js/IteratedAttractors.js', import.meta.url), 'utf8');
     assert.match(attSrc, /const cpuOnly = smoothing && !mSmoothPlan\.gpu;/, 'the CPU when the plan has no GPU data');
 }
 
-console.log(`programs: ${tot.programs} smooth (${G.SMOOTH_GPU_COPIES.join(', ')} copies) and their plain ones`);
+// ═════════════════════════════════════════════════════════════════════════════
+//  7. the subgroup's domain
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    const { createAttractorColorSym, COLOR_RULE_SUBGROUP_DOMAIN } = await import('../../apps/attractors/js/modules.js');
+    const { groupPresentation } = await import('../../lib/grouplib/GroupPresentation.js');
+    const { subgroupsData } = await import('../../lib/sublib/src/sublib.js');
+    const { Group } = await import('../../lib/invlib/invlib.js');
+    const map = (p) => [0.7 * Math.sin(1.3 * p[1]) + 0.3 * p[0] - 0.05, 0.6 * Math.cos(1.1 * p[0]) - 0.2 * p[1] + 0.04];
+    const mapRes = (x, y, out) => { const r = map([x, y]); out[0] = r[0]; out[1] = r[1]; return out; };
+    for (const [cls, params] of [GROUPS[0], GROUPS[2], GROUPS[5], GROUPS[9], GROUPS[12]]) {
+        let group = quiet(() => new G[cls](params).getGroup());
+        if (!(group instanceof Group)) group = new Group(group);
+        const label = `${cls}:${params.type || `${params.K}${params.L}${params.M}`}`;
+        const pres = groupPresentation(group);
+        const subs = quiet(() => subgroupsData({ name: 'g', gens: pres.gens, relators: pres.relators, maxIndex: 3 })).subgroups.filter(s => s.index >= 2);
+        for (const sub of subs.slice(0, 2)) {
+            const cs = createAttractorColorSym();
+            cs.init(null);
+            const st = quiet(() => cs.update({ colorRule: COLOR_RULE_SUBGROUP_DOMAIN, cosets: sub.cosets }, group, { width: 1000 }));
+            if (!st || !st.cells) continue;
+            tot.subgroups++;
+            for (const mode of ['mean', 'equivariant', 'shortest']) {
+                const plan = G.makeSmoothPlan(group, { mode, width: 0.25, cells: true });
+                const u = G.smoothUniforms(plan);
+                assert.equal(u.uSmoothMode, plan.equivariant ? 3 : 2, `${label}: ${mode} by the second rule`);
+                const K = plan.gpu.copies, geom = plan.geometry.kind;
+                const tol = 5 * (geom === 'hyperbolic' ? 2e-4 : 2e-5) * plan.R;
+                const rnd = lcg(91 + tot.cellSteps);
+                const buf = G.makeSmoothBuffer(), out = [0, 0];
+                let done = 0, tries = 0;
+                while (done < 150 && tries++ < 20000) {
+                    const a = 2 * Math.PI * rnd(), r = 1.5 * plan.R * Math.sqrt(rnd());
+                    const f = group.toFundDomain({ pnt: iPoint([plan.centre[0] + r * Math.cos(a), plan.centre[1] + r * Math.sin(a), 0, 0]), maxIterations: 100 });
+                    if (!f.inDomain) continue;
+                    const x = [f.pnt.v[0], f.pnt.v[1]];
+                    const c0 = Math.floor(rnd() * st.n);
+                    const z = c0 > 0 ? st.cells[c0].transform(iPoint([x[0], x[1], 0, 0])).v.slice(0, 2) : x;
+                    const cell = { cls: c0, next: st.next, cells: st.cells, zx: z[0], zy: z[1] };
+                    const n = G.smoothCellPoint(plan, buf, x[0], x[1], cell, mapRes, out);
+                    if (n <= 1) continue;
+                    done++;
+                    const gs = shaderStep(u, K, z, map(z), map, () => 0.5, cell);
+                    assert.equal(gs.n, n, `${label} ${mode}: the copies`);
+                    const err = Math.hypot(gs.fx[0] - out[0], gs.fx[1] - out[1]);
+                    assert.ok(err < tol, `${label} [${sub.index}] ${mode}: the shader's step the CPU's (${err / plan.R} R)`);
+                    tot.cellSteps++;
+                    for (let k = 1; k < n; k++) if (buf.cls[k] < 0) tot.cellSelf++;
+                }
+                assert.equal(done, 150, `${label}: points near the sides`);
+            }
+        }
+    }
+    assert.ok(tot.subgroups >= 6, `subgroups: ${tot.subgroups}`);
+}
+
+console.log(`programs: ${tot.programs} smooth (${G.SMOOTH_GPU_COPIES.join(', ')} copies, plain and 'H') and their plain ones`);
+console.log(`the subgroup's domain: ${tot.subgroups} subgroups, ${tot.cellSteps} steps the CPU's (${tot.cellSelf} copies the point itself)`);
 console.log(`groups ${tot.groups}, widths ${WIDTHS.join(', ')}: ${tot.points} points of F, ${tot.near} near the sides with ${tot.copies} copies (at most ${tot.mostCopies}), the shader's step the CPU's`);
 console.log(`words: ${tot.words} codes decoded; shortest: ${tot.shortest} steps the CPU's`);
 console.log('smooth_gpu: all passed');
