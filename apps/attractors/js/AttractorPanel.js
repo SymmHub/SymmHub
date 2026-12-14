@@ -854,6 +854,17 @@ export function createAttractorPanel(host) {
             if (sym.enabled)  uiTree.symEnabled  = symFolder.contain(symRow.contain(sym.enabled,  { label: 'fold orbit', tooltip: 'Fold each iterated point into the symmetry group fundamental domain' }));
             if (sym.crown)    uiTree.symCrown    = symFolder.contain(symRow.contain(sym.crown,    { label: 'crown',      tooltip: 'Draw the points near the sides of the domain again in the tiles round it, so the tiles meet without a seam' }));
             if (sym.maxIter)        uiTree.symMaxIter = symFolder.contain(sym.maxIter);
+            // the map smoothed on the orbifold near the paired sides of the domain
+            // (SmoothCopies.js): the mix of the copies and the band's width, one row
+            if (sym.smooth && sym.smoothWidth) {
+                const smoothRow = ParamUiRow({ name: 'smooth', labelWidth: COLOR_LABEL_WIDTH,
+                    tooltip: 'smooth the map on the orbifold, so the cuts of the domain leave no edges in the attractor (CPU)' });
+                uiTree._symSmoothRow = symFolder.contain(smoothRow);
+                uiTree.symSmooth = symFolder.contain(smoothRow.contain(sym.smooth, {
+                    tooltip: 'off: the map as it is; random: the step from a copy of the point drawn by its weight; equivariant: the images of the copies carried back and averaged; mean: the images of the copies averaged' }));
+                uiTree.symSmoothWidth = symFolder.contain(smoothRow.contain(sym.smoothWidth, {
+                    width: '4.6em', tooltip: 'the width of the band along the paired sides, as a part of the radius of the domain' }));
+            }
             // colour symmetry (AttractorColorSym.js): the rule; the subgroup, chosen by its
             // index and its name (SubgroupChooser.js), the menu shows the max index and the
             // cosets as text; the colours of the classes (the picture only: coloring

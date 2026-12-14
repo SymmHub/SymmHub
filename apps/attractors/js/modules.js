@@ -99,6 +99,21 @@ export {
     subgroupDomainTable,
     packSubgroupDomainToSampler,
     cosetTableProblems,
+    foldWordPerm,
+    // the map made smooth on the orbifold (docs/symchaos_smooth_attractor_plan.md)
+    SMOOTH_OFF,
+    SMOOTH_MODES,
+    SMOOTH_MIN_WIDTH,
+    SMOOTH_MAX_WIDTH,
+    SMOOTH_DEFAULT_WIDTH,
+    smoothModeOf,
+    smoothWidthOf,
+    makeSmoothPlan,
+    makeSmoothBuffer,
+    smoothPoint,
+    copyWord,
+    smoothUniforms,
+    SMOOTH_GPU_COPIES,
 } from '../../../lib/grouplib/grouplib.js';
 
 export {
@@ -209,7 +224,7 @@ export {
 } from './AttractorCrown.js';
 
 export { createAttractorTransformTool } from './AttractorTransformTool.js';
-export { IteratedAttractorCreator }     from './IteratedAttractors.js';
+export { IteratedAttractorCreator, SMOOTH_DEFAULTS, withSmoothDefaults } from './IteratedAttractors.js';
 export { AttPrograms }                  from './att_programs.js';
 
 export {

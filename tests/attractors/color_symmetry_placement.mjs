@@ -424,7 +424,8 @@ assert.ok(tot.perfect > 1000 && tot.orbitKept > 100, `side checks: ${tot.perfect
     assert.match(ShaderFragments.densityLayers, /uniform bool uLayerOrbits;/);
     assert.match(ShaderFragments.densityLayers, /uniform int  uLayerHome;/);
     const { symmetrization_class_frag } = await import('../../apps/attractors/js/shaders/symmetrization_class.glsl.mjs');
-    assert.match(symmetrization_class_frag, /int cls = uClassStart;/);
+    // the class starts at uClassStart, walked first along the sides of the smoothing's copy (w < 0)
+    assert.match(symmetrization_class_frag, /int cls = smoothWordClass\(uClassStart, smoothWordCode\(p0\.w\)\);/);
     assert.match(symmetrization_class_frag, /float\(uCellBase \+ cls\)/);
 
     // the CPU draw binds a texture on every sampler of the accumulator: WebGL checks them all,

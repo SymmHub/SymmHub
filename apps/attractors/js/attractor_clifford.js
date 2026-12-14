@@ -125,8 +125,10 @@ function CliffordAttractor() {
         onParamChanged();
     }
 
-    function getIteratorProgram(gl) {
-        return AttPrograms.getProgram(gl, 'iteratorClifford');
+    // smooth: 0, or the copies of a point the variant which mixes the map at them holds
+    // (4, 8 or 16, att_programs.js)
+    function getIteratorProgram(gl, smooth = 0) {
+        return AttPrograms.getProgram(gl, smooth ? 'iteratorCliffordSmooth' + smooth : 'iteratorClifford');
     }
 
     myself = {

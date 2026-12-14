@@ -251,6 +251,11 @@ export function probeHardwareCapabilities(gl, env = {}) {
     };
 }
 
+/** the workload smooths the map on the orbifold (workload.smooth a mode, the points folded) */
+function smoothingOn(workload) {
+    return !!(workload && workload.symmetryEnabled && workload.smooth && workload.smooth !== 'off');
+}
+
 /**
  * Estimate relative per-point cost multiplier for the current attractor/symmetry workload.
  */
@@ -266,6 +271,13 @@ export function computeWorkloadCost(workload = {}, useGPU = true) {
     // (measured 2026-12-13, docs/symchaos_crown_plan.md)
     if (workload.useCrown && workload.symmetryEnabled) {
         cost *= useGPU ? 1.25 : 1.15;
+    }
+    // the smoothing on the orbifold (SmoothCopies.js): the map at 1.1 to 2 copies of a point
+    // for widths 0.03 to 0.25 of F's radius, and the copies found by their sides; on the GPU
+    // a batch of a million points took 0.73 to 0.89 ms against 0.63 to 0.67 without (wallpaper,
+    // KLM and spherical presets, measured 2026-12-13, docs/symchaos_smooth_attractor_plan.md)
+    if (smoothingOn(workload)) {
+        cost *= useGPU ? 1.3 : 1.5;
     }
     const ps = Number(workload.pointSize) || 1;
     if (ps > 1.5) {

@@ -1,0 +1,325 @@
+/*
+  tests/grouplib/smooth_copies.mjs — the map made smooth on the orbifold (lib/grouplib/SmoothCopies.js,
+  docs/symchaos_smooth_attractor_plan.md, phase A).
+
+    node tests/grouplib/smooth_copies.mjs
+
+    1. the plan: the modes and widths of values, the mirrors found (the pairing fixes the
+       side), the geometry of the mean, F's radius, a group of mirrors only has nothing to
+       smooth
+    2. the copies: the point first, every copy an image of the point by its word, every
+       weight > 0 and the weights summing to 1, the copies of a point beyond the band the
+       point alone
+    3. the seams: at both sides of every paired side of the groups of the SymChaos presets
+       (wallpaper, KLM, spherical, frieze), at widths 0.03, 0.1 and 0.25 of F's radius,
+       the copies of the two points are the same with the same weights, the mean is the
+       same and the equivariant mean is carried by the pairing (today's map jumps there)
+    4. the equivariant mean commutes with the pairings (the plane, the hyperboloid, the
+       sphere)
+    5. δ -> 0: the step is the map itself, number for number
+*/
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PRESETS = path.join(HERE, '../../apps/attractors/presets');
+
+const quiet = (fn) => {
+    const { log, warn, info } = console;
+    console.log = console.warn = console.info = () => {};
+    try { return fn(); } finally { console.log = log; console.warn = warn; console.info = info; }
+};
+
+const G = await import('../../lib/grouplib/grouplib.js');
+const { Group, iPoint, U4 } = await import('../../lib/invlib/invlib.js');
+const {
+    SMOOTH_OFF, SMOOTH_RANDOM, SMOOTH_EQUIVARIANT, SMOOTH_MEAN, SMOOTH_MODES,
+    SMOOTH_MIN_WIDTH, SMOOTH_MAX_WIDTH, SMOOTH_DEFAULT_WIDTH,
+    smoothModeOf, smoothWidthOf, smoothStep, makeSmoothPlan, makeSmoothBuffer,
+    smoothCopies, copyWord, smoothPoint, geometricMean, mirrorSides,
+} = G;
+
+let mSeed = 20261213;
+function rnd() {
+    mSeed = (Math.imul(mSeed, 1664525) + 1013904223) >>> 0;
+    return mSeed / 4294967296;
+}
+
+const makeGroup = (className, params) => {
+    const cls = { Group_WP: G.Group_WP, Group_KLM: G.Group_KLM, Group_Frieze: G.Group_Frieze, Group_Spherical: G.Group_Spherical }[className];
+    const g = quiet(() => new cls(params).getGroup());
+    return (g instanceof Group) ? g : new Group(g);
+};
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  1. the plan
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    assert.deepEqual(SMOOTH_MODES, ['off', 'random', 'equivariant', 'mean']);
+    assert.deepEqual(['random', 'mean', 'equivariant', 'off', 'x', undefined, null, 3].map(smoothModeOf),
+        ['random', 'mean', 'equivariant', 'off', 'off', 'off', 'off', 'off']);
+    assert.deepEqual([0.1, '0.2', 0, 9, -1, NaN, 'x'].map(smoothWidthOf),
+        [0.1, 0.2, SMOOTH_MIN_WIDTH, SMOOTH_MAX_WIDTH, SMOOTH_MIN_WIDTH, SMOOTH_DEFAULT_WIDTH, SMOOTH_DEFAULT_WIDTH]);
+    assert.equal(smoothStep(-1), 0);
+    assert.equal(smoothStep(1), 1);
+    assert.equal(smoothStep(0), 0.5);
+    for (let t = -1; t <= 1; t += 0.125) assert.ok(Math.abs(smoothStep(t) + smoothStep(-t) - 1) < 1e-15, 'S(t) + S(-t) = 1');
+
+    const wp = (type) => makeGroup('Group_WP', { type });
+    assert.equal(makeSmoothPlan(wp('442'), { mode: SMOOTH_OFF }), null, 'off: no plan');
+    assert.equal(makeSmoothPlan(null, { mode: SMOOTH_MEAN }), null, 'no group: no plan');
+    const cases = [
+        ['442', '000'], ['*442', '111'], ['4*2', '100'], ['o', '0000'], ['xx', '0000'], ['*2222', '1111'],
+    ];
+    for (const [type, mirrors] of cases) {
+        const plan = makeSmoothPlan(wp(type), { mode: SMOOTH_MEAN, width: 0.1 });
+        assert.equal(plan.mirror.map(Number).join(''), mirrors, `${type}: the mirrors`);
+        assert.equal(plan.paired, [...mirrors].filter(c => c === '0').length);
+        assert.equal(plan.geometry.kind, 'euclidean');
+        assert.ok(plan.R > 0.1 && plan.R < 2, `${type}: R ${plan.R}`);
+        assert.ok(Math.abs(plan.delta - 0.1 * plan.R) < 1e-15, 'the band is the width times R');
+    }
+    assert.match(makeSmoothPlan(wp('*442'), { mode: SMOOTH_MEAN }).note, /mirror/);
+    const h = makeSmoothPlan(makeGroup('Group_KLM', { K: 2, L: 7, M: 3 }), { mode: SMOOTH_EQUIVARIANT, width: 0.1 });
+    assert.equal(h.geometry.kind, 'hyperbolic');
+    assert.ok(h.equivariant);
+    const sph = makeSmoothPlan(makeGroup('Group_KLM', { K: 2, L: 3, M: 3 }), { mode: SMOOTH_EQUIVARIANT, width: 0.1 });
+    assert.equal(sph.geometry.kind, 'spherical');
+    assert.ok(sph.equivariant);
+    assert.equal(makeSmoothPlan(wp('442'), { mode: SMOOTH_MEAN }).equivariant, false, 'mean: not equivariant');
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  the groups of the presets
+// ═════════════════════════════════════════════════════════════════════════════
+const groups = new Map();
+for (const dir of ['wp', 'klm', 'spherical', 'frieze']) {
+    for (const file of fs.readdirSync(path.join(PRESETS, dir)).filter(f => f.endsWith('.json')).sort()) {
+        const j = JSON.parse(fs.readFileSync(path.join(PRESETS, dir, file), 'utf8'));
+        const g = j.params && j.params.symmetry && j.params.symmetry.group;
+        if (!g || !g.className) continue;
+        const className = String(g.className).replace(/-class$/, '');
+        const key = className + JSON.stringify(g.params);
+        if (groups.has(key)) continue;
+        const gp = g.params || {};
+        const label = (gp.K !== undefined) ? `${gp.s ? '*' : ''}${gp.K}${gp.L}${gp.M}` : `${gp.type}${gp.n !== undefined ? ' n=' + gp.n : ''}`;
+        groups.set(key, { label: `${dir}:${label}`, group: makeGroup(className, g.params) });
+    }
+}
+assert.ok(groups.size >= 20, `the groups of the presets: ${groups.size}`);
+
+/** a smooth map of the plane about F (group coordinates): x -> c + 0.8 R (sin, cos of x) */
+function makeMap(plan) {
+    const [cx, cy] = plan.centre, R = plan.R;
+    return (x, y, out) => {
+        const u = (x - cx) / R, v = (y - cy) / R;
+        out[0] = cx + 0.8 * R * Math.sin(1.7 * u - 0.9 * v + 0.3) * Math.cos(0.6 * v);
+        out[1] = cy + 0.8 * R * Math.sin(1.1 * v + 0.8 * u * u - 0.2);
+        return out;
+    };
+}
+
+const dist = (sp, p) => U4.sigDistanceSP(sp, iPoint([p[0], p[1], 0, 0]));
+const fold = (group, p) => group.toFundDomain({ pnt: iPoint([p[0], p[1], 0, 0]), maxIterations: 200 });
+
+/** points of F: random points of F's box folded into F */
+function pointsOfF(plan, group, count) {
+    const out = [];
+    const [cx, cy] = plan.centre, R = plan.R;
+    for (let t = 0; out.length < count && t < 50 * count; t++) {
+        const res = fold(group, [cx + 3 * R * (2 * rnd() - 1), cy + 3 * R * (2 * rnd() - 1)]);
+        if (res.inDomain && G.inDomain(plan, res.pnt.v[0], res.pnt.v[1])) out.push([res.pnt.v[0], res.pnt.v[1]]);
+    }
+    return out;
+}
+
+/** the point p moved by eps into F off side sp (against the gradient of its distance) */
+function inward(sp, p, eps) {
+    const hh = 1e-7;
+    const gx = (dist(sp, [p[0] + hh, p[1]]) - dist(sp, [p[0] - hh, p[1]])) / (2 * hh);
+    const gy = (dist(sp, [p[0], p[1] + hh]) - dist(sp, [p[0], p[1] - hh])) / (2 * hh);
+    const gl = Math.hypot(gx, gy) || 1;
+    return [p[0] - eps * gx / gl, p[1] - eps * gy / gl];
+}
+
+/** the point of side sp nearest p (a few Newton steps on the distance) */
+function onSide(sp, p) {
+    let q = [p[0], p[1]];
+    for (let it = 0; it < 6; it++) q = inward(sp, q, dist(sp, q));
+    return q;
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  2. the copies, 3. the seams
+// ═════════════════════════════════════════════════════════════════════════════
+const WIDTHS = [0.03, 0.1, 0.25];
+const tot = { groups: 0, seams: 0, pairs: 0, jumpToday: 0, worstSet: 0, worstMean: 0, worstEqv: 0, truncated: 0, copies: 0, steps: 0 };
+const buf = makeSmoothBuffer(), bufQ = makeSmoothBuffer();
+const a = [0, 0], b = [0, 0], tmp = [0, 0];
+
+for (const { label, group } of groups.values()) {
+    const base = makeSmoothPlan(group, { mode: SMOOTH_MEAN, width: 0.1 });
+    if (base.problem || base.paired === 0) continue;
+    tot.groups++;
+    const f = makeMap(base);
+    const pts = pointsOfF(base, group, 60);
+    assert.ok(pts.length >= 30, `${label}: points of F`);
+
+    for (const width of WIDTHS) {
+        const mean = makeSmoothPlan(group, { mode: SMOOTH_MEAN, width });
+        const eqv = makeSmoothPlan(group, { mode: SMOOTH_EQUIVARIANT, width });
+        const R = mean.R, delta = mean.delta;
+
+        // ---- 2. the copies
+        for (const p of pts) {
+            const n = smoothCopies(mean, p[0], p[1], buf);
+            assert.ok(n >= 1, `${label}: a point of F has copies`);
+            assert.equal(buf.x[0], p[0]);
+            assert.equal(buf.y[0], p[1]);
+            let sum = 0;
+            for (let k = 0; k < n; k++) {
+                assert.ok(buf.w[k] > 0, `${label}: weight ${buf.w[k]}`);
+                sum += buf.w[k];
+                // the copy is the image of the point by its word
+                let z = iPoint([p[0], p[1], 0, 0]);
+                for (const i of copyWord(buf, k)) z = mean.rev[i].transform(z);
+                assert.ok(Math.hypot(z.v[0] - buf.x[k], z.v[1] - buf.y[k]) < 1e-9 * Math.max(1, R), `${label}: copy ${k} by its word`);
+            }
+            assert.ok(Math.abs(sum - 1) < 1e-12, `${label}: the weights sum to 1`);
+            tot.copies += n; tot.steps++;
+            const far = mean.fd.every((sp, j) => mean.mirror[j] || dist(sp, p) <= -delta);
+            if (far) assert.equal(n, 1, `${label}: beyond the band the point alone`);
+        }
+
+        // ---- 3. the seams: for every paired side, points of it, a hair inside F on both sides
+        for (let i = 0; i < mean.m; i++) {
+            if (mean.mirror[i]) continue;
+            tot.seams++;
+            for (const p0 of pts) {
+                const p = onSide(mean.fd[i], p0);
+                // on the side, in F's closure, away from the other sides
+                if (Math.abs(dist(mean.fd[i], p)) > 1e-12 * Math.max(1, R)) continue;
+                if (mean.fd.some((sp, j) => j !== i && dist(sp, p) > -1e-6 * R)) continue;
+                const q = mean.rev[i].transform(iPoint([p[0], p[1], 0, 0])).v;
+                const j = mean.fd.findIndex(sp => Math.abs(dist(sp, q)) < 1e-9 * Math.max(1, R));
+                assert.ok(j >= 0, `${label}: the twin of a point of side ${i} is on a side`);
+                const eps = 1e-9 * R;
+                const pin = inward(mean.fd[i], p, eps);
+                const qin = inward(mean.fd[j], q, eps);
+                if (!G.inDomain(mean, ...pin) || !G.inDomain(mean, ...qin)) continue;
+                tot.pairs++;
+
+                // today's map jumps: f at p against f at its twin, as points of O (folded)
+                const fp = fold(group, f(pin[0], pin[1], tmp)).pnt.v.slice(0, 2);
+                const fq = fold(group, f(qin[0], qin[1], tmp)).pnt.v.slice(0, 2);
+                tot.jumpToday = Math.max(tot.jumpToday, Math.hypot(fp[0] - fq[0], fp[1] - fq[1]) / R);
+
+                // the copies: the same places, the same weights
+                const np = smoothCopies(mean, pin[0], pin[1], buf);
+                const nq = smoothCopies(mean, qin[0], qin[1], bufQ);
+                let worst = 0;
+                for (let k = 0; k < np; k++) {
+                    let best = Infinity, wq = 0;
+                    for (let l = 0; l < nq; l++) {
+                        const d = Math.hypot(buf.x[k] - bufQ.x[l], buf.y[k] - bufQ.y[l]);
+                        if (d < best) { best = d; wq = bufQ.w[l]; }
+                    }
+                    // a copy of nearly no weight may be missing on one side
+                    worst = Math.max(worst, best < 1e-6 * R ? Math.abs(buf.w[k] - wq) : buf.w[k]);
+                }
+                tot.worstSet = Math.max(tot.worstSet, worst);
+                assert.ok(worst < 1e-5, `${label}, width ${width}, side ${i}: the copies differ by ${worst}`);
+
+                // the mean: the same value; the equivariant mean: carried by the pairing
+                smoothPoint(mean, buf, pin[0], pin[1], f, a);
+                smoothPoint(mean, bufQ, qin[0], qin[1], f, b);
+                const dm = Math.hypot(a[0] - b[0], a[1] - b[1]) / R;
+                tot.worstMean = Math.max(tot.worstMean, dm);
+                assert.ok(dm < 1e-5, `${label}, width ${width}, side ${i}: the mean jumps by ${dm} R`);
+
+                smoothPoint(eqv, buf, pin[0], pin[1], f, a);
+                smoothPoint(eqv, bufQ, qin[0], qin[1], f, b);
+                const ga = eqv.rev[i].transform(iPoint([a[0], a[1], 0, 0])).v;
+                const de = Math.hypot(ga[0] - b[0], ga[1] - b[1]) / Math.max(R, Math.hypot(b[0], b[1]));
+                tot.worstEqv = Math.max(tot.worstEqv, de);
+                assert.ok(de < 1e-5, `${label}, width ${width}, side ${i}: the equivariant mean jumps by ${de}`);
+            }
+        }
+        tot.truncated += buf.truncated + bufQ.truncated;
+        buf.truncated = bufQ.truncated = 0;
+    }
+}
+assert.ok(tot.pairs > 1000, `points at the seams: ${tot.pairs}`);
+assert.ok(tot.jumpToday > 0.1, `today's map jumps at the seams: ${tot.jumpToday} R`);
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  4. the equivariant mean commutes with the pairings
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    const cases = [['wp 632', makeGroup('Group_WP', { type: '632' })],
+                   ['klm 273', makeGroup('Group_KLM', { K: 2, L: 7, M: 3 })],
+                   ['klm 245', makeGroup('Group_KLM', { K: 2, L: 4, M: 5 })],
+                   ['klm 233', makeGroup('Group_KLM', { K: 2, L: 3, M: 3 })],
+                   ['klm 235', makeGroup('Group_KLM', { K: 2, L: 3, M: 5 })]];
+    let worst = 0;
+    for (const [label, group] of cases) {
+        const plan = makeSmoothPlan(group, { mode: SMOOTH_EQUIVARIANT, width: 0.1 });
+        assert.ok(plan.equivariant, `${label}: equivariant`);
+        const N = 5;
+        const px = new Float64Array(N), py = new Float64Array(N), w = new Float64Array(N);
+        const gx = new Float64Array(N), gy = new Float64Array(N);
+        for (let t = 0; t < 40; t++) {
+            let sw = 0;
+            for (let k = 0; k < N; k++) {
+                px[k] = plan.centre[0] + plan.R * (2 * rnd() - 1);
+                py[k] = plan.centre[1] + plan.R * (2 * rnd() - 1);
+                w[k] = rnd(); sw += w[k];
+            }
+            for (let k = 0; k < N; k++) w[k] /= sw;
+            const m = geometricMean(plan, px, py, w, N, [0, 0]);
+            for (const tr of plan.rev) {
+                for (let k = 0; k < N; k++) { const z = tr.transform(iPoint([px[k], py[k], 0, 0])).v; gx[k] = z[0]; gy[k] = z[1]; }
+                const gm = geometricMean(plan, gx, gy, w, N, [0, 0]);
+                const tm = tr.transform(iPoint([m[0], m[1], 0, 0])).v;
+                const d = Math.hypot(gm[0] - tm[0], gm[1] - tm[1]) / Math.max(1, Math.hypot(tm[0], tm[1]));
+                worst = Math.max(worst, d);
+                assert.ok(d < 1e-9, `${label}: the mean of the images is the image of the mean (${d})`);
+            }
+        }
+    }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  5. δ -> 0: the map itself
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    let same = 0;
+    for (const { label, group } of [...groups.values()].slice(0, 12)) {
+        for (const mode of [SMOOTH_RANDOM, SMOOTH_MEAN, SMOOTH_EQUIVARIANT]) {
+            const plan = makeSmoothPlan(group, { mode, width: SMOOTH_MIN_WIDTH });
+            if (plan.problem || plan.paired === 0) continue;
+            const f = makeMap(plan);
+            const pts = pointsOfF(plan, group, 30);
+            for (const zero of [0, 1e-12 * plan.R]) {
+                plan.delta = zero;
+                for (const p of pts) {
+                    const n = smoothPoint(plan, buf, p[0], p[1], f, a);
+                    f(p[0], p[1], b);
+                    assert.equal(n, 1, `${label} ${mode}: one copy`);
+                    assert.ok(a[0] === b[0] && a[1] === b[1], `${label} ${mode}: the map itself`);
+                    same++;
+                }
+            }
+        }
+    }
+    assert.ok(same > 500);
+}
+
+console.log(`smooth_copies: ${groups.size} groups of the presets, ${tot.groups} with paired sides; ${tot.seams} seams at ${WIDTHS.length} widths, ` +
+    `${tot.pairs} pairs of points: today's map jumps up to ${tot.jumpToday.toFixed(2)} R; the copies differ by ${tot.worstSet.toExponential(1)}, ` +
+    `the mean by ${tot.worstMean.toExponential(1)} R, the equivariant mean by ${tot.worstEqv.toExponential(1)}; ` +
+    `${(tot.copies / tot.steps).toFixed(2)} copies a point on average; ${tot.truncated} points with too many copies`);
+console.log('smooth_copies: all passed');
