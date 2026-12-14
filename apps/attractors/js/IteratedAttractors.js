@@ -209,6 +209,11 @@ function IteratedAttractor() {
         try { return fn(); } finally { mOwn--; }
     }
 
+    // for an attractor that steps in the group's coordinates: is a change of its parameters the
+    // user's (no load, no undo, not the engine's own)
+    const ATT_GROUP_OPTIONS = { userEdit: () => mOwn === 0 && mLoading === 0 };
+    const ATT_GROUP_OPTIONS_CANONICAL = { ...ATT_GROUP_OPTIONS, canonical: true };
+
     function addEventListener(evtType, listener) {
         if (DEBUG) console.log(`${MYNAME}.addEventListener()`, evtType);
         mEventDispatcher.addEventListener(evtType, listener);
@@ -922,7 +927,6 @@ function IteratedAttractor() {
         state.group = group;
         // the chooser reads the table of the group: none while it is calculated
         if (mChooser) mChooser.onGroupChanged();
-        syncAttractorGroup();
 
         if (meta && meta.groupTransform) {
             mGroupTransform = normalizeGroupTransform(meta.groupTransform);
@@ -954,6 +958,8 @@ function IteratedAttractor() {
             mLocalBox0 = worldBoxToLocalBox(meta.ptc, mGroupTransform);
         }
         mLastAppliedTransGroupSig = transSig;
+        // after the canonical group and the box: the attractor may take the group in its maker's coordinates
+        syncAttractorGroup();
 
         if (localChanged) {
             if (mGL && state.groupSampler && group) {
@@ -1093,20 +1099,26 @@ function IteratedAttractor() {
     function smoothActive() {
         const sym = mConfig.symmetry;
         if (smoothModeOf(sym.smooth) === SMOOTH_OFF) return false;
-        // a map of the orbifold already (the Orbifold Field on a wallpaper group): nothing to smooth
+        // a map of the orbifold already (the Orbifold Field on a group it knows): nothing to smooth
         if (attractorIsOrbifoldMap()) return false;
         const rule = colorRuleOf(sym);
         return !!(sym.enabled || rule !== COLOR_RULE_OFF);
     }
 
     /**
-     * an attractor that steps in the group's coordinates (the Orbifold Field) hears of the
-     * group the points fold by and of the transform between its coordinates and the group's
-     * (bufTrans, read as it is when the map runs)
+     * an attractor that steps in the group's coordinates (the Orbifold Field) hears of the group
+     * in its maker's coordinates (the canonical group, with canonical: true) and of the transform
+     * from its coordinates to them (bufTrans.canonScale, canonCenter, read as they are when the
+     * map runs). The canonical group stays while the pattern box moves the group the points fold
+     * by (state.group, the box's coordinates): a map made for it does not follow the box, which
+     * the box is fitted to (a frieze's, a rosette's). With no canonical group: state.group and
+     * bufTrans.transScale, transCenter
      */
     function syncAttractorGroup() {
         const att = mConfig.state.attractor;
-        if (att && typeof att.setGroupContext === 'function') att.setGroupContext(mConfig.state.group || null, mConfig.bufTrans);
+        if (!att || typeof att.setGroupContext !== 'function') return;
+        const canon = mConfig.state.group && mCanonicalGroup ? mCanonicalGroup : null;
+        att.setGroupContext(canon || mConfig.state.group || null, mConfig.bufTrans, canon ? ATT_GROUP_OPTIONS_CANONICAL : ATT_GROUP_OPTIONS);
     }
 
     /** the attractor's map is a map of the orbifold of the group already */
@@ -1548,10 +1560,11 @@ function IteratedAttractor() {
 
         let transScale = attScale;
         let transCenter = attCenter;
+        // the box in the group's maker coordinates (canonical): z_canonical = loc (z_box)
+        const loc = mLocalBox0 || worldBoxToLocalBox(bufTrans, mGroupTransform);
         if (attTrans.autoFitBox) {
             // Group-relative mode: attTrans (A0) and localBox (B0) both live in canonical group space G0.
             // B^-1 ∘ A = (Tg ∘ B0)^-1 ∘ (Tg ∘ A0) = B0^-1 ∘ A0.
-            const loc = mLocalBox0 || worldBoxToLocalBox(bufTrans, mGroupTransform);
             const locScale = cPolar(loc.scale, loc.angle * TORADIANS);
             const locCenter = [loc.centerX, loc.centerY];
             transScale = cDiv(attScale, locScale);
@@ -1563,6 +1576,18 @@ function IteratedAttractor() {
 
         cfg.bufTrans.transScale  = transScale;
         cfg.bufTrans.transCenter = transCenter;
+        // the attractor's coordinates to the canonical ones (the attractors that step in the
+        // group's): with the box fitted, attTrans lives there already, and is taken as it is (the
+        // box's round trip would add float noise, which a chaotic map makes a new picture of, and
+        // the box fitted to it a new box)
+        if (attTrans.autoFitBox) {
+            cfg.bufTrans.canonScale  = attScale;
+            cfg.bufTrans.canonCenter = attCenter;
+        } else {
+            const locS = cPolar(loc.scale, loc.angle * TORADIANS);
+            cfg.bufTrans.canonScale  = cMul(locS, transScale);
+            cfg.bufTrans.canonCenter = cAdd(cMul(locS, transCenter), [loc.centerX, loc.centerY]);
+        }
     }
 
     function informListeners() {

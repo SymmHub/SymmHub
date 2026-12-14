@@ -101,7 +101,7 @@ assert.ok(!/^\S.*\[SMOOTH_K\]/m.test(chunk.slice(0, chunk.indexOf('int smoothSte
     const names = AttPrograms.getProgramNames();
     const mains = (src) => (src.match(/\bvoid\s+main\s*\(/g) || []).length;
     const iterators = names.filter(n => /^iterator[A-Z]\w*$/.test(n) && !/Smooth/.test(n));
-    assert.deepEqual(iterators.sort(), ['iteratorClifford', 'iteratorConradi', 'iteratorDeJong', 'iteratorFieldIcons', 'iteratorMandelbrot', 'iteratorOrbifoldField', 'iteratorTinkerbell']);
+    assert.deepEqual(iterators.sort(), ['iteratorClifford', 'iteratorConradi', 'iteratorDeJong', 'iteratorFieldIcons', 'iteratorMandelbrot', 'iteratorOrbifoldBumps', 'iteratorOrbifoldField', 'iteratorTinkerbell']);
     const S = (await import('../../apps/attractors/js/shaders/modules.js')).Shaders;
     assert.equal(mains(S.iterator_main_frag), 1, 'the shared main');
     for (const [k, v] of Object.entries(S)) {
@@ -134,9 +134,13 @@ assert.ok(!/^\S.*\[SMOOTH_K\]/m.test(chunk.slice(0, chunk.indexOf('int smoothSte
         }
         // the attractor picks the program of the size
         const att = name.replace('iterator', '');
-        const file = { Clifford: 'clifford', Conradi: 'conradi', DeJong: 'dejong', FieldIcons: 'field_icons', Mandelbrot: 'mandelbrot', OrbifoldField: 'orbifold_field', Tinkerbell: 'tinkerbell' }[att];
+        const file = { Clifford: 'clifford', Conradi: 'conradi', DeJong: 'dejong', FieldIcons: 'field_icons', Mandelbrot: 'mandelbrot', OrbifoldField: 'orbifold_field', OrbifoldBumps: 'orbifold_field', Tinkerbell: 'tinkerbell' }[att];
         const src = readFileSync(new URL(`../../apps/attractors/js/attractor_${file}.js`, import.meta.url), 'utf8');
-        assert.ok(src.includes(`smooth ? '${name}Smooth' + smooth : '${name}'`), `attractor_${file}.js: getIteratorProgram(gl, k)`);
+        // the Orbifold Field's two programs: the name of the field that runs
+        const picks = file === 'orbifold_field'
+            ? src.includes(`'${name}'`) && src.includes(`smooth ? name + 'Smooth' + smooth : name`)
+            : src.includes(`smooth ? '${name}Smooth' + smooth : '${name}'`);
+        assert.ok(picks, `attractor_${file}.js: getIteratorProgram(gl, k)`);
     }
     for (const prog of ['symmetrizationClass', 'foldCounters', 'symmetrizationClassK']) {
         assert.match(fsOf(prog), /int smoothWordClass\(int cls, int code\)|int smoothWordCode\(float w\)/, `${prog} has the word's chunk`);

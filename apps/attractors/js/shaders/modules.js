@@ -47,6 +47,10 @@ import {
 } from './iterator_orbifold_field.glsl.mjs';
 
 import {
+    iterator_orbifold_bumps_frag,
+} from './iterator_orbifold_bumps.glsl.mjs';
+
+import {
     iterator_main_frag,
 } from './iterator_main.glsl.mjs';
 
@@ -99,6 +103,7 @@ export const Shaders = {
     iterator_mandelbrot_frag,
     iterator_field_icons_frag,
     iterator_orbifold_field_frag,
+    iterator_orbifold_bumps_frag,
     iterator_main_frag,
 
     colorize_frag,
