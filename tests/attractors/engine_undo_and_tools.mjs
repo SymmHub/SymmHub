@@ -54,12 +54,12 @@ const {
 } = await import('../../apps/attractors/js/modules.js');
 
 // ═════════════════════════════════════════════════════════════════════════════
-//  1. All 6 Attractors: Formulas, Locks, Randomize/Mutate, FieldIcons & Mandelbrot
+//  1. All 7 Attractors: Formulas, Locks, Randomize/Mutate, FieldIcons & Mandelbrot
 // ═════════════════════════════════════════════════════════════════════════════
 {
     const factory = AttractorsFactory();
     const names = factory.getNames();
-    assert.deepEqual(names, ['Clifford', 'DeJong', 'Conradi', 'Field Icons', 'Mandelbrot', 'Tinkerbell']);
+    assert.deepEqual(names, ['Clifford', 'DeJong', 'Conradi', 'Field Icons', 'Mandelbrot', 'Tinkerbell', 'Orbifold Field']);
 
     for (const name of names) {
         const att = factory.getObject(name);

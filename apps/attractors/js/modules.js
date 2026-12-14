@@ -115,6 +115,18 @@ export {
     copyWord,
     smoothUniforms,
     SMOOTH_GPU_COPIES,
+    // maps of a wallpaper group's orbifold by construction (docs/symchaos_orbifold_field_plan.md)
+    OF_MAX_FREQ,
+    OF_MULTIPLIERS,
+    OF_IDENTITY,
+    multiplierSearchRange,
+    searchChaoticMap,
+    orbifoldGroupData,
+    multiplierTable,
+    makeOrbifoldField,
+    orbifoldFieldMap,
+    orbifoldFieldUniforms,
+    probeOrbifoldMap,
 } from '../../../lib/grouplib/grouplib.js';
 
 export {
@@ -138,6 +150,7 @@ export { ConradiAttractor }    from './attractor_conradi.js';
 export { FieldIconsAttractor } from './attractor_field_icons.js';
 export { MandelbrotAttractor } from './attractor_mandelbrot.js';
 export { TinkerbellAttractor } from './attractor_tinkerbell.js';
+export { OrbifoldFieldAttractor } from './attractor_orbifold_field.js';
 export { AttractorsFactory }   from './AttractorsFactory.js';
 
 export {

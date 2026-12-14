@@ -74,6 +74,7 @@ const CLASSNAME_TO_ATT_TYPE = {
     'MandelbrotAttractor-class': 'Mandelbrot',
     'TinkerbellAttractor':       'Tinkerbell',
     'TinkerbellAttractor-class': 'Tinkerbell',
+    'OrbifoldFieldAttractor':    'Orbifold Field',
 };
 
 const LEGACY_COLORING_KEYS = [

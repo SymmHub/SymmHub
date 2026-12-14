@@ -18,6 +18,8 @@ const inversiveSamplerFrag = {obj:LibShaders, id: 'inversiveSampler'};
 const subgroupFoldFrag = {obj:LibShaders, id: 'subgroupFold'};
 // the copies of a point near the paired sides of F (the smoothing, SmoothCopies.js on the CPU)
 const smoothCopiesFrag = {obj:LibShaders, id: 'smoothCopies'};
+// the map of a wallpaper group's orbifold made of an equivariant field (OrbifoldField.js on the CPU)
+const orbifoldFieldFrag = {obj:LibShaders, id: 'orbifoldField'};
 // the tone mapping of the histogram, the library's (the colour picture of DensityLayers.js takes it too)
 const densityToneFrag = {obj:LibShaders, id: 'densityTone'};
 
@@ -37,6 +39,7 @@ const iteratorConradiFrag   = {obj:AttShaders, id:'iterator_conradi_frag' };
 const iteratorTinkerbellFrag   = {obj:AttShaders, id:'iterator_tinkerbell_frag' };
 const iteratorMandelbrotFrag   = {obj:AttShaders, id:'iterator_mandelbrot_frag' };
 const iteratorFieldIconsFrag   = {obj:AttShaders, id:'iterator_field_icons_frag' };
+const iteratorOrbifoldFieldFrag = {obj:AttShaders, id:'iterator_orbifold_field_frag' };
 const iteratorMainFrag      = {obj:AttShaders, id:'iterator_main_frag' };
 
 const colorizeFrag          = {obj:AttShaders, id:'colorize_frag' };
@@ -92,6 +95,8 @@ const gpuInitializer = {
 // Their 'H' variants (name + 'Smooth' + k + 'H', getIteratorProgram(gl, k + 'H')) smooth on
 // the subgroup's orbifold of the rule 'subgroup domain', with its class table and cells
 function iteratorPrograms(name, frag, extra = []) {
+    // the extra chunks the smooth variants do not have already
+    const more = extra.filter(f => f !== complexFrag);
     const programs = {
         [name]: {
             name,
@@ -104,14 +109,14 @@ function iteratorPrograms(name, frag, extra = []) {
             name: name + 'Smooth' + k,
             defines: `#define SMOOTH_COPIES 1\n#define SMOOTH_K ${k}\n`,
             vs: {frags:[iteratorVert]},
-            fs: {frags:[complexFrag, smoothCopiesFrag, colorizeFrag, frag, iteratorMainFrag]},
+            fs: {frags:[complexFrag, smoothCopiesFrag, colorizeFrag, ...more, frag, iteratorMainFrag]},
         };
         programs[name + 'Smooth' + k + 'H'] = {
             name: name + 'Smooth' + k + 'H',
             defines: `#define SMOOTH_COPIES 1\n#define SMOOTH_K ${k}\n#define SMOOTH_CELLS 1\n#define NO_FOLD_CODE 1\n`,
             vs: {frags:[iteratorVert]},
             fs: {frags:[isplaneFrag, inversiveSamplerFrag, complexFrag, symClassPre, subgroupFoldFrag,
-                        smoothCopiesFrag, colorizeFrag, frag, iteratorMainFrag]},
+                        smoothCopiesFrag, colorizeFrag, ...more, frag, iteratorMainFrag]},
         };
     }
     return programs;
@@ -176,6 +181,7 @@ export const AttPrograms = programBuilder({
     ...iteratorPrograms('iteratorTinkerbell', iteratorTinkerbellFrag),
     ...iteratorPrograms('iteratorMandelbrot', iteratorMandelbrotFrag),
     ...iteratorPrograms('iteratorFieldIcons', iteratorFieldIconsFrag, [complexFrag]),
+    ...iteratorPrograms('iteratorOrbifoldField', iteratorOrbifoldFieldFrag, [complexFrag, orbifoldFieldFrag]),
     gpuCopy,
     symmetrization,
     symmetrizationClass,

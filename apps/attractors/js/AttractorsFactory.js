@@ -5,6 +5,7 @@ import {
     FieldIconsAttractor,
     MandelbrotAttractor,
     TinkerbellAttractor,
+    OrbifoldFieldAttractor,
     ObjectFactory
 } from './modules.js';
 
@@ -17,6 +18,7 @@ const attInfo = [
     {name: 'Field Icons', creator: FieldIconsAttractor},
     {name: 'Mandelbrot', creator: MandelbrotAttractor},
     {name: 'Tinkerbell', creator: TinkerbellAttractor},
+    {name: 'Orbifold Field', creator: OrbifoldFieldAttractor},
 ]
     
     
