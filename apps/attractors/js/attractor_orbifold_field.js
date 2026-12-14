@@ -76,6 +76,41 @@ const SQUEEZE_RANGE = [0.5, 0.95];
 // a map is taken as chaotic when this many probes in a row say so
 const CONFIRM_PROBES = 3;
 
+// the rows' tooltips: what each parameter does and where the map is chaotic (measured; the
+// long form in docs/symchaos_orbifold_field_plan.md section 10, outside the repository).
+// The map: z' = c + M(S(z - c) + v(z)), v = amp ((1 - curl) grad a + curl J grad b)
+const TOOLTIPS = {
+    field: 'what the field v is made of.\n'
+        + 'waves: sines and cosines over the whole plane, with the group\'s symmetry (wallpaper groups, friezes, rosettes up to order 64).\n'
+        + 'bumps: small hills at every copy of a few centres; between them the field is 0 (every group, hyperbolic and spherical too).\n'
+        + 'A change searches for a chaotic setting.',
+    multiplier: 'the linear part M in z\' = c + M(z - c + v(z)); the menu lists the ones that keep the map a map of this orbifold.\n'
+        + 'x: none, z\' = z + v(z). -x: a half turn. 2x, -2x, 3x: expansions. ix, ωx: a quarter and a third turn. '
+        + '(1+i)x, (2+i)x, (1-ω)x, (3+ω)x: expansions with a turn. stretch: doubles along one lattice vector. cat: the cat map.\n'
+        + 'c + v: no z at all, z\' = c + v(z) (waves only).\n'
+        + 'A change searches for a chaotic setting. Hyperbolic and spherical groups: x only.',
+    seed: 'which random field: the waves\' coefficients (and directions on a frieze or rosette), or the bumps\' centres, size and heights.\n'
+        + '0 to 99999; neighbouring seeds are unrelated fields. Every seed works, but amp has to suit it.',
+    amp: 'the strength of the field: the RMS of its derivative.\n'
+        + 'Too small: the points settle on cycles (dots); too large: a flat grey.\n'
+        + 'Chaotic about 2.5 to 10 with x on most groups (bumps 5 to 10, the sphere up to 40); '
+        + 'expansions lower: 2x about 1 to 3, 3x about 0.5 to 2.5. The window of one seed is often narrow.',
+    curl: 'the mix of the field\'s two parts.\n'
+        + '0: a gradient field, points pushed uphill on a (it folds).\n'
+        + '1: a turning field, points pushed along the level lines of b (it swirls, nearly keeping area).\n'
+        + 'With x anything from 0 to 1 works; expansions need a mostly gradient field (3x and the like: below 0.3).',
+    morph: 'blends the field of seed (0) into the field of seed + 1 (1), keeping its size: a smooth path between two fields for the animation.\n'
+        + 'With bumps the centres stay, the heights blend.',
+    freq: 'the field\'s detail, 1 to 4.\n'
+        + 'waves: how many frequencies beyond the group\'s lowest (p4: 6, 14, 24, 40 waves).\n'
+        + 'bumps: 2 + 2·freq centres, smaller as freq grows.\n'
+        + 'Hardly changes whether the map is chaotic; finer pictures, slower steps.',
+    squeeze: 'friezes and rosettes only (elsewhere it does nothing): each step multiplies the distance from the axis (across it) or from the centre by this factor, so the points stay near.\n'
+        + '1: no pull, some orbits wander off (with bumps they stop outside the hills). 0: every point put on the axis or the centre before the field acts.\n'
+        + 'With a multiplier keep it below 1 / its factor across: 2x below 0.5, 3x below 0.33. Random draws 0.5 to 0.95 over that factor.',
+    random: 'a new seed, amp, curl (and squeeze) drawn until the map is chaotic on this group; locked parameters stay',
+};
+
 function OrbifoldFieldAttractor() {
 
     const mEventDispatcher = new EventDispatcher();
@@ -343,17 +378,18 @@ function OrbifoldFieldAttractor() {
     // ── the parameters ───────────────────────────────────────────────────────
 
     function makeParams(cfg, onc) {
+        const T = TOOLTIPS;
         return {
-            field:      ParamChoice({ obj: cfg, key: 'field', choice: [OF_FIELD_WAVES, OF_FIELD_BUMPS], onChange: () => onMapChanged() }),
-            multiplier: ParamChoice({ obj: cfg, key: 'multiplier', choice: MULTIPLIER_NAMES.filter(n => multiplierPasses(n, OF_FIELD_WAVES)), onChange: () => onMapChanged() }),
-            seed:       ParamInt({ obj: cfg, key: 'seed', min: 0, max: 99999, onChange: onc }),
-            amp:        ParamFloat({ obj: cfg, key: 'amp', min: 0, max: 40, step: 0.0001, onChange: onc }),
-            curl:       ParamFloat({ obj: cfg, key: 'curl', min: 0, max: 1, step: 0.0001, onChange: onc }),
-            morph:      ParamFloat({ obj: cfg, key: 'morph', min: 0, max: 1, step: 0.0001, onChange: onc }),
-            freq:       ParamInt({ obj: cfg, key: 'freq', min: 1, max: OF_MAX_FREQ, onChange: onc }),
+            field:      ParamChoice({ obj: cfg, key: 'field', choice: [OF_FIELD_WAVES, OF_FIELD_BUMPS], onChange: () => onMapChanged(), tooltip: T.field }),
+            multiplier: ParamChoice({ obj: cfg, key: 'multiplier', choice: MULTIPLIER_NAMES.filter(n => multiplierPasses(n, OF_FIELD_WAVES)), onChange: () => onMapChanged(), tooltip: T.multiplier }),
+            seed:       ParamInt({ obj: cfg, key: 'seed', min: 0, max: 99999, onChange: onc, tooltip: T.seed }),
+            amp:        ParamFloat({ obj: cfg, key: 'amp', min: 0, max: 40, step: 0.0001, onChange: onc, tooltip: T.amp }),
+            curl:       ParamFloat({ obj: cfg, key: 'curl', min: 0, max: 1, step: 0.0001, onChange: onc, tooltip: T.curl }),
+            morph:      ParamFloat({ obj: cfg, key: 'morph', min: 0, max: 1, step: 0.0001, onChange: onc, tooltip: T.morph }),
+            freq:       ParamInt({ obj: cfg, key: 'freq', min: 1, max: OF_MAX_FREQ, onChange: onc, tooltip: T.freq }),
             // a frieze's or a rosette's: the contraction toward its axis or centre
-            squeeze:    ParamFloat({ obj: cfg, key: 'squeeze', min: 0, max: 1, step: 0.0001, onChange: onc }),
-            random:     ParamFunc({ func: () => randomize(), name: 'Random!' }),
+            squeeze:    ParamFloat({ obj: cfg, key: 'squeeze', min: 0, max: 1, step: 0.0001, onChange: onc, tooltip: T.squeeze }),
+            random:     ParamFunc({ func: () => randomize(), name: 'Random!', tooltip: T.random }),
             // saved, not shown: the field's scale (OF_SCALE_*; a document without it the first version's)
             scale:      ParamChoice({ obj: cfg, key: 'scale', choice: [OF_SCALE_DERIVATIVE, OF_SCALE_GRADIENT], onChange: onc }),
         };
