@@ -276,8 +276,11 @@ export function computeWorkloadCost(workload = {}, useGPU = true) {
     // for widths 0.03 to 0.25 of F's radius, and the copies found by their sides; on the GPU
     // a batch of a million points took 0.73 to 0.89 ms against 0.63 to 0.67 without (wallpaper,
     // KLM and spherical presets, measured 2026-12-13, docs/symchaos_smooth_attractor_plan.md)
+    // shortest folds every copy's image and walks to its nearest copy: a batch of a million
+    // points 0.93 to 1.69 ms on the GPU, about twice mean's work on the CPU
     if (smoothingOn(workload)) {
-        cost *= useGPU ? 1.3 : 1.5;
+        if (workload.smooth === 'shortest') cost *= useGPU ? 2.0 : 3.0;
+        else cost *= useGPU ? 1.3 : 1.5;
     }
     const ps = Number(workload.pointSize) || 1;
     if (ps > 1.5) {

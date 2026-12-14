@@ -17,6 +17,10 @@
     4. the equivariant mean commutes with the pairings (the plane, the hyperboloid, the
        sphere)
     5. δ -> 0: the step is the map itself, number for number
+    6. shortest (phase C): the walk to the nearest copy finds the copy a search over all the
+       words of four sides finds; the fold lands in F; at the seams the two points' steps are
+       one point of the orbifold, but where copies of an image tie for the nearest (counted,
+       few at 0.03); beyond the band the map itself
 */
 
 import assert from 'node:assert/strict';
@@ -36,10 +40,11 @@ const quiet = (fn) => {
 const G = await import('../../lib/grouplib/grouplib.js');
 const { Group, iPoint, U4 } = await import('../../lib/invlib/invlib.js');
 const {
-    SMOOTH_OFF, SMOOTH_RANDOM, SMOOTH_EQUIVARIANT, SMOOTH_MEAN, SMOOTH_MODES,
+    SMOOTH_OFF, SMOOTH_RANDOM, SMOOTH_EQUIVARIANT, SMOOTH_MEAN, SMOOTH_SHORTEST, SMOOTH_MODES,
     SMOOTH_MIN_WIDTH, SMOOTH_MAX_WIDTH, SMOOTH_DEFAULT_WIDTH,
     smoothModeOf, smoothWidthOf, smoothStep, makeSmoothPlan, makeSmoothBuffer,
     smoothCopies, copyWord, smoothPoint, geometricMean, mirrorSides,
+    smoothFold, nearestCopy, geometryGap,
 } = G;
 
 let mSeed = 20261213;
@@ -58,9 +63,9 @@ const makeGroup = (className, params) => {
 //  1. the plan
 // ═════════════════════════════════════════════════════════════════════════════
 {
-    assert.deepEqual(SMOOTH_MODES, ['off', 'random', 'equivariant', 'mean']);
-    assert.deepEqual(['random', 'mean', 'equivariant', 'off', 'x', undefined, null, 3].map(smoothModeOf),
-        ['random', 'mean', 'equivariant', 'off', 'off', 'off', 'off', 'off']);
+    assert.deepEqual(SMOOTH_MODES, ['off', 'random', 'equivariant', 'mean', 'shortest']);
+    assert.deepEqual(['random', 'mean', 'equivariant', 'shortest', 'off', 'x', undefined, null, 3].map(smoothModeOf),
+        ['random', 'mean', 'equivariant', 'shortest', 'off', 'off', 'off', 'off', 'off']);
     assert.deepEqual([0.1, '0.2', 0, 9, -1, NaN, 'x'].map(smoothWidthOf),
         [0.1, 0.2, SMOOTH_MIN_WIDTH, SMOOTH_MAX_WIDTH, SMOOTH_MIN_WIDTH, SMOOTH_DEFAULT_WIDTH, SMOOTH_DEFAULT_WIDTH]);
     assert.equal(smoothStep(-1), 0);
@@ -90,6 +95,9 @@ const makeGroup = (className, params) => {
     assert.equal(sph.geometry.kind, 'spherical');
     assert.ok(sph.equivariant);
     assert.equal(makeSmoothPlan(wp('442'), { mode: SMOOTH_MEAN }).equivariant, false, 'mean: not equivariant');
+    assert.ok(makeSmoothPlan(wp('442'), { mode: SMOOTH_SHORTEST }).shortest, 'shortest');
+    assert.ok(makeSmoothPlan(makeGroup('Group_KLM', { K: 2, L: 7, M: 3 }), { mode: SMOOTH_SHORTEST }).shortest, 'shortest, hyperbolic');
+    assert.equal(makeSmoothPlan(wp('442'), { mode: SMOOTH_MEAN }).shortest, false, 'mean: not shortest');
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -298,7 +306,7 @@ assert.ok(tot.jumpToday > 0.1, `today's map jumps at the seams: ${tot.jumpToday}
 {
     let same = 0;
     for (const { label, group } of [...groups.values()].slice(0, 12)) {
-        for (const mode of [SMOOTH_RANDOM, SMOOTH_MEAN, SMOOTH_EQUIVARIANT]) {
+        for (const mode of [SMOOTH_RANDOM, SMOOTH_MEAN, SMOOTH_EQUIVARIANT, SMOOTH_SHORTEST]) {
             const plan = makeSmoothPlan(group, { mode, width: SMOOTH_MIN_WIDTH });
             if (plan.problem || plan.paired === 0) continue;
             const f = makeMap(plan);
@@ -318,8 +326,94 @@ assert.ok(tot.jumpToday > 0.1, `today's map jumps at the seams: ${tot.jumpToday}
     assert.ok(same > 500);
 }
 
+// ═════════════════════════════════════════════════════════════════════════════
+//  6. shortest
+// ═════════════════════════════════════════════════════════════════════════════
+const short = { walks: 0, steps: 0, pairs: 0, ties: [0, 0, 0], worstMedian: 0, far: 0, folds: 0 };
+{
+    // every copy of b by the words of D sides
+    const allCopies = (plan, b, D) => {
+        let layer = [iPoint([b[0], b[1], 0, 0])];
+        const all = [layer[0].v];
+        for (let d = 0; d < D; d++) {
+            const next = [];
+            for (const p of layer) for (const t of plan.rev) {
+                const z = t.transform(p);
+                if (!Number.isFinite(z.v[0]) || !Number.isFinite(z.v[1])) continue;
+                if (all.some(o => Math.abs(o[0] - z.v[0]) + Math.abs(o[1] - z.v[1]) < 1e-10)) continue;
+                all.push(z.v); next.push(z);
+            }
+            layer = next;
+        }
+        return all;
+    };
+    const c = [0, 0], fa = [0, 0], fb = [0, 0];
+    for (const { label, group } of groups.values()) {
+        const plan0 = makeSmoothPlan(group, { mode: SMOOTH_SHORTEST, width: 0.1 });
+        if (plan0.problem || plan0.paired === 0) continue;
+        const pts = pointsOfF(plan0, group, 40);
+        // the walk against all the words of four sides; the fold of a far point lands in F
+        for (let t = 0; t < 25; t++) {
+            const a = pts[Math.floor(rnd() * pts.length)], b = pts[Math.floor(rnd() * pts.length)];
+            short.steps += nearestCopy(plan0, b[0], b[1], a[0], a[1], c);
+            const walk = geometryGap(plan0, c[0], c[1], a[0], a[1]);
+            let best = Infinity;
+            for (const z of allCopies(plan0, b, 4)) best = Math.min(best, geometryGap(plan0, z[0], z[1], a[0], a[1]));
+            assert.ok(walk <= best * (1 + 1e-9) + 1e-18, `${label}: the walk finds the nearest copy (${walk} against ${best})`);
+            short.walks++;
+            const far = makeMap(plan0)(a[0], a[1], [0, 0]);
+            const inF = smoothFold(plan0, 3 * far[0] - 2 * a[0], 3 * far[1] - 2 * a[1], fa);
+            if (inF) { assert.ok(G.inDomain(plan0, fa[0], fa[1]), `${label}: the fold lands in F`); short.folds++; }
+        }
+        // the seams
+        WIDTHS.forEach((width, wi) => {
+            const plan = makeSmoothPlan(group, { mode: SMOOTH_SHORTEST, width });
+            const f = makeMap(plan), R = plan.R;
+            const jumps = [];
+            for (let i = 0; i < plan.m; i++) {
+                if (plan.mirror[i]) continue;
+                for (const p0 of pts) {
+                    const p = onSide(plan.fd[i], p0);
+                    if (Math.abs(dist(plan.fd[i], p)) > 1e-12 * Math.max(1, R)) continue;
+                    if (plan.fd.some((sp, j) => j !== i && dist(sp, p) > -1e-6 * R)) continue;
+                    const q = plan.rev[i].transform(iPoint([p[0], p[1], 0, 0])).v;
+                    const j = plan.fd.findIndex(sp => Math.abs(dist(sp, q)) < 1e-9 * Math.max(1, R));
+                    if (j < 0) continue;
+                    const pin = inward(plan.fd[i], p, 1e-9 * R), qin = inward(plan.fd[j], q, 1e-9 * R);
+                    if (!G.inDomain(plan, ...pin) || !G.inDomain(plan, ...qin)) continue;
+                    smoothPoint(plan, buf, pin[0], pin[1], f, fa);
+                    smoothPoint(plan, bufQ, qin[0], qin[1], f, fb);
+                    // as points of the orbifold: folded, the gap to the nearest copy
+                    smoothFold(plan, fa[0], fa[1], fa);
+                    smoothFold(plan, fb[0], fb[1], fb);
+                    nearestCopy(plan, fb[0], fb[1], fa[0], fa[1], c);
+                    jumps.push(Math.hypot(c[0] - fa[0], c[1] - fa[1]) / R);
+                }
+            }
+            jumps.sort((x, y) => x - y);
+            const median = jumps.length ? jumps[Math.floor(jumps.length / 2)] : 0;
+            short.worstMedian = Math.max(short.worstMedian, median);
+            assert.ok(median < 1e-6, `${label}, width ${width}: shortest jumps at the seams by ${median} R (the median)`);
+            short.pairs += jumps.length;
+            short.ties[wi] += jumps.filter(x => x > 1e-4).length;
+            // beyond the band: the map itself
+            for (const p of pts) {
+                if (!plan.fd.every((sp, k) => plan.mirror[k] || dist(sp, p) <= -plan.delta)) continue;
+                assert.equal(smoothPoint(plan, buf, p[0], p[1], f, fa), 1);
+                f(p[0], p[1], fb);
+                assert.ok(fa[0] === fb[0] && fa[1] === fb[1], `${label}: beyond the band the map itself`);
+                short.far++;
+            }
+        });
+    }
+    assert.ok(short.pairs > 1000, `shortest at the seams: ${short.pairs}`);
+    assert.ok(short.ties[0] <= 0.02 * short.pairs / WIDTHS.length, `shortest ties at width 0.03: ${short.ties[0]}`);
+}
+
 console.log(`smooth_copies: ${groups.size} groups of the presets, ${tot.groups} with paired sides; ${tot.seams} seams at ${WIDTHS.length} widths, ` +
     `${tot.pairs} pairs of points: today's map jumps up to ${tot.jumpToday.toFixed(2)} R; the copies differ by ${tot.worstSet.toExponential(1)}, ` +
     `the mean by ${tot.worstMean.toExponential(1)} R, the equivariant mean by ${tot.worstEqv.toExponential(1)}; ` +
     `${(tot.copies / tot.steps).toFixed(2)} copies a point on average; ${tot.truncated} points with too many copies`);
+console.log(`shortest: ${short.walks} walks the nearest copy (${short.steps} steps), ${short.folds} folds into F; ${short.pairs} seam pairs, ` +
+    `median jump at most ${short.worstMedian.toExponential(1)} R, ties at ${WIDTHS.join(' / ')}: ${short.ties.join(' / ')}; ${short.far} points beyond the band the map itself`);
 console.log('smooth_copies: all passed');

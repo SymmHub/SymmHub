@@ -15,7 +15,8 @@
        geometry; mode 0 without a plan, with every side a mirror, without GPU data
     4. the shader's step, ported line for line to JS and run on the uniforms (float32, as the
        GPU gets them): the copies, their codes and weights are the CPU's (smoothCopies), the
-       mean and the equivariant mean its smoothPoint; no point of F has more copies than the
+       mean, the equivariant mean and shortest (the fold kept as a Moebius map, the walk to
+       the nearest copy as a code) its smoothPoint; no point of F has more copies than the
        program's size (plan.gpu.copies, sampled)
     5. the word in w: the code round trips, a float holds it (base^maxDepth <= 2^24), the
        class passes' decode (smoothWordCode, smoothWordTop) gives the sides first crossed
@@ -34,7 +35,7 @@ const { iPoint, SPLANE_PLANE } = await import('../../lib/invlib/invlib.js');
 const { ShaderFragments } = await import('../../lib/shaders/shaders.js');
 const quiet = (fn) => { const l = console.log, w = console.warn, e = console.error; console.log = console.warn = console.error = () => {}; try { return fn(); } finally { console.log = l; console.warn = w; console.error = e; } };
 
-const tot = { programs: 0, groups: 0, points: 0, near: 0, copies: 0, mostCopies: 0, words: 0 };
+const tot = { programs: 0, groups: 0, points: 0, near: 0, copies: 0, mostCopies: 0, words: 0, shortest: 0 };
 
 // ═════════════════════════════════════════════════════════════════════════════
 //  1. the limits
@@ -201,6 +202,66 @@ function shaderStep(u, K, x, fx0, map, rnd) {
         return [A[0] + A[2] * q[0], A[1] + A[2] * q[1]];
     };
 
+    // shortest: the gap, the fold kept as a Moebius map, the walk to the nearest copy
+    const gap = (p, q) => {
+        if (g === 0) return (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2;
+        let a = [(p[0] - A[0]) / A[2], (p[1] - A[1]) / A[2]], b = [(q[0] - A[0]) / A[2], (q[1] - A[1]) / A[2]];
+        let a2 = a[0] * a[0] + a[1] * a[1], b2 = b[0] * b[0] + b[1] * b[1];
+        const d2 = () => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2;
+        if (g === 1) {
+            if (a2 > 1) { a = [a[0] / a2, a[1] / a2]; a2 = 1 / a2; }
+            if (b2 > 1) { b = [b[0] / b2, b[1] / b2]; b2 = 1 / b2; }
+            return d2() / (Math.max(1 - a2, 1e-12) * Math.max(1 - b2, 1e-12));
+        }
+        return d2() / ((1 + a2) * (1 + b2));
+    };
+    const add = (x, y) => [x[0] + y[0], x[1] + y[1]];
+    const conj = (x) => [x[0], -x[1]];
+    const applyInverse = (G, p) => {
+        const w = div([mul(G.d, p)[0] - G.b[0], mul(G.d, p)[1] - G.b[1]], [G.a[0] - mul(G.c, p)[0], G.a[1] - mul(G.c, p)[1]]);
+        return G.r ? conj(w) : w;
+    };
+    const after = (j, G) => {
+        const M = u.uSmoothMobius.subarray(8 * j, 8 * j + 8);
+        const na = [M[0], M[1]], nb = [M[2], M[3]], nc = [M[4], M[5]], nd = [M[6], M[7]];
+        const rj = ((u.uSmoothReversing >> j) & 1) !== 0;
+        let { a, b, c, d } = G;
+        if (rj) { a = conj(a); b = conj(b); c = conj(c); d = conj(d); }
+        const H = { a: add(mul(na, a), mul(nb, c)), b: add(mul(na, b), mul(nb, d)),
+                    c: add(mul(nc, a), mul(nd, c)), d: add(mul(nc, b), mul(nd, d)), r: G.r !== rj };
+        const sc = Math.max(Math.hypot(...H.a), Math.hypot(...H.b), Math.hypot(...H.c), Math.hypot(...H.d));
+        if (sc > 0) for (const k of ['a', 'b', 'c', 'd']) H[k] = [H[k][0] / sc, H[k][1] / sc];
+        return H;
+    };
+    const fold = (p, G) => {
+        for (let it = 0; it < 32; it++) {
+            let moved = false;
+            for (let j = 0; j < m; j++) {
+                if (dist(j, p) > 1e-5) { p = transform(j, p, false); if (G) G.map = after(j, G.map); moved = true; }
+            }
+            if (!moved) break;
+        }
+        return p;
+    };
+    const nearest = (b, a) => {
+        let best = gap(b, a), code = 0;
+        for (let s = 0; s < u.uSmoothMaxDepth; s++) {
+            let bi = -1, gp = best * (1 - 1e-6);
+            for (let i = 0; i < m; i++) {
+                const c = transform(i, b, false);
+                if (!Number.isFinite(c[0]) || !Number.isFinite(c[1])) continue;
+                const d = gap(c, a);
+                if (d < gp) { gp = d; bi = i; }
+            }
+            if (bi < 0) break;
+            code = code * base + bi + 1;
+            best = gp;
+            a = transform(bi, a, true);
+        }
+        for (; code > 0; code = Math.floor(code / base)) b = transform(code % base - 1, b, false);
+        return b;
+    };
+
     const res = { n: 1, fx: fx0, code: 0, copies: [], truncated: false };
     let rho0 = 1, near = false;
     for (let j = 0; j < m; j++) {
@@ -211,11 +272,11 @@ function shaderStep(u, K, x, fx0, map, rnd) {
         rho0 *= step(-d / delta);
     }
     if (!near || !(rho0 > 0)) return res;
-    const random = u.uSmoothMode === 1, carry = u.uSmoothMode === 3;
+    const random = u.uSmoothMode === 1, carry = u.uSmoothMode === 3, shortest = u.uSmoothMode === 4;
     const cp = [[x[0], x[1], 0]];
     res.copies.push({ x: x[0], y: x[1], code: 0, rho: rho0 });
     let total = rho0, drawn = x;
-    if (!random) meanAdd(fx0, rho0);
+    if (!random && !shortest) meanAdd(fx0, rho0);
     for (let k = 0; k < K && k < cp.length; k++) {
         const c = cp[k];
         if (depthOf(c[2]) >= u.uSmoothMaxDepth) continue;
@@ -235,7 +296,7 @@ function shaderStep(u, K, x, fx0, map, rnd) {
             total += r;
             if (random) {
                 if (rnd(cp.length) * total < r) { drawn = z; res.code = zc; }
-            } else {
+            } else if (!shortest) {
                 let f = map(z);
                 if (carry) f = carryBack(zc, f);
                 meanAdd(f, r);
@@ -244,6 +305,23 @@ function shaderStep(u, K, x, fx0, map, rnd) {
     }
     res.n = cp.length;
     if (res.n <= 1) return res;
+    if (shortest) {
+        let kb = 0, wb = rho0;
+        for (let k = 1; k < res.n; k++) { const r = rho(cp[k]); if (r > wb) { wb = r; kb = k; } }
+        const ga = { map: { a: [1, 0], b: [0, 0], c: [0, 0], d: [1, 0], r: false } };
+        const img = cp.map((c, k) => fold(k === 0 ? fx0 : map(c), k === kb ? ga : null));
+        let anchor = img[kb];
+        for (let pass = 0; pass < 2; pass++) {
+            acc = [0, 0, 0]; outside = 0;
+            for (let k = 0; k < res.n; k++) {
+                const c = (pass === 0 && k === kb) ? anchor : nearest(img[k], anchor);
+                meanAdd(c, k === 0 ? rho0 : rho(cp[k]));
+            }
+            anchor = meanEnd(total);
+        }
+        res.fx = applyInverse(ga.map, anchor);
+        return res;
+    }
     if (random) { if (res.code !== 0) res.fx = map(drawn); }
     else res.fx = meanEnd(total);
     return res;
@@ -290,13 +368,13 @@ for (const [cls, params] of GROUPS) {
     const map = (p) => [0.7 * Math.sin(1.3 * p[1]) + 0.3 * p[0] - 0.05, 0.6 * Math.cos(1.1 * p[0]) - 0.2 * p[1] + 0.04];
     const mapRes = (x, y, out) => { const r = map([x, y]); out[0] = r[0]; out[1] = r[1]; return out; };
     for (const width of WIDTHS) {
-        for (const mode of ['random', 'mean', 'equivariant']) {
+        for (const mode of ['random', 'mean', 'equivariant', 'shortest']) {
             const plan = G.makeSmoothPlan(group, { mode, width });
             assert.ok(!plan.problem, `${label}: a plan`);
             assert.ok(plan.gpu, `${label}: GPU data`);
             const u = G.smoothUniforms(plan);
             // 3. the uniforms
-            assert.equal(u.uSmoothMode, mode === 'random' ? 1 : (plan.equivariant ? 3 : 2));
+            assert.equal(u.uSmoothMode, mode === 'random' ? 1 : (plan.shortest ? 4 : (plan.equivariant ? 3 : 2)));
             assert.equal(u.uSmoothDelta, plan.delta);
             assert.equal(u.uSmoothSideCount, plan.m);
             assert.equal(u.uSmoothMaxDepth, plan.maxDepth);
@@ -305,7 +383,7 @@ for (const [cls, params] of GROUPS) {
             assert.equal(u.uSmoothSides.length, 4 * G.SMOOTH_MAX_SIDES);
             assert.equal(u.uSmoothMobius.length, 8 * G.SMOOTH_MAX_SIDES);
             const geom = plan.geometry.kind;
-            assert.equal(u.uSmoothGeometry, !plan.equivariant ? 0 : (geom === 'hyperbolic' ? 1 : (geom === 'spherical' ? 2 : 0)));
+            assert.equal(u.uSmoothGeometry, !(plan.equivariant || plan.shortest) ? 0 : (geom === 'hyperbolic' ? 1 : (geom === 'spherical' ? 2 : 0)));
             const K = plan.gpu.copies;
             assert.ok(G.SMOOTH_GPU_COPIES.includes(K) && K >= plan.copies, `${label}: the program's size holds the sampled copies`);
 
@@ -336,7 +414,9 @@ for (const [cls, params] of GROUPS) {
                 }
                 if (mode !== 'random') {
                     G.smoothPoint(plan, buf, x[0], x[1], mapRes, out);
-                    assert.ok(Math.hypot(gs.fx[0] - out[0], gs.fx[1] - out[1]) < 5 * tol, `${label} w=${width} ${mode}: the mean`);
+                    const err = Math.hypot(gs.fx[0] - out[0], gs.fx[1] - out[1]);
+                    if (mode === 'shortest') tot.shortest++;
+                    assert.ok(err < 5 * tol, `${label} w=${width} ${mode}: the mean (${err / plan.R} R)`);
                 }
             }
             assert.equal(done, N, `${label}: points of F`);
@@ -396,5 +476,5 @@ for (const [cls, params] of GROUPS) {
 
 console.log(`programs: ${tot.programs} smooth (${G.SMOOTH_GPU_COPIES.join(', ')} copies) and their plain ones`);
 console.log(`groups ${tot.groups}, widths ${WIDTHS.join(', ')}: ${tot.points} points of F, ${tot.near} near the sides with ${tot.copies} copies (at most ${tot.mostCopies}), the shader's step the CPU's`);
-console.log(`words: ${tot.words} codes decoded`);
+console.log(`words: ${tot.words} codes decoded; shortest: ${tot.shortest} steps the CPU's`);
 console.log('smooth_gpu: all passed');
