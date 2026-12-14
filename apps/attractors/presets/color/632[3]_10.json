@@ -14,7 +14,7 @@
             "backgroundColor": "#ffffffff"
         },
         "recording": {
-            "animTime": 3594244857.510742,
+            "animTime": 3594244880.1968145,
             "animSpeed": 1,
             "startFrame": 0,
             "endFrame": 100,
@@ -73,8 +73,8 @@
                 "attTrans": {
                     "autoFitBox": true,
                     "absolute": true,
-                    "centerX": 0.0510893577564164,
-                    "centerY": 0.14057730886242692,
+                    "centerX": 0.06009679526976632,
+                    "centerY": 0.11466873060936142,
                     "scale": 0.18261715716685917,
                     "angle": -130.60309388904727
                 },
@@ -89,7 +89,7 @@
                     "cloudCenterY": 0,
                     "cloudSizeX": 2,
                     "cloudSizeY": 2,
-                    "iterPerFrame": 5,
+                    "iterPerFrame": 18,
                     "batchSize": 262144,
                     "maxBatchCount": 229,
                     "batchCount": 229,
@@ -100,8 +100,7 @@
                 "symmetry": {
                     "enabled": true,
                     "maxIter": 5,
-                    "useCrown": false,
-                    "shellThickness": 0.01,
+                    "crown": true,
                     "colorRule": "last fold",
                     "maxIndex": 12,
                     "cosets": "acb bca cab acb",
@@ -128,7 +127,9 @@
                     "classColors": [
                         "#ff0a0a",
                         "#219191"
-                    ]
+                    ],
+                    "classInks": "light",
+                    "paperColor": "#000000ff"
                 }
             },
             "patternTransform": {
