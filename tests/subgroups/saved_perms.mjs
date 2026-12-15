@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { Group_WP, Group_KLM, checkPermutations } from '../../lib/grouplib/modules.js';
+import { Group_WP, Group_KLM, checkPermutations, checkCosets } from '../../lib/grouplib/modules.js';
 
 const quiet = console.log;
 console.log = () => {};
@@ -82,11 +82,16 @@ for (const file of jsonFiles(APPS)) {
     if (pres === undefined) continue;
 
     walk(doc, o => {
-        if (typeof o.permutations !== 'string' || !o.permutations.trim()) return;
+        const hasCosets = typeof o.cosets === 'string' && !!o.cosets.trim()
+            && (o.permIndex !== undefined || o.colorTiles !== undefined || o.coloringType !== undefined);
+        const hasPerms  = typeof o.permutations === 'string' && !!o.permutations.trim();
+        if (!hasCosets && !hasPerms) return;
         count(`${maker.className} layers`);
         if (o.enabled === false) return;
         if (!pres) { count(`${maker.className} enabled, no presentation`); return; }
-        const result = checkPermutations(pres, o.permutations, !!o.useOrbit);
+        const result = hasCosets
+            ? checkCosets(pres, o.cosets)
+            : checkPermutations(pres, o.permutations, !!o.useOrbit);
         if (result.ok) {
             count(`${maker.className} enabled, fit`);
         } else {

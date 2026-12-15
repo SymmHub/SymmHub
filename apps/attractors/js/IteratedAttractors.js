@@ -62,13 +62,13 @@ import {
     placementOf,
     createAttractorColorSym,
     withColorDefaults,
-    normalizeClassColors,
-    classColorItems,
-    classColorsRGB,
-    withClassColor,
+    upgradeClassColoringPatch,
+    normalizeClassMask,
+    defaultClassPaletteParams,
     inksOf,
     normalizePaperColor,
     paperColorRGBA,
+    ColorTiles,
     makeSubgroupChooser,
     layerGrid,
     layerUniforms,
@@ -102,9 +102,9 @@ const STARRED_STORAGE_KEY = 'symchaos_starred_v1';
 // the keys of the coloring that change the picture only (no restart); the colouring of the
 // classes is of the picture too (DensityLayers.js), and so are its inks and their paper
 const TONE_KEYS = new Set(['gamma', 'contrast', 'brightness', 'saturation', 'dynamicRange', 'invert',
-                           'classColoring', 'classColors', 'classInks', 'paperColor']);
+                           'classColoring', 'classPalette', 'classMask', 'classColors', 'classInks', 'paperColor']);
 // those of them that colour the classes
-const CLASS_COLOR_KEYS = new Set(['classColoring', 'classColors', 'classInks', 'paperColor']);
+const CLASS_COLOR_KEYS = new Set(['classColoring', 'classPalette', 'classMask', 'classColors', 'classInks', 'paperColor']);
 // the keys of the symmetry that change the chooser's lists only (no restart)
 const SYMMETRY_LIST_KEYS = new Set(['maxIndex']);
 
@@ -341,10 +341,10 @@ function IteratedAttractor() {
             pointShape:   PointShapes.getDefault(),
             // the colours of the classes with colour symmetry: a colour per class, or the
             // points' colours turned by c/n (DensityLayers.js); the colours set by hand,
-            // '#rrggbb' or '' (the default hue) per class; the inks: off (the tone), mix,
-            // print or light (the colours as inks on the paper, docs/symchaos_inks_plan.md)
+            // colour symmetry: palette (ColorTiles) or hue shift; per-colour visibility mask;
+            // inks: off (the tone), mix, print or light (docs/symchaos_inks_plan.md)
             classColoring: COLOR_COLORING_DEFAULTS.classColoring,
-            classColors:   [],
+            classMask:     COLOR_COLORING_DEFAULTS.classMask,
             classInks:     COLOR_COLORING_DEFAULTS.classInks,
             paperColor:    COLOR_COLORING_DEFAULTS.paperColor,
         },
@@ -401,6 +401,31 @@ function IteratedAttractor() {
     let mColorState = null;
     // what the panel was told of it last: the status, the count of the classes, the rule
     const mColorShown = { status: COLOR_RULE_OFF, n: 0, rule: COLOR_RULE_OFF };
+    // shared ColorTiles palette (built-in & user palettes, randomize, copy/paste, per-slot alpha & mask eyes)
+    const mColorTiles = ColorTiles({
+        defaultPalette: 'spectrum',
+        saveCount:      false,
+        getAlpha:       () => 1.0,
+        getColorMask:   () => mConfig.coloring.classMask,
+        mask: {
+            get: () => mConfig.coloring.classMask,
+            set: (text) => setClassMask(text),
+        },
+        extraMenuItems: () => {
+            const n = mColorState ? mColorState.n : 0;
+            if (n !== 2) return [];
+            return [{
+                label:  'Black and white on grey',
+                title:  'class 0 black and class 1 white, as inks that mix on a grey paper',
+                action: () => setInksBlackWhite(),
+            }];
+        },
+        onChange: (final = true) => {
+            if (final !== false) recordParamChange();
+            onRerender();
+            notifyUI({ reason: 'classColors' });
+        },
+    });
     // the crown of copies (AttractorCrown.js), and how far the filters of the layers that show
     // the pattern read beyond a texel (the last render's visualization layers)
     const mCrown = createAttractorCrown();
@@ -1312,6 +1337,9 @@ function IteratedAttractor() {
         const { state, coloring } = mConfig;
         const grid = state.layers;
         const n = mColorState.n;
+        mColorTiles.setCount(n);
+        const raw = mColorTiles.getColors();
+        const colors = Array.from({ length: n }, (_, c) => [raw[4 * c], raw[4 * c + 1], raw[4 * c + 2]]);
         return {
             texture:   state.histogram.read,
             n,
@@ -1322,7 +1350,9 @@ function IteratedAttractor() {
             next:      mColorState.next,
             tone:      toneOf(grid),
             coloring:  DENSITY_COLORINGS.includes(coloring.classColoring) ? coloring.classColoring : DENSITY_COLORING_PALETTE,
-            colors:    classColorsRGB(coloring.classColors, n),
+            colors,
+            mask:      normalizeClassMask(coloring.classMask),
+            alphas:    mColorTiles.getAlphas(n),
             placement: mColorState.placement,
             orbits:    mColorState.orbits,
             inks:      inksOf(coloring.classInks),
@@ -1334,8 +1364,8 @@ function IteratedAttractor() {
 
     /**
      * what the panel shows of the colour symmetry: is it on, the rule, the classes of the last
-     * restart (0: none drawn), the colouring, their swatches [{color, marked}], the inks and
-     * the paper ('#rrggbbaa')
+     * restart (0: none drawn), the colouring, their swatches [{color, opacity, alpha, marked, shown}],
+     * the mask, the inks and the paper ('#rrggbbaa')
      */
     function getColorClasses() {
         const { symmetry, coloring } = mConfig;
@@ -1346,29 +1376,39 @@ function IteratedAttractor() {
             rule,
             n,
             coloring: DENSITY_COLORINGS.includes(coloring.classColoring) ? coloring.classColoring : DENSITY_COLORING_PALETTE,
-            items:    classColorItems(coloring.classColors, n),
+            items:    n > 0 ? mColorTiles.getStripItems(n) : [],
+            mask:     normalizeClassMask(coloring.classMask),
             inks:     inksOf(coloring.classInks),
             paper:    normalizePaperColor(coloring.paperColor),
         };
     }
 
     /**
-     * the colour of class c, '#rrggbb' ('' or none: its default hue); final: the user's
+     * the colour of class c, '#rrggbb' ('' or none: its palette colour); final: the user's
      * edit ends here, an undo step (the picker's drag repaints only)
      */
     function setClassColor(c, hex, final = true) {
-        mConfig.coloring.classColors = withClassColor(mConfig.coloring.classColors, c, hex);
+        mColorTiles.setEditedColor(c, hex, false);
         if (final) recordParamChange();
         onRerender();
         notifyUI({ reason: 'classColors' });
     }
 
-    /** every class in its default hue */
+    /** every class back to its palette colour and full opacity */
     function resetClassColors() {
-        mConfig.coloring.classColors = [];
-        recordParamChange();
-        onRerender();
-        notifyUI({ reason: 'classColors' });
+        mColorTiles.resetEdited();
+    }
+
+    /** set the per-colour visibility mask ('0' hides class c, '' shows all) */
+    function setClassMask(mask) {
+        const norm = normalizeClassMask(mask);
+        if (mParams?.coloring?.classMask) {
+            mParams.coloring.classMask.setValue(norm);
+        } else {
+            mConfig.coloring.classMask = norm;
+            mColorTiles.refresh();
+            onUserToneParam();
+        }
     }
 
     /**
@@ -1378,7 +1418,11 @@ function IteratedAttractor() {
     function setInksBlackWhite() {
         withUndoStep('black and white on grey', () => {
             const col = mConfig.coloring;
-            col.classColors = ['#000000', '#ffffff'];
+            mColorTiles.applyRecipe({
+                ...mColorTiles.getRecipe(),
+                edited: { 0: '#000000', 1: '#ffffff' },
+                alphas: {},
+            });
             col.classInks = DENSITY_INKS_MIX;
             col.paperColor = '#808080ff';
             for (const k of ['classInks', 'paperColor']) {
@@ -1897,14 +1941,29 @@ function IteratedAttractor() {
                 jitter:       ParamFloat({ obj: ccfg, key: 'jitter',       min: 0.0,   max: 5.0,   step: 0.05, onChange: onres }),
                 pointsAA:     pointsAAParam,
                 pointShape:   ParamChoice({ obj: ccfg, key: 'pointShape',  name: 'point shape', choice: PointShapes.getNames(), onChange: onres }),
-                // the colours of the classes with colour symmetry (the picture only), the inks
-                // and their paper
+                // the colours of the classes with colour symmetry (the picture only):
+                // shared ColorTiles palette, per-colour mask, inks and paper
                 classColoring: ParamChoice({ obj: ccfg, key: 'classColoring', name: 'colours', choice: DENSITY_COLORINGS, onChange: onc }),
-                classColors:   makeClassColorsParam(ccfg, onc),
+                classPalette:  ParamObj({ name: 'palette', obj: mColorTiles }),
+                classMask:     makeClassMaskParam(ccfg, onc),
                 classInks:     makeInksParam(ccfg, onc),
                 paperColor:    makePaperColorParam(ccfg, onc),
             },
         });
+    }
+
+    /** the per-colour visibility mask: '0' hides class c, '' shows all */
+    function makeClassMaskParam(ccfg, onChange) {
+        ccfg.classMask = normalizeClassMask(ccfg.classMask);
+        const param = ParamString({ obj: ccfg, key: 'classMask', name: 'mask', onChange: () => {
+            ccfg.classMask = normalizeClassMask(ccfg.classMask);
+            param.updateDisplay();
+            mColorTiles.refresh();
+            onChange();
+        } });
+        const set = param.setValue;
+        param.setValue = (v) => set(normalizeClassMask(v));
+        return param;
     }
 
     /** the inks: one of DENSITY_INKS, 'off' for any other value a document has */
@@ -1922,19 +1981,6 @@ function IteratedAttractor() {
         const set = param.setValue;
         param.setValue = (v) => set(normalizePaperColor(v));
         return param;
-    }
-
-    /**
-     * the colours of the classes set by hand: a list, saved and undone as one value. No
-     * control of its own: the panel's swatches edit it (setClassColor)
-     */
-    function makeClassColorsParam(ccfg, onChange) {
-        return {
-            getValue:      () => normalizeClassColors(ccfg.classColors),
-            setValue:      (value) => { ccfg.classColors = normalizeClassColors(value); onChange(); },
-            updateDisplay: () => {},
-            serializable:  true,
-        };
     }
 
     function makeAttTransParams(tcfg, onc) {
@@ -2099,6 +2145,7 @@ function IteratedAttractor() {
         }
         // the panel hears of a new status, number of classes or rule (its rows follow the rule)
         const n = mColorState ? mColorState.n : 0;
+        if (n > 1) mColorTiles.setCount(n);
         const rule = colorRuleOf(cfg);
         if (mColorShown.status !== mColorStatus.status || mColorShown.n !== n || mColorShown.rule !== rule) {
             mColorShown.status = mColorStatus.status;
@@ -2171,7 +2218,9 @@ function IteratedAttractor() {
         const upgraded = upgradeAttractorParams(pmap);
         // a document is the whole state: the colour keys it does not have are colour off, the
         // smoothing's keys it does not have smoothing off
-        const values = initialize ? withSmoothDefaults(withColorDefaults(upgraded)) : upgraded;
+        const values = initialize
+            ? withSmoothDefaults(withColorDefaults(upgraded))
+            : upgradeClassColoringPatch(upgraded);
 
         mLoading++;
         own(() => {
@@ -2360,9 +2409,11 @@ function IteratedAttractor() {
         setGroupTables,
         onPresentationChanged,
         getSubgroupChooser: () => mChooser,
+        getColorTiles:      () => mColorTiles,
         getColorClasses,
         setClassColor,
         resetClassColors,
+        setClassMask,
         setInksBlackWhite,
         createUITool,
 

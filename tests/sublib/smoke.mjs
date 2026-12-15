@@ -172,6 +172,18 @@ console.log('\nlookup by permutations');
     `conj=${conj}`);
   check('conjugate table not found by exact match',
     conj === target.cosets || findByPermutations(data, conj) === null);
+
+  // cosetsOnly distinguishes chiral pairs (H vs H* under g -> g^-1): in 442 index 5,
+  // 442.5.1's invcos is conjugate to 442.5.2's cosets, NOT 442.5.1's cosets.
+  const s1 = data.subgroups.find(s => s.subgroup === '442.5.1');
+  const s2 = data.subgroups.find(s => s.subgroup === '442.5.2');
+  eq('cosetsOnly exact match finds cosets',
+    findByPermutations(data, s1.cosets, { cosetsOnly: true })?.subgroup, '442.5.1');
+  eq('cosetsOnly exact match rejects invcos of chiral pair',
+    findByPermutations(data, s1.invcos, { cosetsOnly: true }), null);
+  eq('cosetsOnly conjugacy maps 442.5.1 invcos to chiral partner 442.5.2',
+    findByPermutations(data, s1.invcos, { upToConjugacy: true, cosetsOnly: true })?.subgroup,
+    s2.subgroup);
 }
 
 console.log('\ncoset representatives');

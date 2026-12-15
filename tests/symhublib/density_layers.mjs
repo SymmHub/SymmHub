@@ -41,6 +41,7 @@ import {
     layerSidePerms,
     defaultLayerColors,
     densityLayersUniforms,
+    densityLayerAlphas,
     densityToneUniforms,
     densityLayersProblem,
     DENSITY_COLORINGS,
@@ -288,13 +289,15 @@ console.log(`  1, 2: ${tot.groups} groups, ${tot.subgroups} subgroups, ${tot.poi
     const types = { uToneScale: 'float', uToneBrightness: 'float', uToneContrast: 'float', uToneGamma: 'float', uToneSaturation: 'float',
                     uToneDynamicRange: 'float', uToneInvert: 'bool', uLayers: 'sampler2D', uLayerCount: 'int', uLayerCols: 'int',
                     uLayerCell: 'int', uLayerPitch: 'int', uLayerHueShift: 'bool', uLayerColors: 'vec3',
-                    uLayerOrbits: 'bool', uLayerHome: 'int', uLayerInks: 'int', uLayerPaper: 'vec4', uLayerInkLin: 'vec3' };
+                    uLayerOrbits: 'bool', uLayerHome: 'int', uLayerInks: 'int', uLayerPaper: 'vec4', uLayerInkLin: 'vec3',
+                    uLayerAlpha: 'float' };
     for (const k of Object.keys(lu)) {
         const t = toneU.get(k) || layerU.get(k);
         assert.equal(t, types[k], `the shaders declare ${k} as ${types[k]}, not ${t}`);
     }
     assert.match(ShaderFragments.densityLayers, /uniform vec3 uLayerColors\[MAX_COLORS_COUNT\];/);
     assert.match(ShaderFragments.densityLayers, /uniform vec3 uLayerInkLin\[MAX_COLORS_COUNT\];/);
+    assert.match(ShaderFragments.densityLayers, /uniform float uLayerAlpha\[MAX_COLORS_COUNT\];/);
     // the shader's numbers of the inks are DENSITY_INKS' order
     for (const [k, inks] of DENSITY_INKS.entries())
         assert.match(ShaderFragments.densityLayers, new RegExp(`#define INKS_${inks.toUpperCase()}\\s+${k}\\b`), `INKS_${inks.toUpperCase()} is ${k}`);
@@ -428,12 +431,43 @@ console.log(`  1, 2: ${tot.groups} groups, ${tot.subgroups} subgroups, ${tot.poi
     assert.match(tone, /float value = densityCoverage\(count\);\s*if \(!uToneInvert\) value = 1\.0 - value;/, 'the tone is the coverage of the inks');
     assert.match(tone, /return pow\(max\(c, vec3\(0\.0\)\), vec3\(uToneGamma\)\);/, 'toneLin: x^gamma');
     assert.match(layers, /if \(uLayerInks == INKS_MIX\)\s+color = mix\(paper, inks \/ total, densityCoverage\(total\)\);/, 'mix: the total\'s coverage, the inks by the hits');
-    assert.match(layers, /inks \+= h\.r \* ink;/, 'mix: the inks times the hits');
+    assert.match(layers, /inks \+= w \* ink;/, 'mix: the inks times the weighted hits');
     assert.match(layers, /if \(uLayerInks == INKS_PRINT\) filt \*= vec3\(1\.\) - a \* \(vec3\(1\.\) - ink\);\s*else\s+inks \+= a \* ink;/, 'print and light: a coverage per colour');
     assert.match(layers, /else if \(uLayerInks == INKS_PRINT\) color = paper \* filt;\s*else\s+color = paper \+ inks;/, 'print filters the paper, light adds');
     assert.match(layers, /outColor = \(color \* mask \+ paper \* \(1\. - mask\)\) \* \(1\. - uTransparency\);/, 'the paper round the pattern box');
     console.log(`  7: the inks on the CPU, ${tried} texels of ${TONES.length} tones: black on white the tone, white on black the inverted tone, `
         + 'order-free, the paper\'s alpha, full cover, one colour alone, print and light where inks meet, the shaders\' formulas');
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  8. per-colour visibility mask and alpha (uLayerAlpha)
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    const aDef = densityLayerAlphas({ n: 4 });
+    assert.deepEqual(Array.from(aDef.slice(0, 6)), [1, 1, 1, 1, 0, 0], 'default mask: all n colours visible, unused slots 0');
+    const aMask = densityLayerAlphas({ n: 4, mask: '1010' });
+    assert.deepEqual(Array.from(aMask.slice(0, 4)), [1, 0, 1, 0], 'mask hides 0-marked colours');
+    const aBoth = densityLayerAlphas({ n: 4, mask: '10', alphas: [0.5, 0.8, 0.25, 2.0] });
+    assert.deepEqual(Array.from(aBoth.slice(0, 4)), [0.5, 0, 0.25, 1], 'mask overrides alpha to 0, visible slots use clamped alpha');
+
+    const tone = { scale: 10, contrast: 1.0, brightness: 0.5, gamma: 2.0, saturation: 1.0, dynamicRange: 0.1, invert: false };
+    const paper = [0.8, 0.8, 0.8, 1];
+    const inks = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    const hits = [30, 50, 20];
+    const near = (a, b, eps, msg) => { for (let i = 0; i < 4; i++) assert.ok(Math.abs(a[i] - b[i]) <= eps, `${msg}: [${a}] vs [${b}]`); };
+
+    for (const rule of ['mix', 'print', 'light']) {
+        // masking colour 1 to 0 matches passing 0 hits for colour 1
+        near(densityInkColor(hits, inks, rule, paper, tone, [1, 0, 1]),
+             densityInkColor([30, 0, 20], inks, rule, paper, tone), 1e-12,
+             `${rule}: masked colour 1 skipped identically to 0 hits`);
+        // masking all colours leaves bare paper
+        near(densityInkColor(hits, inks, rule, paper, tone, [0, 0, 0]),
+             paper, 1e-12, `${rule}: all colours masked -> bare paper`);
+    }
+    assert.match(ShaderFragments.densityLayers, /float alpha = uLayerAlpha\[c\];\s*if \(alpha <= 0\.\) continue;/,
+        'shader skips hidden colours before texelFetch');
+    console.log('  8: per-colour mask and alpha (densityLayerAlphas, uLayerAlpha, densityInkColor)');
 }
 
 console.log('density_layers: all passed');

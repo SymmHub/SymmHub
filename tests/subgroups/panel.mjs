@@ -341,28 +341,39 @@ say('6. typing');
     await tick();
     check(noTable.cf.permutations === 'abc bca', 'and the table leaves what was typed');
 
-    // what fits depends on the way the layer composes
+    // canonical cosets fit both readings (useOrbit never rewrites cosets);
+    // invalid invcos on 4*2 square fails checkCosets in both readings
     const pres = wallpaper('4*2', '4-*-*2-* square');
     const entries = subgroupTable(pres, { maxIndex: 8 }).subgroups;
     const bad = entries.find(e => !checkPermutations(pres, e.invcos, false).ok);
-    check(!!bad, 'permutations which fit with useOrbit only');
-    const orbit = await makeLayer(pres, bad.invcos);
-    check(orbit.cf.permutations === bad.invcos, 'the first table writes nothing, even on what does not fit');
-    const off = orbit.mark();
+    check(!!bad, 'entry whose invcos fails left-to-right relators');
+    const orbit = await makeLayer(pres, bad.cosets);
+    check(orbit.cf.permutations === bad.cosets, 'cosets stay unchanged');
+    check(orbit.mark() === null, 'canonical cosets fit with useOrbit off');
     orbit.params.useOrbit.setValue(true);
-    const on = orbit.mark();
-    check(off !== null && on === null, `useOrbit changes the mark: off ${off}, on ${on}`);
     await tick();
-    check(orbit.cf.permutations === bad.invcos, 'what fits stays');
-
-    // the other reading of the subgroup, when useOrbit is changed
+    check(orbit.cf.permutations === bad.cosets, 'useOrbit on leaves canonical cosets unchanged');
+    check(orbit.mark() === null, 'canonical cosets still fit with useOrbit on');
     orbit.params.useOrbit.setValue(false);
     await tick();
-    check(orbit.cf.permutations === bad.cosets, 'the reading which fits is written');
-    check(orbit.mark() === null, 'and the mark goes: ' + orbit.mark());
-    orbit.params.useOrbit.setValue(true);
+    check(orbit.cf.permutations === bad.cosets, 'and back with useOrbit off');
+
+    // invcos that fails left-to-right relators stays marked regardless of useOrbit
+    const badLayer = await makeLayer(pres, bad.invcos);
+    check(badLayer.cf.permutations === bad.invcos, 'the first table writes nothing, even on what does not fit');
+    check(badLayer.mark() !== null, 'invalid cosets are marked with useOrbit off');
+    badLayer.params.useOrbit.setValue(true);
     await tick();
-    check(orbit.cf.permutations === bad.invcos, 'and back');
+    check(badLayer.mark() !== null, 'and stay marked with useOrbit on (canonical cosets are reading-independent)');
+    check(badLayer.cf.permutations === bad.invcos, 'typed invalid cosets are not overwritten');
+
+    // chiral subgroup pair in 442 index 5: invcos of #1 is recognized as cosets of #2
+    const tableC = tableOf(C, 5);
+    const s442_1 = tableC.entries.find(e => e.subgroup === '442.5.1');
+    const s442_2 = tableC.entries.find(e => e.subgroup === '442.5.2');
+    const chiral = await makeLayer(C, s442_1.invcos);
+    check(chiral.choices().subgroup === tableC.nameOf(s442_2),
+        `442.5.1 invcos as cosets selects ${tableC.nameOf(s442_2)}, got ${chiral.choices().subgroup}`);
 
     // what is not in the table: there is nothing to write
     const lost = await makeLayer(pres, 'abc bca');

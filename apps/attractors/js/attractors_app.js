@@ -9,7 +9,7 @@ import {
     VisualizationManager,
     VisualizationImage,
     VisualizationOverlay,
-    ImageLayerFactory,
+    AttractorLayerFactory,
     ImageLayerUpgradeMapping,
     SymRenderer,
     StudioUI,
@@ -51,15 +51,19 @@ export function attractorsUIOptions(extra = {}) {
     };
 }
 
-export function runAttractorApp({ presets, presetsFolder, groupName = null, defaultUI = 'studio', uiOptions = {}, onStart = null }) {
-    const visManager = VisualizationManager({
-        layerFactory:   ImageLayerFactory,
+export function createAttractorVisualizationManager() {
+    return VisualizationManager({
+        layerFactory:   AttractorLayerFactory,
         upgradeMapping: ImageLayerUpgradeMapping,
         visLayers: [
             { name: 'image',   visLayer: VisualizationImage(  { config: { enabled: true  } }) },
             { name: 'overlay', visLayer: VisualizationOverlay({ config: { enabled: false } }) },
         ],
     });
+}
+
+export function runAttractorApp({ presets, presetsFolder, groupName = null, defaultUI = 'studio', uiOptions = {}, onStart = null }) {
+    const visManager = createAttractorVisualizationManager();
 
     const samples = makeSamplesArray(presets, presetsFolder);
     const hash = getHashParams() || {};

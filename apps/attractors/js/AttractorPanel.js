@@ -29,7 +29,6 @@ import {
     createParamUI,
     ParamUiFolder,
     ParamUiRow,
-    ParamColorStrip,
     showPopupMenu,
     PERF_MODE_AUTO,
     PERF_MODE_AUTO_CPU,
@@ -880,16 +879,20 @@ export function createAttractorPanel(host) {
             // parameters); the status line
             if (sym.colorRule) uiTree.symColorRule = symFolder.contain(sym.colorRule);
             if (sym.index && sym.subgroup) {
+                const chooser = (pattern && pattern.getSubgroupChooser) ? pattern.getSubgroupChooser() : null;
                 colorRows.subgroup = ParamUiRow({
                     name: 'subgroup', labelWidth: COLOR_LABEL_WIDTH,
                     tooltip: 'the subgroup whose classes colour the points',
-                    menu: () => [{
-                        label:   'Max index and cosets',
-                        title:   'how far the lists go, and the subgroup as the permutations of its cosets (typed or pasted)',
-                        checked: colorRows.textShown,
-                        action:  () => { colorRows.textShown = !colorRows.textShown; syncColorRows(); },
-                    }],
-                    menuTooltip: 'the max index and the cosets',
+                    menu: () => [
+                        {
+                            label:   'Max index and cosets',
+                            title:   'how far the lists go, and the subgroup as the permutations of its cosets (typed or pasted)',
+                            checked: colorRows.textShown,
+                            action:  () => { colorRows.textShown = !colorRows.textShown; syncColorRows(); },
+                        },
+                        ...(chooser ? [{ separator: true }, ...chooser.statusMenu()] : []),
+                    ],
+                    menuTooltip: 'the max index, cosets, and subgroup table',
                 });
                 uiTree._symSubgroupRow = symFolder.contain(colorRows.subgroup);
                 uiTree.symIndex = symFolder.contain(colorRows.subgroup.contain(sym.index, {
@@ -928,36 +931,41 @@ export function createAttractorPanel(host) {
                 uiTree.symLastFolds = symFolder.contain(colorRows.lastFolds.contain(sym.lastFolds, {
                     tooltip: 'how many folds back the colour of a hit looks: the more, the greyer' }));
             }
+            const ctParams = pp.coloring?.classPalette?.getObj?.().getParams?.() || null;
             if (pp.coloring && pp.coloring.classColoring) {
                 colorRows.colours = ParamUiRow({ name: 'colours', labelWidth: COLOR_LABEL_WIDTH,
-                    tooltip: 'palette: a colour per class; hue shift: the points\' colours turned by the class' });
+                    tooltip: 'palette: a colour per class (ColorTiles); hue shift: the points\' colours turned by the class' });
                 uiTree._symColoursRow = symFolder.contain(colorRows.colours);
                 uiTree.symClassColoring = symFolder.contain(colorRows.colours.contain(pp.coloring.classColoring));
+                if (ctParams && ctParams.palette) {
+                    colorRows.palette = colorRows.colours.contain(ctParams.palette, {
+                        visible: false,
+                        tooltip: 'built-in and saved palettes (shared with SymDraw and SymPix)',
+                    });
+                    uiTree.symClassPalette = symFolder.contain(colorRows.palette);
+                }
             }
-            if (pattern && pattern.getColorClasses) {
-                colorRows.strip = ParamColorStrip({
-                    visible:  false,
-                    getItems: () => pattern.getColorClasses().items,
-                    onPick:   (c, hex, final) => pattern.setClassColor(c, hex, final),
-                    onReset:  (c) => pattern.setClassColor(c, ''),
-                    menu:     () => {
-                        const info = pattern.getColorClasses();
-                        const items = [{
-                            label:    'Reset colours',
-                            title:    'every class in its own hue again',
-                            disabled: !info.items.some(it => it.marked),
-                            action:   () => pattern.resetClassColors(),
-                        }];
-                        if (info.n === 2 && pattern.setInksBlackWhite) items.push({
-                            label:  'Black and white on grey',
-                            title:  'class 0 black and class 1 white, as inks that mix on a grey paper',
-                            action: () => pattern.setInksBlackWhite(),
-                        });
-                        return items;
-                    },
-                    menuTooltip: 'the colours of the classes',
-                });
+            if (ctParams && ctParams.strip) {
+                colorRows.strip = ctParams.strip;
+                colorRows.strip.setVisible(false);
                 uiTree._symStrip = symFolder.contain(colorRows.strip);
+            }
+            if (ctParams && ctParams.paletteFolder) {
+                colorRows.paletteFolder = ctParams.paletteFolder;
+                colorRows.paletteFolder.setVisible(false);
+                uiTree._symPaletteFolder = symFolder.contain(colorRows.paletteFolder);
+                uiTree._symPalA      = ctParams.a;
+                uiTree._symPalB      = ctParams.b;
+                uiTree._symPalC      = ctParams.c;
+                uiTree._symPalD      = ctParams.d;
+                uiTree._symPalVary   = ctParams.vary;
+                uiTree._symPalAdjust = ctParams.adjust;
+            }
+            if (pp.coloring && pp.coloring.classMask) {
+                colorRows.mask = ParamUiRow({ name: 'mask', labelWidth: COLOR_LABEL_WIDTH, visible: false,
+                    tooltip: 'visibility per class: 0 hides that colour, 1 shows it (the eyes under the swatches toggle it)' });
+                uiTree._symMaskRow = symFolder.contain(colorRows.mask);
+                uiTree.symClassMask = symFolder.contain(colorRows.mask.contain(pp.coloring.classMask));
             }
             // the inks (the picture only): each class paints with its colour on the paper
             if (pp.coloring && pp.coloring.classInks) {
@@ -1200,11 +1208,15 @@ export function createAttractorPanel(host) {
         colorRows.placement?.setVisible(on);
         colorRows.lastFolds?.setVisible(on && info.rule === COLOR_RULE_LAST_FOLD);
         colorRows.colours?.setVisible(on);
+        const showPalette = on && info.coloring === 'palette' && info.n > 1;
+        colorRows.palette?.setVisible(showPalette);
+        colorRows.paletteFolder?.setVisible(showPalette);
+        colorRows.mask?.setVisible(on && (colorRows.textShown || !!info.mask));
         colorRows.inks?.setVisible(on);
         colorRows.paper?.setVisible(on && info.inks !== DENSITY_INKS_OFF);
         colorRows.status?.setVisible(on);
         if (colorRows.strip) {
-            colorRows.strip.setVisible(on && info.coloring === 'palette' && info.n > 1);
+            colorRows.strip.setVisible(showPalette);
             colorRows.strip.updateDisplay();
         }
     }
