@@ -63,6 +63,11 @@ export {
     VisualizationOverlay,
     VisualizationColormap,
     VisualizationImage,
+    VisualizationColorSym,
+    VisualizationColorTiles,
+    OverlayIsolines,
+    OverlayWorldGrid,
+    OverlayScreenGrid,
     ImageLayerFactory,
     ImageLayerUpgradeMapping,
     createDoubleFBO,
@@ -82,6 +87,8 @@ export {
     DENSITY_INKS,
     DENSITY_INKS_OFF,
     DENSITY_INKS_MIX,
+    ColorTiles,
+    Palettes,
     makeSubgroupChooser,
     CrownCalculator,
 } from '../../../lib/symhublib/symhublib.js';
@@ -216,6 +223,11 @@ export {
     placementSwap,
     placedCosets,
     withColorDefaults,
+    upgradeClassColoringPatch,
+    normalizeClassMask,
+    defaultClassPaletteParams,
+    classColorsToPaletteParams,
+    paletteEditedToClassColors,
     normalizeClassColors,
     classColorItems,
     classColorsRGB,
@@ -268,8 +280,10 @@ export { IteratorGPU }    from './iterator_gpu.js';
 export { ParamsAnimator } from './ParamsAnimator.js';
 export { PointShapes }    from './PointShapes.js';
 export { createAttractorPanel } from './AttractorPanel.js';
+export { AttractorLayerFactory } from './AttractorLayerFactory.js';
 export {
     attractorsUI,
     attractorsUIOptions,
+    createAttractorVisualizationManager,
     runAttractorApp,
 } from './attractors_app.js';

@@ -15,7 +15,7 @@
 */
 
 import {
-    subgroupTable, checkPermutations, entryPermutations, presentationKey, presentationSpec,
+    subgroupTable, checkPermutations, checkCosets, entryPermutations, presentationKey, presentationSpec,
     presentationText, clampMaxIndex, TABLE_MAX_SUBGROUPS,
     Group_WP, Group_KLM, Group_KLMN, tableUpTo,
 } from '../../lib/grouplib/modules.js';
@@ -92,23 +92,25 @@ say('4. checkPermutations');
 
 say('5. every wallpaper table, as the layers take it');
 {
-    let entries = 0, needed = 0;
+    let entries = 0, differ = 0;
     for (const name of WallpaperGroupNames) {
         for (const shape of getWallpaperDomainShapes(name)) {
             const pres = new Group_WP({ type: name, domainShape: shape }).getPresentation();
             if (!presentationSpec(pres)) continue;
             for (const s of subgroupTable(pres, { maxIndex: 8 }).subgroups) {
                 entries++;
-                if (entryPermutations(pres, s, false) !== s.invcos) needed++;
+                if (s.cosets !== s.invcos) differ++;
+                check(checkCosets(pres, s.cosets).ok, `${name} [${shape}] ${s.subgroup}: cosets fit`);
+                check(entryPermutations(pres, s, false) === s.cosets, `${name} [${shape}] ${s.subgroup}: cosets without useOrbit`);
+                check(entryPermutations(pres, s, true) === s.invcos, `${name} [${shape}] ${s.subgroup}: invcos with useOrbit`);
                 check(checkPermutations(pres, entryPermutations(pres, s, false), false).ok, `${name} [${shape}] ${s.subgroup} without useOrbit`);
                 check(checkPermutations(pres, entryPermutations(pres, s, true), true).ok, `${name} [${shape}] ${s.subgroup} with useOrbit`);
-                check(entryPermutations(pres, s, true) === s.invcos, `${name} [${shape}] ${s.subgroup}: invcos with useOrbit`);
             }
         }
     }
-    say(`   ${entries} entries, ${needed} of them take cosets`);
+    say(`   ${entries} entries, ${differ} of them have cosets !== invcos`);
     check(entries > 1000, 'all of them seen');
-    check(needed > 0, 'the 4*2 square and the 3*3 kite need cosets');
+    check(differ > 0, 'non-mirror groups distinguish cosets and invcos');
 }
 
 say('6. Group_KLM');

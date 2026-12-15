@@ -27,6 +27,9 @@
 */
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const storageMap = new Map();
 globalThis.localStorage = {
@@ -71,16 +74,22 @@ const {
     COLOR_RULE_SUBGROUP_DOMAIN,
     COLOR_MAX_INDEX,
     withColorDefaults,
+    normalizeClassMask,
+    defaultClassPaletteParams,
+    classColorsToPaletteParams,
+    paletteEditedToClassColors,
     normalizeClassColors,
     classColorItems,
     classColorsRGB,
     withClassColor,
+    cosetsIndex,
     defaultLayerColors,
     inksOf,
     normalizePaperColor,
     paperColorRGBA,
     PAPER_COLOR_DEFAULT,
     DENSITY_INKS,
+    Palettes,
 } = await import('../../apps/attractors/js/modules.js');
 const { makeGroupTables } = await import('../../lib/grouplib/grouplib.js');
 const { iWallpaperGroup, getWallpaperDomainShapes } = await import('../../lib/grouplib/WallpaperGroups.js');
@@ -156,12 +165,18 @@ const check = (ok, msg) => { checks++; assert.ok(ok, msg); };
     check(Object.keys(filled.symmetry).join() === 'enabled,maxIter,colorRule,maxIndex,cosets,permIndex,useOrbit,lastFolds', 'its own keys first, in its order');
     check(filled.symmetry.permIndex === 0 && filled.symmetry.useOrbit === false, 'the placement 0, by cosets (plan 17)');
     check(filled.symmetry.lastFolds === 1, 'the last fold only (plan 18)');
-    check(filled.coloring.classColoring === 'palette' && Array.isArray(filled.coloring.classColors) && filled.coloring.classColors.length === 0,
-          'and a coloring of its own with the colours of the classes');
+    check(filled.coloring.classColoring === 'palette' && filled.coloring.classMask === ''
+          && filled.coloring.classPalette?.className === 'ColorTiles'
+          && filled.coloring.classPalette.params.palette === 'spectrum'
+          && JSON.stringify(filled.coloring.classPalette.params.edited) === '{}',
+          'and a coloring of its own with the ColorTiles spectrum palette and empty mask');
     check(!('colorRule' in doc.symmetry) && !('coloring' in doc), 'the document itself is left as it is');
     const kept = withColorDefaults({ symmetry: { colorRule: COLOR_RULE_LAST_FOLD, cosets: 'ab ba' }, coloring: { classColors: ['#ff0000'] } });
-    check(kept.symmetry.colorRule === COLOR_RULE_LAST_FOLD && kept.symmetry.cosets === 'ab ba' && kept.coloring.classColors[0] === '#ff0000',
-          'the keys a document has stay');
+    check(kept.symmetry.colorRule === COLOR_RULE_LAST_FOLD && kept.symmetry.cosets === 'ab ba'
+          && kept.coloring.classPalette?.params?.edited?.['0'] === '#ff0000' && !('classColors' in kept.coloring),
+          'legacy classColors upgraded into classPalette.params.edited');
+    check(normalizeClassMask('1011') === '10' && normalizeClassMask('111') === '' && normalizeClassMask('0010') === '0010',
+          'normalizeClassMask strips trailing visible chars and collapses all-visible to empty');
 
     // the inks and the paper
     check(filled.coloring.classInks === 'off' && filled.coloring.paperColor === '#ffffff00' && PAPER_COLOR_DEFAULT === '#ffffff00',
@@ -192,23 +207,30 @@ const check = (ok, msg) => { checks++; assert.ok(ok, msg); };
           `a new document saves colour off: ${JSON.stringify(saved0.symmetry)}`);
     check(!('index' in saved0.symmetry) && !('subgroup' in saved0.symmetry) && !('colorStatus' in saved0.symmetry) && !('status' in saved0.symmetry),
           'the choices of the chooser and the status are not saved');
-    check(saved0.coloring.classColoring === 'palette' && JSON.stringify(saved0.coloring.classColors) === '[]', 'nor any colour of a class');
+    check(saved0.coloring.classColoring === 'palette'
+          && saved0.coloring.classPalette?.className === 'ColorTiles'
+          && saved0.coloring.classPalette.params.palette === 'spectrum'
+          && JSON.stringify(saved0.coloring.classPalette.params.edited) === '{}'
+          && saved0.coloring.classMask === '', 'default spectrum palette, no edited colours, empty mask');
     check(saved0.coloring.classInks === 'off' && saved0.coloring.paperColor === '#ffffff00', 'the inks off, on transparent white');
 
-    // a colour document
+    // a colour document (testing legacy classColors upgrade on load -> canonical classPalette + classMask)
     const colourDoc = getParamValues(p);
     colourDoc.symmetry = { ...colourDoc.symmetry, enabled: true, colorRule: COLOR_RULE_SUBGROUP_DOMAIN, maxIndex: 10, cosets: 'acb bca cab' };
+    delete colourDoc.coloring.classPalette;
     colourDoc.coloring = { ...colourDoc.coloring, classColoring: 'hue shift', classColors: ['#ff0000', '', '#00ff00'],
-                           classInks: 'light', paperColor: '#102030ff' };
+                           classMask: '101', classInks: 'light', paperColor: '#102030ff' };
     pat.setParamsMap(colourDoc, true);
     const back = getParamValues(p);
     check(back.symmetry.colorRule === COLOR_RULE_SUBGROUP_DOMAIN && back.symmetry.maxIndex === 10 && back.symmetry.cosets === 'acb bca cab',
           `the colour keys load: ${JSON.stringify(back.symmetry)}`);
-    check(back.coloring.classColoring === 'hue shift' && JSON.stringify(back.coloring.classColors) === JSON.stringify(['#ff0000', '', '#00ff00']),
-          `and the colours of the classes: ${JSON.stringify(back.coloring.classColors)}`);
+    check(back.coloring.classColoring === 'hue shift'
+          && JSON.stringify(paletteEditedToClassColors(back.coloring.classPalette.params.edited)) === JSON.stringify(['#ff0000', '', '#00ff00']),
+          `and legacy classColors upgrade into classPalette.params.edited: ${JSON.stringify(back.coloring.classPalette.params.edited)}`);
+    check(back.coloring.classMask === '10', `and the mask normalizes and loads: ${back.coloring.classMask}`);
     check(back.coloring.classInks === 'light' && back.coloring.paperColor === '#102030ff', `and the inks on their paper: ${back.coloring.classInks} ${back.coloring.paperColor}`);
     const ci = pat.getColorClasses();
-    check(ci.inks === 'light' && ci.paper === '#102030ff', 'the panel hears them');
+    check(ci.inks === 'light' && ci.paper === '#102030ff' && ci.mask === '10', 'the panel hears them');
     const fresh = IteratedAttractorCreator.create();
     fresh.init(null);
     fresh.setParamsMap(JSON.parse(JSON.stringify(back)), true);
@@ -219,13 +241,16 @@ const check = (ok, msg) => { checks++; assert.ok(ok, msg); };
     // an old document after the colour one: colour off, though no control resets the keys
     const old = JSON.parse(JSON.stringify(back));
     for (const k of ['colorRule', 'maxIndex', 'cosets']) delete old.symmetry[k];
-    for (const k of ['classColoring', 'classColors', 'classInks', 'paperColor']) delete old.coloring[k];
+    for (const k of ['classColoring', 'classPalette', 'classMask', 'classInks', 'paperColor']) delete old.coloring[k];
     pat.setParamsMap(old, true);
     const afterOld = getParamValues(p);
     check(afterOld.symmetry.colorRule === COLOR_RULE_OFF && afterOld.symmetry.cosets === '' && afterOld.symmetry.maxIndex === COLOR_MAX_INDEX,
           `an old document opens with colour off: ${JSON.stringify(afterOld.symmetry)}`);
-    check(afterOld.coloring.classColoring === 'palette' && JSON.stringify(afterOld.coloring.classColors) === '[]',
-          'and the colours of the classes are the defaults');
+    check(afterOld.coloring.classColoring === 'palette'
+          && afterOld.coloring.classPalette.params.palette === 'spectrum'
+          && JSON.stringify(afterOld.coloring.classPalette.params.edited) === '{}'
+          && afterOld.coloring.classMask === '',
+          'and the palette resets to spectrum with empty mask');
     check(afterOld.coloring.classInks === 'off' && afterOld.coloring.paperColor === '#ffffff00', 'and the inks off');
 
     check(pat.getColorClasses().on === false, 'the panel hears colour off');
@@ -239,7 +264,8 @@ const check = (ok, msg) => { checks++; assert.ok(ok, msg); };
     pat.setParamsMap(colourDoc, true);
     pat.setParamsMap({ attType: 'Clifford' }, true);
     const bare = getParamValues(p);
-    check(bare.symmetry.colorRule === COLOR_RULE_OFF && bare.symmetry.cosets === '' && JSON.stringify(bare.coloring.classColors) === '[]',
+    check(bare.symmetry.colorRule === COLOR_RULE_OFF && bare.symmetry.cosets === ''
+          && JSON.stringify(bare.coloring.classPalette.params.edited) === '{}' && bare.coloring.classMask === '',
           'a document without symmetry and coloring opens with colour off too');
 
     // a patch (no initialize) changes only the keys it has
@@ -348,9 +374,21 @@ let name3 = null;
     check(!restarts(() => { userInput(); pat.setClassColor(1, '#ff0000', true); }), 'nor its last pick');
     await tick();
     check(pat.undoLabel().includes('class colours'), `the colours are an undo step: ${pat.undoLabel()}`);
-    check(JSON.stringify(getParamValues(p).coloring.classColors) === JSON.stringify(['', '#ff0000']), 'the colour saved');
-    check(!restarts(() => pat.undo()) && JSON.stringify(getParamValues(p).coloring.classColors) === '[]', 'its undo: the default again, no restart');
+    check(JSON.stringify(paletteEditedToClassColors(getParamValues(p).coloring.classPalette.params.edited)) === JSON.stringify(['', '#ff0000']), 'the colour saved');
+    check(!restarts(() => pat.undo()) && JSON.stringify(getParamValues(p).coloring.classPalette.params.edited) === '{}', 'its undo: the default again, no restart');
     check(pat.getColorClasses().items.length === 0, 'no classes drawn without GL: no swatches');
+
+    // built-in ColorTiles palette choice & classMask repaint without restarting and undo cleanly
+    check(!restarts(() => { userInput(); pat.getColorTiles().getParams().palette.setValue('sunset'); }), 'picking a built-in palette does not restart');
+    await tick();
+    check(pat.undoLabel().includes('class colours') && getParamValues(p).coloring.classPalette.params.palette === 'sunset', 'built-in palette saved and undone as class colours');
+    check(!restarts(() => pat.undo()) && getParamValues(p).coloring.classPalette.params.palette === 'spectrum', 'undo restores spectrum palette');
+
+    check(!restarts(() => { userInput(); pat.setClassMask('101'); }), 'setting mask does not restart');
+    await tick();
+    check(pat.undoLabel().includes('class colours') && getParamValues(p).coloring.classMask === '10', 'mask saved and undone as class colours');
+    check(!restarts(() => pat.undo()) && getParamValues(p).coloring.classMask === '', 'undo clears mask');
+
     check(!restarts(() => { userInput(); p.coloring.classColoring.setValue('hue shift'); }), 'the colouring does not restart');
     await tick();
     check(!restarts(() => { userInput(); p.coloring.classInks.setValue('print'); }), 'nor the inks');
@@ -365,13 +403,14 @@ let name3 = null;
     check(!restarts(() => { userInput(); pat.setInksBlackWhite(); }), 'black and white on grey does not restart');
     await tick();
     const bw = getParamValues(p).coloring;
-    check(JSON.stringify(bw.classColors) === JSON.stringify(['#000000', '#ffffff']) && bw.classInks === 'mix' && bw.paperColor === '#808080ff',
-          `black and white on grey: ${JSON.stringify(bw.classColors)} ${bw.classInks} ${bw.paperColor}`);
+    check(JSON.stringify(paletteEditedToClassColors(bw.classPalette.params.edited)) === JSON.stringify(['#000000', '#ffffff'])
+          && bw.classInks === 'mix' && bw.paperColor === '#808080ff',
+          `black and white on grey: ${JSON.stringify(bw.classPalette.params.edited)} ${bw.classInks} ${bw.paperColor}`);
     check(pat.undoLabel().includes('black and white on grey'), `one undo step: ${pat.undoLabel()}`);
     check(!restarts(() => pat.undo()), 'its undo does not restart');
     const unBw = getParamValues(p).coloring;
-    check(JSON.stringify(unBw.classColors) === '[]' && unBw.classInks === 'off' && unBw.paperColor === '#ffffff00',
-          `and takes back all three: ${JSON.stringify(unBw.classColors)} ${unBw.classInks} ${unBw.paperColor}`);
+    check(JSON.stringify(unBw.classPalette.params.edited) === '{}' && unBw.classInks === 'off' && unBw.paperColor === '#ffffff00',
+          `and takes back all three: ${JSON.stringify(unBw.classPalette.params.edited)} ${unBw.classInks} ${unBw.paperColor}`);
 
     check(restarts(() => { userInput(); p.symmetry.cosets.setValue('xyz'); }), 'other cosets restart while colour is on');
     await tick();
@@ -383,6 +422,64 @@ let name3 = null;
     check(!restarts(() => { userInput(); p.symmetry.cosets.setValue('xyz'); }), 'with colour off other cosets do not');
     await tick();
     check(pat.canUndo() && p.symmetry.cosets.getValue() === 'xyz', 'they are an undo step all the same');
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  5. All 31 shipped SymChaos colour presets keep bit-for-bit identical colours
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    const presetsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../apps/attractors/presets/color');
+    const files = fs.readdirSync(presetsDir).filter(f => f.endsWith('.json')).sort();
+    check(files.length >= 31, `expected >= 31 colour presets, found ${files.length}`);
+    const pat = IteratedAttractorCreator.create();
+    pat.init(null);
+    const pat2 = IteratedAttractorCreator.create();
+    pat2.init(null);
+    const ct = pat.getColorTiles();
+    const ct2 = pat2.getColorTiles();
+    for (const f of files) {
+        const doc = JSON.parse(fs.readFileSync(path.join(presetsDir, f), 'utf8'));
+        const pp = doc.params.pattern.patternParams;
+        const n = cosetsIndex(pp.symmetry.cosets);
+        check(n >= 2, `${f}: valid subgroup index ${n}`);
+
+        pat.setParamsMap(pp, true);
+        ct.setCount(n);
+        const raw = ct.getColors();
+
+        if (!pp.coloring.classPalette) {
+            // Legacy preset (no classPalette): must keep exact legacy RGB (hand-edited or defaultLayerColors)
+            const def = defaultLayerColors(n);
+            const legacyRgb = classColorsRGB(pp.coloring.classColors, n);
+            const want = Array.from({ length: n }, (_, c) => (legacyRgb && legacyRgb[c]) || def[c]);
+            for (let c = 0; c < n; c++) {
+                for (let k = 0; k < 3; k++) {
+                    check(Math.abs(raw[4 * c + k] - want[c][k]) < 1e-6,
+                        `${f}: class ${c} ch ${k}: got ${raw[4 * c + k]}, want ${want[c][k]}`);
+                }
+                check(raw[4 * c + 3] === 1, `${f}: class ${c} alpha === 1`);
+            }
+        } else {
+            // Modern classPalette preset: valid finite RGBA in [0, 1]
+            for (let c = 0; c < n; c++) {
+                for (let k = 0; k < 4; k++) {
+                    const v = raw[4 * c + k];
+                    check(Number.isFinite(v) && v >= 0 && v <= 1, `${f}: class ${c} ch ${k} valid (${v})`);
+                }
+            }
+        }
+        // Round-trip through saved JSON preserves exact colours
+        const saved = getParamValues(pat.getParams());
+        pat2.setParamsMap(JSON.parse(JSON.stringify(saved)), true);
+        ct2.setCount(n);
+        const raw2 = ct2.getColors();
+        for (let c = 0; c < n; c++) {
+            for (let k = 0; k < 4; k++) {
+                check(Math.abs(raw2[4 * c + k] - raw[4 * c + k]) < 1e-6,
+                    `${f}: round-trip class ${c} ch ${k}`);
+            }
+        }
+    }
 }
 
 console.warn = quiet.warn;

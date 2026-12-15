@@ -233,9 +233,66 @@ export function placedCosets(cosets, s) {
 /** the paper under the inks when a document has none: transparent white */
 export const PAPER_COLOR_DEFAULT = '#ffffff00';
 
+/**
+ * Default SymChaos ColorTiles parameters: the built-in 'spectrum' cosine palette
+ * (matches defaultLayerColors(n) bit-for-bit when neutral), with optional hand-edited slots.
+ */
+export function defaultClassPaletteParams(edited = {}) {
+    const cleanEdited = {};
+    for (const [k, v] of Object.entries(edited || {})) {
+        if (/^\d+$/.test(k) && +k >= 0 && +k < MAX_LAYERS && typeof v === 'string' && HEX_COLOR.test(v.trim())) {
+            cleanEdited[k] = v.trim().toLowerCase();
+        }
+    }
+    const hasEdited = Object.keys(cleanEdited).length > 0;
+    return {
+        className: 'ColorTiles',
+        params: {
+            palette: hasEdited ? 'custom' : 'spectrum',
+            a:       { R: 0.5, G: 0.5, B: 0.5 },
+            b:       { R: 0.5, G: 0.5, B: 0.5 },
+            c:       { R: 1.0, G: 1.0, B: 1.0 },
+            d:       { R: 0.0, G: 2 / 3, B: 1 / 3 },
+            adjust:  { hueShift: 0, satMult: 1, lightOffset: 0, contrastMult: 1 },
+            edited:  cleanEdited,
+            alphas:  {},
+        },
+    };
+}
+
+/** Convert legacy `coloring.classColors` array (`['#ff0000', '', '#00ff00']`) to ColorTiles params. */
+export function classColorsToPaletteParams(classColors) {
+    const list = normalizeClassColors(classColors);
+    const edited = {};
+    list.forEach((hex, i) => { if (hex) edited[i] = hex; });
+    return defaultClassPaletteParams(edited);
+}
+
+/** Extract legacy `classColors` array from ColorTiles `edited` map (`{ "1": "#ff0000" }`). */
+export function paletteEditedToClassColors(edited) {
+    const list = [];
+    for (const [k, v] of Object.entries(edited || {})) {
+        const i = parseInt(k, 10);
+        if (Number.isInteger(i) && i >= 0 && i < MAX_LAYERS && typeof v === 'string' && HEX_COLOR.test(v.trim())) {
+            while (list.length <= i) list.push('');
+            list[i] = v.trim().toLowerCase();
+        }
+    }
+    return normalizeClassColors(list);
+}
+
+/**
+ * Per-colour visibility mask: '0' hides colour c, anything else shows it.
+ * Trailing visible characters are stripped so '' means all colours shown.
+ */
+export function normalizeClassMask(value) {
+    const s = (typeof value === 'string') ? value.trim().slice(0, MAX_LAYERS) : '';
+    return s.includes('0') ? s.replace(/[^0]+$/, '') : '';
+}
+
 export const COLOR_COLORING_DEFAULTS = Object.freeze({
     classColoring: DENSITY_COLORING_PALETTE,
-    classColors:   Object.freeze([]),
+    classMask:     '',
     classInks:     DENSITY_INKS_OFF,
     paperColor:    PAPER_COLOR_DEFAULT,
 });
@@ -249,17 +306,41 @@ function fillMissing(values, defaults) {
 }
 
 /**
+ * Upgrade a partial coloring patch (initialize = false) that carries legacy `classColors`
+ * without `classPalette` into `classPalette`.
+ */
+export function upgradeClassColoringPatch(values) {
+    if (!values || typeof values !== 'object' || !values.coloring || typeof values.coloring !== 'object') {
+        return values;
+    }
+    const col = values.coloring;
+    if ('classPalette' in col || !('classColors' in col)) return values;
+    const nextCol = { ...col, classPalette: classColorsToPaletteParams(col.classColors) };
+    delete nextCol.classColors;
+    return { ...values, coloring: nextCol };
+}
+
+/**
  * The values of a document with the colour keys it does not have as colour off (plan 5.7):
  * a document is the whole state, and a key it leaves out would keep the value of the one
  * before when no control resets it (the parameters' init resets only those with a control:
  * not in Node, the thumbnails, a closed panel). The keys it has come first, in its order.
+ * Legacy `coloring.classColors` is transparently upgraded to `coloring.classPalette`
+ * (ColorTiles on the 'spectrum' palette) so all existing presets keep their exact colours.
  */
 export function withColorDefaults(values) {
     if (!values || typeof values !== 'object') return values;
+    const col = fillMissing(values.coloring, COLOR_COLORING_DEFAULTS);
+    if (!('classPalette' in col)) {
+        col.classPalette = ('classColors' in col)
+            ? classColorsToPaletteParams(col.classColors)
+            : defaultClassPaletteParams();
+    }
+    delete col.classColors;
     return {
         ...values,
         symmetry: fillMissing(values.symmetry, COLOR_SYMMETRY_DEFAULTS),
-        coloring: fillMissing(values.coloring, COLOR_COLORING_DEFAULTS),
+        coloring: col,
     };
 }
 
