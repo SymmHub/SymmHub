@@ -29,10 +29,10 @@ function AttractorLayerFactory(getGLCtx, getOnChange, getChildren, getInitPar) {
         while (existing.includes(baseName + n)) n++;
         return baseName + n;
     }
-    function make(ctor, baseName, extraCfg = {}) {
+    function make(ctor, baseName, extraCfg = {}, extraPar = {}) {
         return () => {
             const id    = makeUniqueName(baseName);
-            const layer = ctor({ config: { enabled: true, ...extraCfg }, id });
+            const layer = ctor({ config: { enabled: true, ...extraCfg }, id, ...extraPar });
             const ctx   = getGLCtx();
             if (ctx) layer.init({ ...(getInitPar ? getInitPar() : {}), glCtx: ctx, onChange: getOnChange() });
             return layer;
@@ -41,9 +41,9 @@ function AttractorLayerFactory(getGLCtx, getOnChange, getChildren, getInitPar) {
     return ObjectFactory({
         defaultName: 'VisualizationImage',
         infoArray: [
-            { name: 'VisualizationImage',      label: 'Image',        creator: make(VisualizationImage,      'image'      ) },
+            { name: 'VisualizationImage',      label: 'Image',        creator: make(VisualizationImage,      'image',       {},                           { imageLabel: 'Attractor' }) },
             { name: 'VisualizationColorTiles', label: 'Color Tiles',  creator: make(VisualizationColorTiles, 'colorTiles' ) },
-            { name: 'VisualizationColorSym',   label: 'Color Images', creator: make(VisualizationColorSym,   'colorImages') },
+            { name: 'VisualizationColorSym',   label: 'Color Images', creator: make(VisualizationColorSym,   'colorImages', { coloringType: 'hueShift' }, { imageLabel: 'Attractor' }) },
             { name: 'VisualizationOverlay',    label: 'Overlay',      creator: make(VisualizationOverlay,    'overlay'    ) },
             // general overlay items, usable as layers of their own (e.g. isolines between the image and the colour tiles)
             { name: 'OverlayIsolines',   label: 'isolines',    creator: make(OverlayIsolines,   'isolines'  ) },

@@ -56,7 +56,7 @@ export function createAttractorVisualizationManager() {
         layerFactory:   AttractorLayerFactory,
         upgradeMapping: ImageLayerUpgradeMapping,
         visLayers: [
-            { name: 'image',   visLayer: VisualizationImage(  { config: { enabled: true  } }) },
+            { name: 'image',   visLayer: VisualizationImage(  { config: { enabled: true  }, imageLabel: 'Attractor' }) },
             { name: 'overlay', visLayer: VisualizationOverlay({ config: { enabled: false } }) },
         ],
     });

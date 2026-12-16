@@ -2438,6 +2438,7 @@ function IteratedAttractor() {
         resetPerfProfile,
         getAutoPerf:      () => mAutoPerf,
         getStatusText,
+        getImageLabel: () => 'Attractor',
         get canAnimate() { return true; },
 
         // Exploration: randomize, mutate, reset, locks, history, starred

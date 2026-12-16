@@ -298,6 +298,15 @@ console.log(`  1, 2: ${tot.groups} groups, ${tot.subgroups} subgroups, ${tot.poi
     assert.match(ShaderFragments.densityLayers, /uniform vec3 uLayerColors\[MAX_COLORS_COUNT\];/);
     assert.match(ShaderFragments.densityLayers, /uniform vec3 uLayerInkLin\[MAX_COLORS_COUNT\];/);
     assert.match(ShaderFragments.densityLayers, /uniform float uLayerAlpha\[MAX_COLORS_COUNT\];/);
+    assert.match(ShaderFragments.densityLayers, /uniform int\s+uDataSource;/);
+    assert.match(ShaderFragments.densityLayers, /uniform bool\s+uUseMipmap;/);
+    assert.match(ShaderFragments.densityLayers, /uniform highp sampler2DArray\s+uLayersMip;/);
+    assert.match(ShaderFragments.densityLayers, /vec4 layersMipAt\(/);
+    assert.match(ShaderFragments.densityLayersUnpack, /uniform highp sampler2D\s+uLayers;/);
+    assert.match(ShaderFragments.densityLayersUnpack, /uniform float\s+uInvToneScale;/);
+    assert.match(ShaderFragments.densityLayers, /applyImageChannel\(/);
+    assert.match(ShaderFragments.bufferToScreenImage, /applyImageChannel\(/);
+    assert.match(ShaderFragments.bufferToScreenImageArray, /applyImageChannel\(/);
     // the shader's numbers of the inks are DENSITY_INKS' order
     for (const [k, inks] of DENSITY_INKS.entries())
         assert.match(ShaderFragments.densityLayers, new RegExp(`#define INKS_${inks.toUpperCase()}\\s+${k}\\b`), `INKS_${inks.toUpperCase()} is ${k}`);
@@ -434,7 +443,7 @@ console.log(`  1, 2: ${tot.groups} groups, ${tot.subgroups} subgroups, ${tot.poi
     assert.match(layers, /inks \+= w \* ink;/, 'mix: the inks times the weighted hits');
     assert.match(layers, /if \(uLayerInks == INKS_PRINT\) filt \*= vec3\(1\.\) - a \* \(vec3\(1\.\) - ink\);\s*else\s+inks \+= a \* ink;/, 'print and light: a coverage per colour');
     assert.match(layers, /else if \(uLayerInks == INKS_PRINT\) color = paper \* filt;\s*else\s+color = paper \+ inks;/, 'print filters the paper, light adds');
-    assert.match(layers, /outColor = \(color \* mask \+ paper \* \(1\. - mask\)\) \* \(1\. - uTransparency\);/, 'the paper round the pattern box');
+    assert.match(layers, /outColor = applyImageChannel\(color \* mask \+ paper \* \(1\. - mask\), uDataSource\) \* \(1\. - uTransparency\);/, 'the paper round the pattern box');
     console.log(`  7: the inks on the CPU, ${tried} texels of ${TONES.length} tones: black on white the tone, white on black the inverted tone, `
         + 'order-free, the paper\'s alpha, full cover, one colour alone, print and light where inks meet, the shaders\' formulas');
 }
