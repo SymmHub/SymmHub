@@ -49,9 +49,12 @@ globalThis.document = globalThis.document || {
 
 const { getParamValues } = await import('../../lib/uilib/uilib.js');
 const { Group_WP, makeGroupTables } = await import('../../lib/grouplib/grouplib.js');
+const { VisualizationOptions } = await import('../../lib/symhublib/symhublib.js');
+const { ShaderFragments } = await import('../../lib/shaders/shaders.js');
 const {
     AttractorLayerFactory,
     createAttractorVisualizationManager,
+    IteratedAttractorCreator,
     crownFilterReach,
     CROWN_FILTER_REACH,
 } = await import('../../apps/attractors/js/modules.js');
@@ -174,6 +177,7 @@ function makeStubGLCtx() {
         assert.equal(added.enabled, true, `newly added ${added.getClassName()} should start enabled`);
     }
     assert.equal(ci1.getParams().useCrown.getValue(), false, 'Color Images in SymChaos defaults useCrown to false');
+    assert.equal(ci1.getParams().coloringType.getValue(), 'hueShift', 'Color Images in SymChaos defaults coloringType to hueShift');
     assert.ok(changes >= 1, 'adding layers triggers onChange');
 
     // Verify no layer-name anomalies
@@ -383,6 +387,167 @@ function makeStubGLCtx() {
     assert.ok(withColorProgs.some(p => p.name === 'colorTiles'), 'getRequiredPrograms includes colorTiles when enabled');
     assert.ok(withColorProgs.some(p => p.name === 'colorImageArray'), 'getRequiredPrograms includes colorImageArray when enabled');
     assert.ok(withColorProgs.some(p => typeof p.name === 'string' && p.name.startsWith('foldPassPerm24_')), 'getRequiredPrograms includes perm24 fold program');
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  6. Readonly 'Attractor' Image Label & Non-Mutating Serialization
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    const pat = IteratedAttractorCreator.create();
+    assert.equal(pat.getImageLabel(), 'Attractor', 'IteratedAttractor reports image label "Attractor"');
+
+    // Minimal DOM element factory capable of tracking children, classes, listeners, and input props
+    const makeDomEl = (tag) => {
+        const classes = new Set();
+        const attrs = {};
+        const listeners = {};
+        const el = {
+            tagName: tag.toUpperCase(),
+            children: [],
+            childNodes: [],
+            style: {},
+            value: '',
+            readOnly: false,
+            title: '',
+            textContent: '',
+            innerHTML: '',
+            classList: {
+                add: (...cs) => cs.forEach(c => classes.add(c)),
+                remove: (...cs) => cs.forEach(c => classes.delete(c)),
+                toggle: (c, force) => (force === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (force ? classes.add(c) : classes.delete(c))),
+                contains: (c) => classes.has(c),
+            },
+            set className(v) { classes.clear(); String(v).split(/\s+/).filter(Boolean).forEach(c => classes.add(c)); },
+            get className() { return [...classes].join(' '); },
+            appendChild(child) { this.children.push(child); this.childNodes.push(child); return child; },
+            insertBefore(child, ref) {
+                const i = this.children.indexOf(ref);
+                if (i < 0) { this.children.push(child); this.childNodes.push(child); }
+                else { this.children.splice(i, 0, child); this.childNodes.splice(i, 0, child); }
+                return child;
+            },
+            replaceChildren(...nodes) { this.children = [...nodes]; this.childNodes = [...nodes]; },
+            remove() {},
+            setAttribute(k, v) { attrs[k] = String(v); },
+            getAttribute(k) { return attrs[k] ?? null; },
+            addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+            dispatch(type, evt = {}) { for (const fn of (listeners[type] || [])) fn(evt); },
+            blur() {},
+            focus() {},
+        };
+        return el;
+    };
+    const findTag = (root, tag) => {
+        if (root.tagName === tag) return root;
+        for (const ch of (root.children || [])) {
+            const hit = findTag(ch, tag);
+            if (hit) return hit;
+        }
+        return null;
+    };
+
+    const prevCreate = globalThis.document.createElement;
+    globalThis.document.createElement = makeDomEl;
+    try {
+        const vm = createAttractorVisualizationManager();
+        vm.init({ glCtx: makeStubGLCtx(), onChange: () => {}, imageLabel: pat.getImageLabel() });
+        const origLog = console.log;
+        console.log = () => {};
+        let ci;
+        try { ci = vm.getParams().layers.addChild('VisualizationColorSym'); } finally { console.log = origLog; }
+
+        for (const layer of [vm.getLayer('image'), ci]) {
+            const ul = makeDomEl('ul');
+            layer.getParams().imageId.createUI({ __ul: ul });
+            const row = ul.children[0];
+            const input = findTag(row, 'INPUT');
+            assert.ok(input, `${layer.getClassName()}: creates input element`);
+            assert.equal(input.readOnly, true, `${layer.getClassName()}: images input is readonly in SymChaos`);
+            assert.equal(input.value, 'Attractor', `${layer.getClassName()}: images input displays "Attractor"`);
+            assert.equal(layer.getParams().imageId.getValue(), '', `${layer.getClassName()}: saved imageId stays empty`);
+            assert.ok(row.title && row.title.trim().length > 0, `${layer.getClassName()}: images row has tooltip`);
+
+            // Readonly input ignores edits and Escape key
+            input.value = 'other';
+            input.dispatch('change');
+            assert.equal(layer.getParams().imageId.getValue(), '', 'readonly change does not mutate imageId');
+            input.value = 'Attractor';
+            input.dispatch('keydown', { key: 'Escape', stopPropagation() {} });
+            assert.equal(input.value, 'Attractor', 'Escape preserves readonly fixed label');
+        }
+    } finally {
+        globalThis.document.createElement = prevCreate;
+    }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  7. VisualizationImage Data Channel ('rgba', 'rgb', 'r', 'g', 'b', 'a')
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    assert.deepEqual(VisualizationOptions.imageChannelNames, ['rgba', 'rgb', 'r', 'g', 'b', 'a']);
+    for (const [name, id] of Object.entries(VisualizationOptions.imageChannelValues)) {
+        assert.match(
+            ShaderFragments.texUtils,
+            new RegExp(`#define IMAGE_CHANNEL_${name.toUpperCase()}\\s+${id}\\b`),
+            `texUtils defines IMAGE_CHANNEL_${name.toUpperCase()} = ${id}`,
+        );
+    }
+
+    const vm = createAttractorVisualizationManager();
+    vm.init({ glCtx: makeStubGLCtx(), onChange: () => {} });
+    const img = vm.getLayer('image');
+    assert.equal(img.getParams().dataSource.getValue(), 'rgba', 'Image layer defaults Data Channel to rgba');
+
+    // Every valid channel round-trips and keeps SymChaos DensityLayers active
+    for (const ch of ['rgba', 'rgb', 'r', 'g', 'b', 'a']) {
+        img.getParams().dataSource.setValue(ch);
+        assert.equal(img.getParams().dataSource.getValue(), ch, `Data Channel accepts "${ch}"`);
+        const progs = img.getRequiredPrograms({ hasDensityLayers: true, useFoldGBuffer: true, foldModeGroup: '442' });
+        assert.ok(progs.some(p => p.name === 'densityLayers'), `DensityLayers stays active for Data Channel "${ch}"`);
+    }
+
+    // Legacy scalar dataSource values ('u', 'v', 'mod(uv)', etc.) normalize cleanly to 'rgba'
+    for (const legacy of ['u', 'v', 'mod(uv)', 'arg(uv)', 'abs(u)', 'abs(v)']) {
+        img.getParams().dataSource.setValue(legacy);
+        assert.equal(img.getParams().dataSource.getValue(), 'rgba', `legacy "${legacy}" normalizes to rgba via setValue`);
+        img.setParamsMap({ dataSource: legacy }, true);
+        assert.equal(img.getParams().dataSource.getValue(), 'rgba', `legacy "${legacy}" normalizes to rgba via setParamsMap`);
+    }
+
+    // Control title is 'Data Channel'
+    let capturedName = null;
+    let capturedChoices = null;
+    const fakeGui = {
+        add(_obj, _key, choices) {
+            capturedChoices = choices;
+            const ctrl = {
+                __li: { setAttribute() {} },
+                domElement: { querySelector: () => null },
+                name(n) { capturedName = n; return ctrl; },
+                onChange() { return ctrl; },
+                onFinishChange() { return ctrl; },
+                updateDisplay() {},
+            };
+            return ctrl;
+        },
+    };
+    img.getParams().dataSource.createUI(fakeGui);
+    assert.equal(capturedName, 'Data Channel', 'dataSource control title is "Data Channel"');
+    assert.deepEqual(capturedChoices, ['rgba', 'rgb', 'r', 'g', 'b', 'a']);
+
+    // Mipmap program selection: both plain Image (RGBA8 copy + array) and DensityLayers (RGBA16F unpack)
+    img.getParams().useMipmap.setValue(false);
+    const plainNoMip = img.getRequiredPrograms({ hasDensityLayers: false, useFoldGBuffer: true, foldModeGroup: '442' });
+    assert.ok(plainNoMip.some(p => p.name === 'bufferToScreenImage'), 'plain Image without mipmap uses bufferToScreenImage');
+    const densNoMip = img.getRequiredPrograms({ hasDensityLayers: true, useFoldGBuffer: true, foldModeGroup: '442' });
+    assert.ok(!densNoMip.some(p => p.name === 'densityLayersUnpack'), 'DensityLayers without mipmap omits unpack program');
+
+    img.getParams().useMipmap.setValue(true);
+    const plainMip = img.getRequiredPrograms({ hasDensityLayers: false, useFoldGBuffer: true, foldModeGroup: '442' });
+    assert.ok(plainMip.some(p => p.name === 'bufferToScreenImageArray'), 'plain Image with mipmap uses bufferToScreenImageArray');
+    assert.ok(plainMip.some(p => p.name === 'copy'), 'plain Image with mipmap preloads copy shader for RGBA8 slice blit');
+    const densMip = img.getRequiredPrograms({ hasDensityLayers: true, useFoldGBuffer: true, foldModeGroup: '442' });
+    assert.ok(densMip.some(p => p.name === 'densityLayersUnpack'), 'DensityLayers with mipmap preloads densityLayersUnpack');
 }
 
 console.log('tests/attractors/layer_factory.mjs: PASS');
