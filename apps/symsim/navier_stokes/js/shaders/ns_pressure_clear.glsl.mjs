@@ -9,10 +9,15 @@ export const nsPressureClear =
 in vec2 vUv;
 out vec4 outColor;
 
-uniform sampler2D uTexture;
+#ifndef NS_SAMPLER
+#define NS_SAMPLER sampler2D
+#define NS_TEX(s, uv) texture(s, uv)
+#endif
+
+uniform NS_SAMPLER uTexture;
 uniform float uValue;
 
 void main() {
-    outColor = uValue * texture(uTexture, vUv);
+    outColor = uValue * NS_TEX(uTexture, vUv);
 }
 `;

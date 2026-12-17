@@ -112,11 +112,15 @@ function FluidInitializer(options = {}) {
     function getRequiredPrograms(ctx = {}) {
         if (!mConfig.enabled) return [];
         const colorOn = !!(mSimCtx && typeof mSimCtx.isColorSymActive === 'function' && mSimCtx.isColorSymActive());
+        const velLayersOn = !!(mSimCtx && typeof mSimCtx.isVelLayersActive === 'function' && mSimCtx.isVelLayersActive());
         const specs = [
             { builder: NS_programs, name: 'nsSplat', label: 'Fluid Splat', weight: 1, expectedMs: 60 },
         ];
         if (colorOn) {
             specs.push({ builder: NS_programs, name: 'nsSplatLayer', label: 'Fluid Layer Splat', weight: 1, expectedMs: 60 });
+        }
+        if (velLayersOn) {
+            specs.push({ builder: NS_programs, name: 'nsSplatVelLayer', label: 'Fluid Velocity Layer Splat', weight: 1, expectedMs: 60 });
         }
         if (ctx.needsInit && mConfig.initType === INIT_CURL_NOISE) {
             specs.push({ builder: NS_programs, name: 'nsInitNoise', label: 'Fluid Curl Noise', weight: 1, expectedMs: 90 });
@@ -154,18 +158,19 @@ function FluidInitializer(options = {}) {
             const rad = c.splatRadius * (0.75 + 0.5 * rng());
 
             ctx.splat({
-                pointA:     [px, py],
+                pointA:         [px, py],
                 vx,
                 vy,
                 color,
-                alpha:      c.splatAlpha,
-                radius:     rad,
-                shape:      c.splatShape,
-                ringAspect: c.ringAspect,
-                mode:       'both',
-                symmetry:   true,
-                applySym:   false,
-                layerIndex: i % layerCount,
+                alpha:          c.splatAlpha,
+                radius:         rad,
+                shape:          c.splatShape,
+                ringAspect:     c.ringAspect,
+                mode:           'both',
+                symmetry:       true,
+                applySym:       false,
+                layerIndex:     i % layerCount,
+                orbitTileClass: i % layerCount,
             });
         }
     }
@@ -196,32 +201,34 @@ function FluidInitializer(options = {}) {
             const hueB = (hueA + 0.45) % 1;
 
             ctx.splat({
-                pointA:     [cx + nx * sep, cy + ny * sep],
-                vx:         dx * speed,
-                vy:         dy * speed,
-                color:      makePremultHueColor(hueA, c.splatAlpha),
-                alpha:      c.splatAlpha,
-                radius:     c.splatRadius,
-                shape:      c.splatShape,
-                ringAspect: c.ringAspect,
-                mode:       'both',
-                symmetry:   true,
-                applySym:   false,
-                layerIndex: (2 * i) % layerCount,
+                pointA:         [cx + nx * sep, cy + ny * sep],
+                vx:             dx * speed,
+                vy:             dy * speed,
+                color:          makePremultHueColor(hueA, c.splatAlpha),
+                alpha:          c.splatAlpha,
+                radius:         c.splatRadius,
+                shape:          c.splatShape,
+                ringAspect:     c.ringAspect,
+                mode:           'both',
+                symmetry:       true,
+                applySym:       false,
+                layerIndex:     (2 * i) % layerCount,
+                orbitTileClass: (2 * i) % layerCount,
             });
             ctx.splat({
-                pointA:     [cx - nx * sep, cy - ny * sep],
-                vx:         -dx * speed,
-                vy:         -dy * speed,
-                color:      makePremultHueColor(hueB, c.splatAlpha),
-                alpha:      c.splatAlpha,
-                radius:     c.splatRadius,
-                shape:      c.splatShape,
-                ringAspect: c.ringAspect,
-                mode:       'both',
-                symmetry:   true,
-                applySym:   false,
-                layerIndex: (2 * i + 1) % layerCount,
+                pointA:         [cx - nx * sep, cy - ny * sep],
+                vx:             -dx * speed,
+                vy:             -dy * speed,
+                color:          makePremultHueColor(hueB, c.splatAlpha),
+                alpha:          c.splatAlpha,
+                radius:         c.splatRadius,
+                shape:          c.splatShape,
+                ringAspect:     c.ringAspect,
+                mode:           'both',
+                symmetry:       true,
+                applySym:       false,
+                layerIndex:     (2 * i + 1) % layerCount,
+                orbitTileClass: (2 * i + 1) % layerCount,
             });
         }
     }
@@ -237,18 +244,34 @@ function FluidInitializer(options = {}) {
         prog.bind();
         prog.setUniforms(UV_QUAD_UNI);
 
-        const vel = ctx.getVelocityBuffer ? ctx.getVelocityBuffer() : null;
-        if (vel) {
-            gl.viewport(0, 0, vel.width, vel.height);
-            prog.setUniforms({
-                uMode:     0,
-                uScale:    c.noiseScale,
-                uStrength: c.noiseStrength,
-                uOffset:   offset,
-                uAlpha:    c.splatAlpha,
-            });
-            prog.blit(vel.write);
-            vel.swap();
+        if (typeof ctx.isVelLayersActive === 'function' && ctx.isVelLayersActive()) {
+            const velLayers = ctx.getVelocityLayersBuffer();
+            gl.viewport(0, 0, velLayers.width, velLayers.height);
+            for (let k = 0; k < velLayers.layerCount; k++) {
+                prog.setUniforms({
+                    uMode:     0,
+                    uScale:    c.noiseScale,
+                    uStrength: c.noiseStrength,
+                    uOffset:   [offset[0] + k * 7.13, offset[1] - k * 5.47],
+                    uAlpha:    c.splatAlpha,
+                });
+                prog.blit(velLayers.writeFBOs[k]);
+            }
+            velLayers.swap();
+        } else {
+            const vel = ctx.getVelocityBuffer ? ctx.getVelocityBuffer() : null;
+            if (vel) {
+                gl.viewport(0, 0, vel.width, vel.height);
+                prog.setUniforms({
+                    uMode:     0,
+                    uScale:    c.noiseScale,
+                    uStrength: c.noiseStrength,
+                    uOffset:   offset,
+                    uAlpha:    c.splatAlpha,
+                });
+                prog.blit(vel.write);
+                vel.swap();
+            }
         }
 
         const stampDye = (dyeBuf) => {
@@ -272,6 +295,8 @@ function FluidInitializer(options = {}) {
             progLayers.setUniforms(UV_QUAD_UNI);
             progLayers.setUniforms({
                 uLayerCount: dyeLayers.layerCount,
+                uColorCount: dyeLayers.colorCount || dyeLayers.layerCount,
+                uOrbitGrid:  !!dyeLayers.orbitGrid,
                 uScale:      c.noiseScale,
                 uOffset:     offset,
                 uAlpha:      c.splatAlpha,

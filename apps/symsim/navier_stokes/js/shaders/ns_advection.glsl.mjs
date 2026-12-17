@@ -15,19 +15,19 @@ export const nsAdvection =
 in vec2 vUv;
 out vec4 outColor;
 
-uniform sampler2D uVelocity;
-uniform sampler2D uSource;
+uniform NS_SAMPLER uVelocity;
+uniform NS_SAMPLER uSource;
 uniform float uDt;
 uniform float uDissipation;
 uniform bool uIsVelocity;
 
 void main() {
-    vec2 vel = nsSample(uVelocity, vUv).xy;
+    vec2 vel = NS_SAMPLE(uVelocity, vUv).xy;
     float mu = nsEvalMu(vUv);
 
     // Velocity is in world units/sec; [-1, 1] maps to UV [0, 1] with factor 0.5
     vec2 coord = clamp(vUv - 0.5 * uDt * mu * vel, vec2(0.0), vec2(1.0));
-    vec4 result = nsSample(uSource, coord);
+    vec4 result = NS_SAMPLE(uSource, coord);
 
     if (uIsVelocity && uMetricKind != NS_METRIC_EUCLIDEAN) {
         vec2 gradMu = nsEvalGradMu(vUv);

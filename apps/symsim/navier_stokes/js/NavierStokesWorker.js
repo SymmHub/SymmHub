@@ -117,7 +117,238 @@ function NavierStokesWorker(options = {}) {
         if (mSimCtx && typeof mSimCtx.isColorSymActive === 'function' && mSimCtx.isColorSymActive()) {
             specs.push({ builder: NS_programs, name: 'nsAdvectLayers', label: 'Fluid Layer Advect', weight: 1, expectedMs: 80 });
         }
+        if (mSimCtx && typeof mSimCtx.isVelLayersActive === 'function' && mSimCtx.isVelLayersActive()) {
+            specs.push(
+                { builder: NS_programs, name: 'nsCurlLayer',             label: 'Fluid Layer Curl',       weight: 1, expectedMs: 60 },
+                { builder: NS_programs, name: 'nsVorticityLayer',        label: 'Fluid Layer Vorticity',  weight: 1, expectedMs: 60 },
+                { builder: NS_programs, name: 'nsDivergenceLayer',       label: 'Fluid Layer Divergence', weight: 1, expectedMs: 60 },
+                { builder: NS_programs, name: 'nsPressureClearLayer',    label: 'Fluid Layer P-Init',     weight: 1, expectedMs: 40 },
+                { builder: NS_programs, name: 'nsPressureJacobiLayer',   label: 'Fluid Layer Pressure',   weight: 1, expectedMs: 60 },
+                { builder: NS_programs, name: 'nsGradientSubtractLayer', label: 'Fluid Layer Projection', weight: 1, expectedMs: 60 },
+                { builder: NS_programs, name: 'nsViscosityLayer',        label: 'Fluid Layer Viscosity',  weight: 1, expectedMs: 60 },
+                { builder: NS_programs, name: 'nsAdvectionLayer',        label: 'Fluid Layer Vel Advect', weight: 1, expectedMs: 80 },
+            );
+        }
         return specs;
+    }
+
+    // ── Phase 6B: Per-class H-symmetric velocity Stam step ───────────────────
+
+    function processPerClassVelocity(ctx, gl, metricUni, mp, activeSym, steps, pIters, pSymEvery) {
+        const c = mConfig;
+        const velLayers = ctx.getVelocityLayersBuffer();
+        const pLayers   = ctx.getPressureLayersBuffer();
+        const divLayers = ctx.getDivergenceLayersBuffer();
+        const dyeLayers = ctx.getDyeLayersBuffer();
+        const vel2D     = ctx.getVelocityBuffer();
+        const curl      = ctx.getCurlBuffer();
+        if (!velLayers || !pLayers || !divLayers || !dyeLayers || !curl) return;
+
+        const n = velLayers.layerCount;
+        const cs = ctx.getColorSymState ? ctx.getColorSymState() : null;
+        const coupling = Math.max(0, Number(cs?.velocityCoupling) || 0);
+
+        const progCurl     = NS_programs.getProgram(gl, 'nsCurlLayer');
+        const progVort     = NS_programs.getProgram(gl, 'nsVorticityLayer');
+        const progDiv      = NS_programs.getProgram(gl, 'nsDivergenceLayer');
+        const progClear    = NS_programs.getProgram(gl, 'nsPressureClearLayer');
+        const progJacobi   = NS_programs.getProgram(gl, 'nsPressureJacobiLayer');
+        const progGradSub  = NS_programs.getProgram(gl, 'nsGradientSubtractLayer');
+        const progAdvect   = NS_programs.getProgram(gl, 'nsAdvectionLayer');
+        const progVisc     = (c.viscosity > 0) ? NS_programs.getProgram(gl, 'nsViscosityLayer') : null;
+        const progCoupling = (coupling > 0) ? NS_programs.getProgram(gl, 'nsVelocityCoupling') : null;
+        const progAdvDye   = NS_programs.getProgram(gl, 'nsAdvectLayers');
+
+        gl.disable(gl.BLEND);
+
+        for (let step = 0; step < steps; step++) {
+            // 1 & 2. Per-layer curl + vorticity confinement (reusing single scratch mCurl)
+            if (c.vorticity > 0) {
+                gl.viewport(0, 0, velLayers.width, velLayers.height);
+                for (let k = 0; k < n; k++) {
+                    progCurl.bind();
+                    progCurl.setUniforms(UV_QUAD_UNI);
+                    progCurl.setUniforms(metricUni);
+                    progCurl.setUniforms({ uVelocity: velLayers.readTex, uLayerIndex: k });
+                    progCurl.blit(curl);
+
+                    progVort.bind();
+                    progVort.setUniforms(UV_QUAD_UNI);
+                    progVort.setUniforms({
+                        uVelocity:     velLayers.readTex,
+                        uLayerIndex:   k,
+                        uCurl:         curl,
+                        uCurlStrength: c.vorticity,
+                        uDt:           c.deltaT,
+                    });
+                    progVort.blit(velLayers.writeFBOs[k]);
+                }
+                velLayers.swap();
+            }
+
+            // 3. Implicit Jacobi viscosity per layer
+            if (c.viscosity > 0 && progVisc) {
+                const velInit = ctx.ensureVelocityInitLayersBuffer ? ctx.ensureVelocityInitLayersBuffer() : null;
+                if (velInit) {
+                    gl.viewport(0, 0, velLayers.width, velLayers.height);
+                    progClear.bind();
+                    progClear.setUniforms(UV_QUAD_UNI);
+                    progClear.setUniforms({ uTexture: velLayers.readTex, uValue: 1.0 });
+                    for (let k = 0; k < n; k++) {
+                        progClear.setUniforms({ uLayerIndex: k });
+                        progClear.blit(velInit.fbos[k]);
+                    }
+
+                    const h = 2.0 / velLayers.width;
+                    const alpha = (h * h) / Math.max(c.viscosity * c.deltaT, 1e-8);
+                    progVisc.bind();
+                    progVisc.setUniforms(UV_QUAD_UNI);
+                    progVisc.setUniforms(metricUni);
+                    progVisc.setUniforms({ uVelocityInit: velInit.tex, uAlpha: alpha });
+                    for (let it = 0; it < VISCOSITY_ITERATIONS; it++) {
+                        progVisc.setUniforms({ uVelocity: velLayers.readTex });
+                        for (let k = 0; k < n; k++) {
+                            progVisc.setUniforms({ uLayerIndex: k });
+                            progVisc.blit(velLayers.writeFBOs[k]);
+                        }
+                        velLayers.swap();
+                    }
+                }
+            }
+
+            // 3b. Optional G-symmetric inter-layer drag coupling
+            if (coupling > 0 && progCoupling) {
+                const decay = Math.exp(-coupling * c.deltaT);
+                gl.viewport(0, 0, velLayers.width, velLayers.height);
+                progCoupling.bind();
+                progCoupling.setUniforms(UV_QUAD_UNI);
+                progCoupling.setUniforms({
+                    uVelocityLayers: velLayers.readTex,
+                    uLayerCount:     n,
+                    uDecay:          decay,
+                    uOutputMean:     false,
+                });
+                for (let k = 0; k < n; k++) {
+                    progCoupling.setUniforms({ uLayerIndex: k });
+                    progCoupling.blit(velLayers.writeFBOs[k]);
+                }
+                velLayers.swap();
+            }
+
+            // 4. Pre-projection H-symmetric velocity symmetrization (allows mirror crossing!)
+            if (activeSym && ctx.applySymmetry) {
+                ctx.applySymmetry('velocity', { silent: true });
+            }
+
+            // 5. Divergence per layer
+            gl.viewport(0, 0, velLayers.width, velLayers.height);
+            progDiv.bind();
+            progDiv.setUniforms(UV_QUAD_UNI);
+            progDiv.setUniforms(metricUni);
+            progDiv.setUniforms({
+                uVelocity:           velLayers.readTex,
+                uReflectiveBoundary: !activeSym,
+            });
+            for (let k = 0; k < n; k++) {
+                progDiv.setUniforms({ uLayerIndex: k });
+                progDiv.blit(divLayers.fbos[k]);
+            }
+
+            // 6. Pressure warm-start decay per layer
+            progClear.bind();
+            progClear.setUniforms(UV_QUAD_UNI);
+            progClear.setUniforms({ uTexture: pLayers.readTex, uValue: c.pressure });
+            for (let k = 0; k < n; k++) {
+                progClear.setUniforms({ uLayerIndex: k });
+                progClear.blit(pLayers.writeFBOs[k]);
+            }
+            pLayers.swap();
+
+            // 7. Pressure Poisson Jacobi solve with periodic H-symmetric pressure folding
+            progJacobi.bind();
+            progJacobi.setUniforms(UV_QUAD_UNI);
+            progJacobi.setUniforms({ uDivergence: divLayers.tex });
+
+            for (let i = 0; i < pIters; i++) {
+                progJacobi.setUniforms({ uPressure: pLayers.readTex });
+                for (let k = 0; k < n; k++) {
+                    progJacobi.setUniforms({ uLayerIndex: k });
+                    progJacobi.blit(pLayers.writeFBOs[k]);
+                }
+                pLayers.swap();
+
+                if (activeSym && pSymEvery > 0 && ((i + 1) % pSymEvery === 0) && ctx.applySymmetry) {
+                    ctx.applySymmetry('pressure', { silent: true });
+                    if (i + 1 < pIters) {
+                        gl.viewport(0, 0, pLayers.width, pLayers.height);
+                        progJacobi.bind();
+                        progJacobi.setUniforms(UV_QUAD_UNI);
+                        progJacobi.setUniforms({ uDivergence: divLayers.tex });
+                    }
+                }
+            }
+            if (activeSym && ctx.applySymmetry && (pSymEvery === 0 || (pIters % pSymEvery !== 0))) {
+                ctx.applySymmetry('pressure', { silent: true });
+            }
+
+            // 8. Pressure gradient subtraction per layer
+            gl.viewport(0, 0, velLayers.width, velLayers.height);
+            progGradSub.bind();
+            progGradSub.setUniforms(UV_QUAD_UNI);
+            progGradSub.setUniforms(metricUni);
+            progGradSub.setUniforms({
+                uPressure: pLayers.readTex,
+                uVelocity: velLayers.readTex,
+            });
+            for (let k = 0; k < n; k++) {
+                progGradSub.setUniforms({ uLayerIndex: k });
+                progGradSub.blit(velLayers.writeFBOs[k]);
+            }
+            velLayers.swap();
+
+            // 9. Semi-Lagrangian self-advection of each velocity layer v_k
+            progAdvect.bind();
+            progAdvect.setUniforms(UV_QUAD_UNI);
+            progAdvect.setUniforms(metricUni);
+            progAdvect.setUniforms({
+                uVelocity:    velLayers.readTex,
+                uSource:      velLayers.readTex,
+                uDt:          c.deltaT,
+                uDissipation: c.velocityDissipation,
+                uIsVelocity:  true,
+            });
+            for (let k = 0; k < n; k++) {
+                progAdvect.setUniforms({ uLayerIndex: k });
+                progAdvect.blit(velLayers.writeFBOs[k]);
+            }
+            velLayers.swap();
+
+            // 10. Advect each dye channel j along its own velocity layer v_j!
+            gl.viewport(0, 0, dyeLayers.width, dyeLayers.height);
+            progAdvDye.bind();
+            progAdvDye.setUniforms(UV_QUAD_UNI);
+            progAdvDye.setUniforms(metricUni);
+            progAdvDye.setUniforms({
+                uVelocity:       vel2D.read,
+                uVelocityLayers: velLayers.readTex,
+                uDyeLayers:      dyeLayers.readTex,
+                uLayerCount:     dyeLayers.layerCount,
+                uColorCount:     dyeLayers.colorCount || dyeLayers.layerCount,
+                uUseVelLayers:   true,
+                uOrbitGrid:      !!dyeLayers.orbitGrid,
+                uDt:             c.deltaT,
+                uDissipation:    c.densityDissipation,
+            });
+            for (let s = 0; s < dyeLayers.sliceCount; s++) {
+                progAdvDye.setUniforms({ uSliceIndex: s });
+                progAdvDye.blit(dyeLayers.writeFBOs[s]);
+            }
+            dyeLayers.swap();
+            if (!activeSym) ctx.syncPreviewComposite?.();
+        }
+
+        // Update 2D mean velocity & curl preview so Colormap / Bumpmap / Slice Plot stay live
+        ctx.syncVelocityPreview?.(mp);
     }
 
     // ── processing ────────────────────────────────────────────────────────────
@@ -147,6 +378,16 @@ function NavierStokesWorker(options = {}) {
             uManualFilter: manualFilter,
         };
 
+        const steps = Math.max(1, Math.round(c.stepsCount));
+        const pIters = Math.max(1, Math.round(c.pressureIterations));
+        const pSymEvery = Math.max(0, Math.round(c.pressureSymInterval));
+
+        // Phase 6B: Per-class H-symmetric velocity solver path
+        if (typeof ctx.isVelLayersActive === 'function' && ctx.isVelLayersActive()) {
+            processPerClassVelocity(ctx, gl, metricUni, mp, activeSym, steps, pIters, pSymEvery);
+            return;
+        }
+
         const progCurl     = NS_programs.getProgram(gl, 'nsCurl');
         const progVort     = NS_programs.getProgram(gl, 'nsVorticity');
         const progDiv      = NS_programs.getProgram(gl, 'nsDivergence');
@@ -157,10 +398,6 @@ function NavierStokesWorker(options = {}) {
         const progVisc     = (c.viscosity > 0) ? NS_programs.getProgram(gl, 'nsViscosity') : null;
 
         gl.disable(gl.BLEND);
-
-        const steps = Math.max(1, Math.round(c.stepsCount));
-        const pIters = Math.max(1, Math.round(c.pressureIterations));
-        const pSymEvery = Math.max(0, Math.round(c.pressureSymInterval));
 
         for (let step = 0; step < steps; step++) {
             // 1. Curl (vorticity)
@@ -294,10 +531,15 @@ function NavierStokesWorker(options = {}) {
                 progAdvectLayers.setUniforms(UV_QUAD_UNI);
                 progAdvectLayers.setUniforms(metricUni);
                 progAdvectLayers.setUniforms({
-                    uVelocity:    vel.read,
-                    uDyeLayers:   dyeLayers.readTex,
-                    uDt:          c.deltaT,
-                    uDissipation: c.densityDissipation,
+                    uVelocity:       vel.read,
+                    uVelocityLayers: ctx.ensureDummyArrayTex ? ctx.ensureDummyArrayTex() : dyeLayers.readTex,
+                    uDyeLayers:      dyeLayers.readTex,
+                    uLayerCount:     dyeLayers.layerCount,
+                    uColorCount:     dyeLayers.colorCount || dyeLayers.layerCount,
+                    uUseVelLayers:   false,
+                    uOrbitGrid:      !!dyeLayers.orbitGrid,
+                    uDt:             c.deltaT,
+                    uDissipation:    c.densityDissipation,
                 });
                 for (let s = 0; s < dyeLayers.sliceCount; s++) {
                     progAdvectLayers.setUniforms({ uSliceIndex: s });

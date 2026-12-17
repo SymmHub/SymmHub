@@ -11,13 +11,13 @@ export const nsVorticity =
 in vec2 vUv;
 out vec4 outColor;
 
-uniform sampler2D uVelocity;
+uniform NS_SAMPLER uVelocity;
 uniform sampler2D uCurl;
 uniform float uCurlStrength;
 uniform float uDt;
 
 void main() {
-    vec2 texel = 1.0 / vec2(textureSize(uVelocity, 0));
+    vec2 texel = 1.0 / NS_TEX_SIZE(uVelocity);
     vec2 uvL = clamp(vUv - vec2(texel.x, 0.0), vec2(0.0), vec2(1.0));
     vec2 uvR = clamp(vUv + vec2(texel.x, 0.0), vec2(0.0), vec2(1.0));
     vec2 uvB = clamp(vUv - vec2(0.0, texel.y), vec2(0.0), vec2(1.0));
@@ -35,7 +35,7 @@ void main() {
     force *= uCurlStrength * C;
     force.y *= -1.0;
 
-    vec2 vel = texture(uVelocity, vUv).xy;
+    vec2 vel = NS_TEX(uVelocity, vUv).xy;
     vel += force * uDt;
     vel = clamp(vel, vec2(-25.0), vec2(25.0));
     outColor = vec4(vel, 0.0, 1.0);

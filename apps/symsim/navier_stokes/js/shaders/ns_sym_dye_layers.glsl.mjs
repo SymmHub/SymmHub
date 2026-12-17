@@ -25,8 +25,10 @@ uniform highp sampler2DArray uDyeLayers;
 uniform sampler2D uGroupData;
 uniform int   uSliceIndex;
 uniform int   uLayerCount;
+uniform int   uColorCount;
 uniform uint  uPermSize;
 uniform bool  uUseOrbit;
+uniform bool  uOrbitGrid;
 uniform int   uIterations;
 uniform float uSymMix;
 
@@ -95,7 +97,8 @@ void main() {
         return;
     }
 
-    uvec4 invPerm = nsInvertPerm(currentPerm, uPermSize);
+    uvec4 invPerm = uOrbitGrid ? uvec4(0u) : nsInvertPerm(currentPerm, uPermSize);
+    int nColors = max(1, uColorCount);
 
     // Fetch up to 4 needed source slices (usually 1 for N <= 4)
     int baseLayer = uSliceIndex * 4;
@@ -108,7 +111,18 @@ void main() {
     for (int ch = 0; ch < 4; ch++) {
         int dstLayer = baseLayer + ch;
         if (dstLayer >= uLayerCount) continue;
-        int srcLayer = int(get_perm_val(invPerm, uint(dstLayer)));
+        int srcLayer;
+        if (uOrbitGrid) {
+            // Option A seam-free orbit grid: idx = c * N + d.
+            // Crossing from tile w (orbit class dDst) into w * u shifts orbit class
+            // to dSrc = currentPerm[dDst] while preserving fixed screen color c.
+            int c    = dstLayer / nColors;
+            int dDst = dstLayer - c * nColors;
+            int dSrc = int(get_perm_val(currentPerm, uint(dDst)));
+            srcLayer = c * nColors + dSrc;
+        } else {
+            srcLayer = int(get_perm_val(invPerm, uint(dstLayer)));
+        }
         int srcSlice = srcLayer / 4;
         int srcCh    = srcLayer - srcSlice * 4;
         if (srcSlice != cachedSlice) {

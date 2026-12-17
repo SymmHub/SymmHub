@@ -19,7 +19,12 @@ export const nsSplat =
 in vec2 vUv;
 out vec4 outColor;
 
-uniform sampler2D uSource;
+#ifndef NS_SAMPLER
+#define NS_SAMPLER sampler2D
+#define NS_TEX(s, uv) texture(s, uv)
+#endif
+
+uniform NS_SAMPLER uSource;
 uniform vec2  uPointA;
 uniform vec2  uPointB;
 uniform vec4  uValue;
@@ -29,7 +34,7 @@ uniform int   uShape;
 uniform int   uBlendMode;
 
 void main() {
-    vec4 orig = texture(uSource, vUv);
+    vec4 orig = NS_TEX(uSource, vUv);
     vec2 pnt = vUv * 2.0 - vec2(1.0);
 
     vec2 pa = pnt - uPointA;
