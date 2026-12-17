@@ -184,15 +184,10 @@ function FluidSymmetrizationWorker(options = {}) {
         if (mSimCtx && typeof mSimCtx.setColorSymState === 'function') {
             const diff = mSimCtx.setColorSymState(state);
             if (reinitOnLayoutChange && diff) {
-                if (diff.activeChanged || diff.layerCountChanged) {
-                    // Trigger clean multi-class re-init when user turns color sym on/off or changes index N
-                    if (typeof options.onColorLayoutChanged === 'function') {
-                        options.onColorLayoutChanged(state);
-                    } else if (typeof mSimCtx.requestReinit === 'function') {
-                        mSimCtx.requestReinit();
-                    }
-                } else if (diff.cosetsChanged && state && state.active) {
-                    // Same index N, different subgroup / orbit mode: re-symmetrize dye live
+                if (typeof options.onColorLayoutChanged === 'function' && (diff.activeChanged || diff.layerCountChanged)) {
+                    options.onColorLayoutChanged(state);
+                } else if (state && state.active && (diff.activeChanged || diff.layerCountChanged || diff.cosetsChanged)) {
+                    // Preserve existing dye layers (new layers start empty) and re-fold under the new subgroup
                     mSimCtx.applySymmetry?.('dye', { silent: true });
                 }
             }

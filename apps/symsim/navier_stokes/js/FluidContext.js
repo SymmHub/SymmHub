@@ -159,10 +159,36 @@ export function createFluidContext(api = {}, options = {}) {
         return { tex, fbos };
     }
 
+    function readPlainDyeCoverage(gl, dye, w, h) {
+        if (!gl || !dye || !dye.read || !dye.read.fbo || dye.width !== w || dye.height !== h) return null;
+        if (typeof gl.readPixels !== 'function') return null;
+        try {
+            const raw = new Float32Array(w * h * 4);
+            gl.bindFramebuffer(gl.READ_FRAMEBUFFER, dye.read.fbo);
+            gl.readPixels(0, 0, w, h, gl.RGBA, gl.FLOAT, raw);
+            gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+            const slice0 = new Float32Array(w * h * 4);
+            let anyNonZero = false;
+            for (let i = 0; i < w * h; i++) {
+                const r = raw[4 * i], g = raw[4 * i + 1], b = raw[4 * i + 2], a = raw[4 * i + 3];
+                const cov = Math.max(0, Math.min(1, Math.max(a, r, g, b)));
+                if (cov > 1e-6) {
+                    slice0[4 * i] = cov;
+                    anyNonZero = true;
+                }
+            }
+            return anyNonZero ? slice0 : null;
+        } catch (_) {
+            try { gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null); } catch (__) { /* ignore */ }
+            return null;
+        }
+    }
+
     function ensureDyeLayers() {
         if (!mGLCtx || !mGLCtx.gl) return null;
+        const gl = mGLCtx.gl;
         if (!mColorSym || !mColorSym.active || !(mColorSym.n >= 2)) {
-            disposeDyeLayers();
+            disposeDyeLayers(gl);
             return null;
         }
         const dye = getDyeBuffer();
@@ -176,7 +202,16 @@ export function createFluidContext(api = {}, options = {}) {
             return mDyeLayers;
         }
 
-        const gl = mGLCtx.gl;
+        // Preserve existing dye layers (0..min(oldN, n)-1) across color count changes;
+        // any additional layers (oldN..n-1) stay empty (0.0), and dropped channels are zeroed.
+        let prevLayers = null;
+        let prevPlainSlice0 = null;
+        if (mDyeLayers && mDyeLayers.width === w && mDyeLayers.height === h) {
+            prevLayers = readDyeLayers();
+        } else if (!mDyeLayers && dye) {
+            prevPlainSlice0 = readPlainDyeCoverage(gl, dye, w, h);
+        }
+
         disposeDyeLayers(gl);
         const { rgbaInt, type, filter } = resolveFloatFormats(mGLCtx);
         const sideA = createArraySide(gl, w, h, sliceCount, rgbaInt, type, filter);
@@ -199,6 +234,40 @@ export function createFluidContext(api = {}, options = {}) {
         };
 
         clearDyeLayers();
+
+        const sliceLen = w * h * 4;
+        if (prevLayers && prevLayers.data) {
+            const keepN = Math.min(prevLayers.layerCount, n);
+            const copySlices = Math.min(prevLayers.sliceCount, sliceCount, Math.ceil(keepN / 4));
+            if (copySlices > 0) {
+                gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+                for (let s = 0; s < copySlices; s++) {
+                    const sub = new Float32Array(prevLayers.data.subarray(s * sliceLen, (s + 1) * sliceLen));
+                    const validCh = Math.min(4, keepN - s * 4);
+                    if (validCh < 4) {
+                        for (let i = 0; i < w * h; i++) {
+                            const base = i * 4;
+                            for (let ch = validCh; ch < 4; ch++) sub[base + ch] = 0;
+                        }
+                    }
+                    for (const tex of [mDyeLayers.readTex, mDyeLayers.writeTex]) {
+                        gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+                        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, s, w, h, 1, gl.RGBA, gl.FLOAT, sub);
+                    }
+                }
+                gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+                gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+            }
+        } else if (prevPlainSlice0) {
+            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+            for (const tex of [mDyeLayers.readTex, mDyeLayers.writeTex]) {
+                gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+                gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0, w, h, 1, gl.RGBA, gl.FLOAT, prevPlainSlice0);
+            }
+            gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+        }
+
         return mDyeLayers;
     }
 
@@ -332,7 +401,12 @@ export function createFluidContext(api = {}, options = {}) {
         const prevN        = prevActive ? (mColorSym.n | 0) : 1;
         const prevCosets   = prevActive ? String(mColorSym.cosets || '') : '';
         const prevUseOrbit = prevActive ? !!mColorSym.useOrbit : false;
-        mColorSym = (desc && desc.active && (desc.n | 0) >= 2) ? desc : null;
+        const nextDesc     = (desc && desc.active && (desc.n | 0) >= 2) ? desc : null;
+        // When disabling color symmetry, keep the latest evolved composite in mDye before freeing mDyeLayers
+        if (prevActive && !nextDesc && isColorSymActive()) {
+            syncPreviewComposite();
+        }
+        mColorSym = nextDesc;
         const nextActive   = !!mColorSym;
         const nextN        = nextActive ? (mColorSym.n | 0) : 1;
         const nextCosets   = nextActive ? String(mColorSym.cosets || '') : '';
