@@ -45,6 +45,8 @@ const fragNsPreviewComposite  = { obj: NSF, id: 'nsPreviewComposite' };
 const fragNsSymVelocityLayers = { obj: NSF, id: 'nsSymVelocityLayers' };
 const fragNsSymPressureLayers = { obj: NSF, id: 'nsSymPressureLayers' };
 const fragNsVelocityCoupling  = { obj: NSF, id: 'nsVelocityCoupling' };
+const fragNsEmitNoise         = { obj: NSF, id: 'nsEmitNoise' };
+const fragNsEmitNoiseLayers   = { obj: NSF, id: 'nsEmitNoiseLayers' };
 
 // ── All fragments — passed to initFragments() before first use ────────────────
 
@@ -76,6 +78,8 @@ export const nsFragments = [
     fragNsSymVelocityLayers,
     fragNsSymPressureLayers,
     fragNsVelocityCoupling,
+    fragNsEmitNoise,
+    fragNsEmitNoiseLayers,
 ];
 
 // ── Shared vertex stage ───────────────────────────────────────────────────────
@@ -244,6 +248,23 @@ const nsPrograms = {
         name: 'NSVelocityCoupling',
         vs:   baseVertexShader,
         fs:   { frags: [fragNsVelocityCoupling] },
+    },
+    // Continuous noise-field fluid emission (lazy-compiled when noise field emitter is enabled)
+    nsEmitNoise: {
+        name: 'NSEmitNoise',
+        vs:   baseVertexShader,
+        fs:   { frags: [fragSimplexNoise, fragNsCommon, fragNsEmitNoise] },
+    },
+    nsEmitNoiseVelLayer: {
+        name:    'NSEmitNoiseVelLayer',
+        defines: '#define NS_LAYER_MODE 1\n',
+        vs:      baseVertexShader,
+        fs:      { frags: [fragSimplexNoise, fragNsCommon, fragNsEmitNoise] },
+    },
+    nsEmitNoiseLayers: {
+        name: 'NSEmitNoiseLayers',
+        vs:   baseVertexShader,
+        fs:   { frags: [fragSimplexNoise, fragNsEmitNoiseLayers] },
     },
 };
 

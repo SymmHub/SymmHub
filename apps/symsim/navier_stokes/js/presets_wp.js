@@ -11,4 +11,6 @@ wp_632_3color_print.json
 wp_s442_4color.json
 wp_s632_3color_Hvel.json
 wp_s442_4color_Hvel.json
+wp_s632_3color_sources.json
+wp_632_3color_noise.json
 `;

@@ -1,0 +1,182 @@
+{
+  "name": "wp_s632_3color_sources",
+  "appInfo": {
+    "appName": "SymRenderer.Group_WP.PipelineManager.InversiveNavigator_v1",
+    "fileFormatRelease": 1
+  },
+  "params": {
+    "display": {
+      "backgroundColor": "#080B13FF"
+    },
+    "pattern": {
+      "patternParams": {
+        "className": "PipelineManager",
+        "params": {
+          "enabled": true,
+          "stepsPerFrame": 1,
+          "gridSize": "512",
+          "workers": {
+            "className": "ObjArray",
+            "params": {
+              "id": "workers",
+              "children": [
+                {
+                  "className": "FluidInitializer",
+                  "params": {
+                    "id": "Fluid initialization",
+                    "enabled": true,
+                    "initType": "symmetric splats",
+                    "splatCount": 3,
+                    "splatRadius": 0.068,
+                    "splatForce": 2.4,
+                    "splatAlpha": 0.92,
+                    "splatShape": "gauss",
+                    "ringAspect": 0.5,
+                    "noiseScale": 3.0,
+                    "noiseStrength": 2.5,
+                    "seed": 41
+                  }
+                },
+                {
+                  "className": "FluidEmitterWorker",
+                  "params": {
+                    "id": "Pulsing nozzle",
+                    "enabled": true,
+                    "mode": "custom nozzle",
+                    "emitMode": "both",
+                    "jetCount": 3,
+                    "originX": 0.14,
+                    "originY": 0.08,
+                    "aimAngle": 35,
+                    "aimSweep": 55,
+                    "orbitRadius": 0.28,
+                    "orbitSpeed": 0.9,
+                    "noiseScale": 3.0,
+                    "radius": 0.036,
+                    "force": 2.6,
+                    "alpha": 0.72,
+                    "shape": "gauss",
+                    "colorful": true,
+                    "color": "#ff3366",
+                    "colorClass": "cycle",
+                    "exclusive": false,
+                    "periodSteps": 20,
+                    "pulseMode": "burst",
+                    "pulseTarget": "both",
+                    "pulsePeriod": 48,
+                    "pulseDuty": 0.4,
+                    "pulseDepth": 1.0,
+                    "showHandles": true
+                  }
+                },
+                {
+                  "className": "FluidEmitterWorker",
+                  "params": {
+                    "id": "Curl stirrer",
+                    "enabled": true,
+                    "mode": "noise field",
+                    "emitMode": "velocity",
+                    "jetCount": 1,
+                    "originX": 0.0,
+                    "originY": 0.0,
+                    "aimAngle": 0,
+                    "aimSweep": 0,
+                    "orbitRadius": 0.25,
+                    "orbitSpeed": 0.45,
+                    "noiseScale": 2.6,
+                    "radius": 0.05,
+                    "force": 1.4,
+                    "alpha": 0.0,
+                    "shape": "gauss",
+                    "colorful": true,
+                    "color": "#38bdf8",
+                    "colorClass": "cycle",
+                    "exclusive": false,
+                    "periodSteps": 20,
+                    "pulseMode": "steady",
+                    "pulseTarget": "both",
+                    "pulsePeriod": 60,
+                    "pulseDuty": 0.35,
+                    "pulseDepth": 1.0,
+                    "showHandles": false
+                  }
+                },
+                {
+                  "className": "NavierStokesWorker",
+                  "params": {
+                    "id": "NS simulation",
+                    "enabled": true,
+                    "simResolution": "128",
+                    "stepsCount": 1,
+                    "deltaT": 0.016,
+                    "densityDissipation": 0.32,
+                    "velocityDissipation": 0.14,
+                    "vorticity": 9.0,
+                    "viscosity": 0.002,
+                    "pressure": 0.8,
+                    "pressureIterations": 16,
+                    "pressureSymInterval": 4,
+                    "metric": "auto",
+                    "metricScale": 1.0
+                  }
+                },
+                {
+                  "className": "FluidSymmetrizationWorker",
+                  "params": {
+                    "id": "Fluid symmetrization",
+                    "enabled": true,
+                    "symIterations": 12,
+                    "symMix": 1.0,
+                    "conformalScale": false,
+                    "colorMode": "subgroup",
+                    "velocityMode": "per-class (H)",
+                    "velocityCoupling": 0.15,
+                    "maxIndex": 12,
+                    "cosets": "acb acb bac",
+                    "useOrbit": true,
+                    "placement": 0,
+                    "inks": "light",
+                    "paperColor": "#080b13",
+                    "colorMask": "",
+                    "palette": {
+                      "palette": "custom",
+                      "edited": {
+                        "0": "#ff3366",
+                        "1": "#00e8b8",
+                        "2": "#5b8cff"
+                      },
+                      "alphas": {}
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "patternTransform": {
+        "centerX": 0,
+        "centerY": 0,
+        "scale": 1,
+        "angle": 0
+      }
+    },
+    "symmetry": {
+      "groupType": "Wallpaper",
+      "group": {
+        "className": "Group_WP",
+        "params": {
+          "type": "*632",
+          "a": 0.55,
+          "b": 0.55,
+          "c": 0,
+          "angle_a": 0,
+          "angle_b": 90
+        }
+      },
+      "options": {
+        "iterations": 32
+      }
+    }
+  }
+}

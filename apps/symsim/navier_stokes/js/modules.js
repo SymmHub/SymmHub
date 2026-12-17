@@ -36,6 +36,11 @@ export {
 export {
     FluidEmitterWorker,
     FLUID_EMITTER_MODES,
+    FLUID_EMIT_TARGETS,
+    FLUID_PULSE_MODES,
+    FLUID_PULSE_TARGETS,
+    FLUID_COLOR_CLASSES,
+    evalPulseEnvelope,
 } from './FluidEmitterWorker.js';
 
 export {

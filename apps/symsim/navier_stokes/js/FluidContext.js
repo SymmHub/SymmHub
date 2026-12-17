@@ -1160,6 +1160,138 @@ export function createFluidContext(api = {}, options = {}) {
         }
     }
 
+    /**
+     * Inject continuous drifting curl-noise velocity forcing and/or organic
+     * simplex dye clouds (used by FluidEmitterWorker's `noise field` mode).
+     * Supports plain RGBA, Phase 6A Cosets, Phase 6B H-velocity, and Option A Orbits.
+     */
+    function emitNoiseField(opt = {}) {
+        if (!mGLCtx || !mGLCtx.gl) return;
+        const gl = mGLCtx.gl;
+        const mode = opt.mode || 'both';
+        const scale = Math.max(0.1, Number(opt.scale) || 3.0);
+        const offset = Array.isArray(opt.offset) ? opt.offset : [0, 0];
+        const strength = Number.isFinite(opt.strength) ? opt.strength : 1.0;
+        const alpha = Math.max(0, Math.min(1, Number.isFinite(opt.alpha) ? opt.alpha : 0.4));
+        const colorful = opt.colorful !== false;
+        const col = Array.isArray(opt.color) ? opt.color : [1.0, 0.2, 0.4];
+        const color3 = [+col[0] || 0, +col[1] || 0, +col[2] || 0];
+        const hueOffset = Number.isFinite(opt.hueOffset) ? opt.hueOffset : 0.0;
+        const targetClass = Number.isInteger(opt.targetClass) ? opt.targetClass : -1;
+        const exclusive = !!opt.exclusive;
+
+        const colorActive = isColorSymActive();
+        const velLayersOn = isVelLayersActive();
+        const dyeBuf = getDyeBuffer();
+        const doVel = (mode === 'both' || mode === 'velocity') && Math.abs(strength) > 1e-6 && (velLayersOn ? !!mVelocityLayers : !!mVelocity);
+        const doDye = (mode === 'both' || mode === 'dye') && alpha > 1e-6 && (colorActive ? !!mDyeLayers : !!dyeBuf);
+        if (!doVel && !doDye) return;
+
+        gl.disable(gl.BLEND);
+
+        if (doVel) {
+            if (velLayersOn) {
+                const prog = NS_programs.getProgram(gl, 'nsEmitNoiseVelLayer');
+                if (prog) {
+                    gl.viewport(0, 0, mVelocityLayers.width, mVelocityLayers.height);
+                    prog.bind();
+                    prog.setUniforms(UV_QUAD_UNI);
+                    prog.setUniforms({
+                        uSource:    mVelocityLayers.readTex,
+                        uMode:      0,
+                        uScale:     scale,
+                        uStrength:  strength,
+                        uOffset:    offset,
+                        uAlpha:     0.0,
+                        uColorful:  false,
+                        uColor:     [0, 0, 0],
+                        uHueOffset: 0.0,
+                    });
+                    for (let k = 0; k < mVelocityLayers.layerCount; k++) {
+                        prog.setUniforms({ uLayerIndex: k });
+                        prog.blit(mVelocityLayers.writeFBOs[k]);
+                    }
+                    mVelocityLayers.swap();
+                }
+            } else {
+                const prog = NS_programs.getProgram(gl, 'nsEmitNoise');
+                if (prog) {
+                    gl.viewport(0, 0, mVelocity.width, mVelocity.height);
+                    prog.bind();
+                    prog.setUniforms(UV_QUAD_UNI);
+                    prog.setUniforms({
+                        uSource:    mVelocity.read,
+                        uMode:      0,
+                        uScale:     scale,
+                        uStrength:  strength,
+                        uOffset:    offset,
+                        uAlpha:     0.0,
+                        uColorful:  false,
+                        uColor:     [0, 0, 0],
+                        uHueOffset: 0.0,
+                    });
+                    prog.blit(mVelocity.write);
+                    mVelocity.swap();
+                }
+            }
+        }
+
+        if (doDye) {
+            if (colorActive) {
+                const prog = NS_programs.getProgram(gl, 'nsEmitNoiseLayers');
+                if (prog) {
+                    gl.viewport(0, 0, mDyeLayers.width, mDyeLayers.height);
+                    prog.bind();
+                    prog.setUniforms(UV_QUAD_UNI);
+                    prog.setUniforms({
+                        uDyeLayers:   mDyeLayers.readTex,
+                        uLayerCount:  mDyeLayers.layerCount,
+                        uColorCount:  mDyeLayers.colorCount || mDyeLayers.layerCount,
+                        uOrbitGrid:   !!mDyeLayers.orbitGrid,
+                        uTargetClass: targetClass,
+                        uPlacement:   fluidPlacementOf(mColorSym),
+                        uScale:       scale,
+                        uOffset:      offset,
+                        uAlpha:       alpha,
+                        uExclusive:   exclusive,
+                    });
+                    for (let s = 0; s < mDyeLayers.sliceCount; s++) {
+                        prog.setUniforms({ uSliceIndex: s });
+                        prog.blit(mDyeLayers.writeFBOs[s]);
+                    }
+                    mDyeLayers.swap();
+                }
+            } else {
+                const prog = NS_programs.getProgram(gl, 'nsEmitNoise');
+                if (prog) {
+                    gl.viewport(0, 0, dyeBuf.width, dyeBuf.height);
+                    prog.bind();
+                    prog.setUniforms(UV_QUAD_UNI);
+                    prog.setUniforms({
+                        uSource:    dyeBuf.read,
+                        uMode:      1,
+                        uScale:     scale,
+                        uStrength:  0.0,
+                        uOffset:    offset,
+                        uAlpha:     alpha,
+                        uColorful:  colorful,
+                        uColor:     color3,
+                        uHueOffset: hueOffset,
+                    });
+                    prog.blit(dyeBuf.write);
+                    dyeBuf.swap();
+                }
+            }
+        }
+
+        if (opt.applySym && api.applySymmetry) {
+            api.applySymmetry(mode === 'velocity' ? 'velocity' : (mode === 'dye' ? 'dye' : 'all'));
+        } else {
+            if (colorActive && doDye) syncPreviewComposite();
+            if (velLayersOn && doVel) syncVelocityPreview();
+        }
+    }
+
     // ── Auxiliary buffer undo snapshots & save/load ──────────────────────────
 
     function readRG(dbl) {
@@ -1653,6 +1785,7 @@ export function createFluidContext(api = {}, options = {}) {
         clearPressure,
         clearAll,
         splat,
+        emitNoiseField,
         sampleVelocityAt,
         sampleDyeLayersAt,
         computeCurl,
