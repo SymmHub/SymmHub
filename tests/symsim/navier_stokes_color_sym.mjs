@@ -30,6 +30,12 @@ import {
     NavierStokesWorker,
     FluidInitializer,
     FluidEmitterWorker,
+    FLUID_EMITTER_MODES,
+    FLUID_EMIT_TARGETS,
+    FLUID_PULSE_MODES,
+    FLUID_PULSE_TARGETS,
+    FLUID_COLOR_CLASSES,
+    evalPulseEnvelope,
     createFluidSplatTool,
     makeNSWorkerFactory,
     PipelineManager,
@@ -340,6 +346,8 @@ function makeMockWebGL2({ supportLinearFloat = true, hasHalfFloat = true } = {})
                 fs.includes('iToFundamentalDomainSamplerPerm24') && fs.includes('uDyeLayers') ? 'nsSymDyeLayers' :
                 fs.includes('uOutputMean') && fs.includes('uVelocityLayers') ? 'nsVelocityCoupling' :
                 fs.includes('uUseVelLayers') && fs.includes('uDyeLayers') ? 'nsAdvectLayers' :
+                fs.includes('uTargetClass') && fs.includes('uDyeLayers') ? 'nsEmitNoiseLayers' :
+                fs.includes('uHueOffset') && fs.includes('nsEmitHsv2rgb') ? (isLayer ? 'nsEmitNoiseVelLayer' : 'nsEmitNoise') :
                 fs.includes('uExclusive') ? 'nsSplatLayer' :
                 fs.includes('uInkMode') && fs.includes('uDyeLayers') ? 'nsPreviewComposite' :
                 fs.includes('iToFundamentalDomainFrame(') ? 'nsSymVelocity' :
@@ -1387,4 +1395,267 @@ test('PipelineManager steps cleanly with useOrbit=true in BOTH shared (G) and pe
     }
 });
 
-console.log(`\nAll ${passed} Phase 6A + 6B + Option A orbit tests passed!\n`);
+// ─────────────────────────────────────────────────────────────────────────────
+// 8. Variable Emitting Sources (Custom Nozzle, Wandering Plumes, Noise Field, Pulsing & Handles)
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n8. Variable emitting sources (custom nozzle, wandering plumes, noise field, pulsing, handles)');
+
+test('all 3 noise-field emission shaders compile cleanly as GLSL ES 3.00', () => {
+    const mock = sharedMock;
+    for (const name of ['nsEmitNoise', 'nsEmitNoiseVelLayer', 'nsEmitNoiseLayers']) {
+        const prog = NS_programs.getProgram(mock.gl, name);
+        assert.ok(prog && prog.program, `NS_programs.${name} must compile`);
+        const fs = prog.program.shaders.find(s => s.type === mock.gl.FRAGMENT_SHADER)?.source || '';
+        assert.ok(fs.includes('#version 300 es'), `${name} must be GLSL ES 3.00`);
+        assert.equal((fs.match(/\bvoid\s+main\s*\(/g) || []).length, 1, `${name} must have single main()`);
+        if (name === 'nsEmitNoiseVelLayer') {
+            assert.ok(fs.includes('#define NS_LAYER_MODE 1'));
+            assert.ok(fs.includes('sampler2DArray'));
+        }
+        if (name === 'nsEmitNoiseLayers') {
+            assert.ok(fs.includes('uOrbitGrid'));
+            assert.ok(fs.includes('uTargetClass'));
+        }
+    }
+});
+
+test('evalPulseEnvelope covers steady, sine, square, and burst envelopes cleanly', () => {
+    assert.equal(evalPulseEnvelope('steady', 1, 60, 0.35, 1.0), 1.0);
+    assert.equal(evalPulseEnvelope('steady', 37, 60, 0.35, 1.0), 1.0);
+
+    // sine: peak 1 on step 1, trough 1 - depth at half-period
+    assert.ok(Math.abs(evalPulseEnvelope('sine', 1, 20, 0.5, 1.0) - 1.0) < 1e-12);
+    assert.ok(Math.abs(evalPulseEnvelope('sine', 11, 20, 0.5, 1.0) - 0.0) < 1e-12);
+    assert.ok(Math.abs(evalPulseEnvelope('sine', 11, 20, 0.5, 0.5) - 0.5) < 1e-12);
+    assert.ok(Math.abs(evalPulseEnvelope('sine', 21, 20, 0.5, 1.0) - 1.0) < 1e-12);
+
+    // square: ON for frac < duty, OFF for frac >= duty
+    assert.equal(evalPulseEnvelope('square', 1, 10, 0.3, 1.0), 1.0);
+    assert.equal(evalPulseEnvelope('square', 3, 10, 0.3, 1.0), 1.0);
+    assert.equal(evalPulseEnvelope('square', 4, 10, 0.3, 1.0), 0.0);
+    assert.ok(Math.abs(evalPulseEnvelope('square', 4, 10, 0.3, 0.6) - 0.4) < 1e-12);
+
+    // burst: starts at 1.0 on step 1, decays during duty, 0 afterwards
+    assert.ok(Math.abs(evalPulseEnvelope('burst', 1, 20, 0.4, 1.0) - 1.0) < 1e-12);
+    const midBurst = evalPulseEnvelope('burst', 5, 20, 0.4, 1.0);
+    assert.ok(midBurst > 0.1 && midBurst < 0.9, `mid-burst expected in (0.1, 0.9), got ${midBurst}`);
+    assert.equal(evalPulseEnvelope('burst', 10, 20, 0.4, 1.0), 0.0);
+});
+
+test('FluidEmitterWorker defaults enabled=true, supports all 6 modes, pulse gating, emitMode, colorClass & carve', () => {
+    const mock = sharedMock;
+    const defaultEmitter = FluidEmitterWorker();
+    assert.equal(defaultEmitter.enabled, true, 'newly created FluidEmitterWorker must default enabled=true');
+    assert.equal(FLUID_EMITTER_MODES.length, 6);
+    assert.deepEqual(FLUID_EMIT_TARGETS, ['both', 'dye', 'velocity']);
+    assert.deepEqual(FLUID_PULSE_MODES, ['steady', 'sine', 'square', 'burst']);
+    assert.deepEqual(FLUID_PULSE_TARGETS, ['both', 'dye', 'velocity', 'radius']);
+    assert.equal(FLUID_COLOR_CLASSES[0], 'cycle');
+
+    const maker = new Group_WP({ type: '*632', a: 0.55, b: 0.55, c: 0, angle_a: 0, angle_b: 90 });
+    const group = maker.getGroup();
+    const cosets = 'acb acb bac';
+    const genPerms = cosetsToFoldPerms(cosets, true);
+    const sidePerms = sidePermutations(group, genPerms, true);
+    const dye = { width: 16, height: 16, read: { fbo: mock.gl.createFramebuffer(), attach() {} }, write: { fbo: mock.gl.createFramebuffer(), attach() {} }, swap() {} };
+    const ctx = createFluidContext({}, { simResolution: 16 });
+    ctx.init(mock, dye);
+    ctx.setGroup(group);
+    ctx.setColorSymState({
+        active: true,
+        n: 3,
+        orbitGrid: true,
+        useOrbit: true,
+        velLayersActive: true,
+        cosets,
+        generatorPerms: genPerms,
+        sidePerms,
+        placement: 0,
+    });
+
+    // 1. Custom nozzle with fixed colorClass='2', carve=true, square pulsing (skips OFF frames!)
+    const nozzle = FluidEmitterWorker({
+        mode: 'custom nozzle',
+        emitMode: 'both',
+        jetCount: 2,
+        originX: 0.12,
+        originY: -0.05,
+        aimAngle: 45,
+        aimSweep: 30,
+        colorClass: '2',
+        exclusive: true,
+        pulseMode: 'square',
+        pulsePeriod: 10,
+        pulseDuty: 0.2,
+        pulseDepth: 1.0,
+    });
+    nozzle.init(mock, ctx);
+    mock.drawLog.length = 0;
+    nozzle.process(dye, 0, ctx); // step 1 -> ON
+    assert.ok(mock.drawLog.some(d => d.tag === 'nsSplatLayer'), 'custom nozzle step 1 (ON) must draw dye splats');
+    assert.ok(mock.drawLog.some(d => d.tag === 'nsSplatVelLayer'), 'custom nozzle step 1 (ON) must draw H-vel splats');
+    nozzle.process(dye, 0, ctx); // step 2 -> ON
+    mock.drawLog.length = 0;
+    nozzle.process(dye, 0, ctx); // step 3 -> OFF (frac=0.2 >= duty 0.2)
+    assert.equal(mock.drawLog.length, 0, 'square pulse OFF phase must skip GPU draws cleanly');
+
+    // 2. Wandering plumes with emitMode='velocity' (pure stirrer: zero dye draws!)
+    const stirrer = FluidEmitterWorker({
+        mode: 'wandering plumes',
+        emitMode: 'velocity',
+        jetCount: 2,
+        orbitRadius: 0.3,
+        force: 2.0,
+    });
+    stirrer.init(mock, ctx);
+    mock.drawLog.length = 0;
+    stirrer.process(dye, 0, ctx);
+    assert.ok(mock.drawLog.some(d => d.tag === 'nsSplatVelLayer'), 'velocity-only wandering plume must draw velocity');
+    assert.equal(mock.drawLog.some(d => d.tag === 'nsSplatLayer'), false, 'velocity-only emitter must NOT draw dye');
+
+    // 3. Noise field mode in Option A Orbits + H-vel
+    const noiseField = FluidEmitterWorker({
+        mode: 'noise field',
+        emitMode: 'both',
+        noiseScale: 3.2,
+        force: 1.5,
+        alpha: 0.4,
+        colorClass: '3',
+        exclusive: true,
+    });
+    noiseField.init(mock, ctx);
+    const reqNames = noiseField.getRequiredPrograms().map(p => p.name);
+    assert.ok(reqNames.includes('nsEmitNoise') && reqNames.includes('nsEmitNoiseLayers') && reqNames.includes('nsEmitNoiseVelLayer'),
+        `noise field getRequiredPrograms must list noise shaders, got ${reqNames.join(', ')}`);
+
+    mock.drawLog.length = 0;
+    noiseField.process(dye, 0, ctx);
+    const emitVel = mock.drawLog.filter(d => d.tag === 'nsEmitNoiseVelLayer');
+    const emitDye = mock.drawLog.filter(d => d.tag === 'nsEmitNoiseLayers');
+    assert.equal(emitVel.length, 3, 'noise field H-vel must update all 3 velocity slices');
+    assert.equal(emitDye.length, 3, 'noise field 3x3 orbit dye must update all 3 packed dye slices');
+    assert.equal(emitDye[0].uniforms.uOrbitGrid, true);
+    assert.equal(emitDye[0].uniforms.uTargetClass, 2, 'colorClass "3" maps to 0-based targetClass 2');
+    assert.equal(emitDye[0].uniforms.uExclusive, true);
+
+    // 4. Plain RGBA noise field fallback when color sym is off
+    ctx.setColorSymState(null);
+    mock.drawLog.length = 0;
+    noiseField.process(dye, 0, ctx);
+    const plainNoiseDraws = mock.drawLog.filter(d => d.tag === 'nsEmitNoise');
+    assert.equal(plainNoiseDraws.length, 2, 'plain noise field must run velocity (uMode=0) and RGBA dye (uMode=1)');
+    assert.equal(plainNoiseDraws[0].uniforms.uMode, 0);
+    assert.equal(plainNoiseDraws[1].uniforms.uMode, 1);
+});
+
+test('FluidSplatTool renders & drags custom nozzle origin and aim handles without painting dye', () => {
+    const mock = sharedMock;
+    const dye = { width: 16, height: 16, read: { fbo: mock.gl.createFramebuffer(), attach() {} }, write: { fbo: mock.gl.createFramebuffer(), attach() {} }, swap() {} };
+    const ctx = createFluidContext({}, { simResolution: 16 });
+    ctx.init(mock, dye);
+
+    const nozzle = FluidEmitterWorker({
+        mode: 'custom nozzle',
+        originX: 0.1,
+        originY: 0.2,
+        aimAngle: 0,
+        aimSweep: 40,
+        showHandles: true,
+    });
+    nozzle.init(mock, ctx);
+
+    const fakePipeline = { getWorkers: () => [nozzle] };
+    let repaints = 0;
+    const tool = createFluidSplatTool({
+        simContext: ctx,
+        pipeline: fakePipeline,
+        patternTransform: { transform: (src, dst) => { dst[0] = src[0]; dst[1] = src[1]; } },
+        repaint: () => { repaints++; },
+        propertiesChanged: () => {},
+    });
+
+    // Render handles into a minimal 2D canvas mock to populate mLastCanvasTransform
+    const ct = { transform: (src, dst) => { dst[0] = 200 + src[0] * 100; dst[1] = 200 + src[1] * 100; } };
+    const canvas2D = {
+        save() {}, restore() {}, beginPath() {}, arc() {}, moveTo() {}, lineTo() {},
+        stroke() {}, fill() {}, setLineDash() {},
+    };
+    tool.renderUI(canvas2D, ct);
+
+    // Drag origin handle from (0.1, 0.2) -> (0.35, -0.15)
+    mock.drawLog.length = 0;
+    const origC = [200 + 0.1 * 100, 200 + 0.2 * 100];
+    const downOrig = { type: 'pointerdown', buttons: 1, canvasX: origC[0], canvasY: origC[1], simPnt: [0.1, 0.2], isConsumed: false };
+    tool.handleEvent(downOrig);
+    assert.equal(downOrig.isConsumed, true, 'origin handle click must be consumed');
+    assert.equal(mock.drawLog.length, 0, 'grabbing handle must NOT fire a dye splat');
+
+    const moveOrig = { type: 'pointermove', buttons: 1, canvasX: 235, canvasY: 185, simPnt: [0.35, -0.15], isConsumed: false };
+    tool.handleEvent(moveOrig);
+    assert.ok(Math.abs(nozzle.getHandleInfo().x - 0.35) < 1e-3, 'dragging origin handle updates originX');
+    assert.ok(Math.abs(nozzle.getHandleInfo().y - (-0.15)) < 1e-3, 'dragging origin handle updates originY');
+    tool.handleEvent({ type: 'pointerup', buttons: 0, simPnt: [0.35, -0.15] });
+
+    // Drag aim tip handle (at origin + (0.14, 0) since aimAngle=0) up to 90 degrees
+    const tipX = 200 + (0.35 + 0.14) * 100;
+    const tipY = 200 + (-0.15) * 100;
+    const downAim = { type: 'pointerdown', buttons: 1, canvasX: tipX, canvasY: tipY, simPnt: [0.49, -0.15], isConsumed: false };
+    tool.handleEvent(downAim);
+    assert.equal(downAim.isConsumed, true, 'aim handle click must be consumed');
+    tool.handleEvent({ type: 'pointermove', buttons: 1, canvasX: 235, canvasY: 205, simPnt: [0.35, 0.05], isConsumed: false });
+    assert.ok(Math.abs(nozzle.getHandleInfo().aimAngle - 90) < 1e-3, `dragging aim handle must update aimAngle to 90, got ${nozzle.getHandleInfo().aimAngle}`);
+    tool.handleEvent({ type: 'pointerup', buttons: 0, simPnt: [0.35, 0.05] });
+    assert.ok(repaints > 0);
+});
+
+test('new variable-source presets (wp_s632_3color_sources, wp_632_3color_noise) load & step cleanly', () => {
+    const mock = sharedMock;
+    const pm = PipelineManager({
+        bufferFormat:  'RGBA32F',
+        gridSize:      64,
+        createContext: (api) => createFluidContext(api, { simResolution: 32 }),
+        createUITool:  (host) => createFluidSplatTool(host),
+        workerFactory: makeNSWorkerFactory,
+        defaultWorkers: (factory) => [
+            factory.getObject('FluidInitializer'),
+            factory.getObject('NavierStokesWorker'),
+            factory.getObject('FluidSymmetrizationWorker'),
+        ],
+    });
+    pm.init(mock);
+    const simCtx = pm.getSimContext();
+
+    for (const file of ['wp_s632_3color_sources.json', 'wp_632_3color_noise.json']) {
+        const doc = JSON.parse(fs.readFileSync(
+            path.join(REPO_ROOT, 'apps/symsim/navier_stokes/presets/wp', file), 'utf8'
+        ));
+        const maker = new Group_WP(doc.params.symmetry.group.params);
+        const group = maker.getGroup();
+        const tables = makeGroupTables({
+            getPresentation: () => maker.getPresentation(),
+            makeWorker:      () => null,
+            makeNamesWorker: () => null,
+        });
+        tables.update();
+        pm.setGroupTables(tables);
+        pm.setGroup(group);
+        pm.setParamsMap(doc.params.pattern.patternParams.params, true);
+
+        assert.equal(simCtx.isColorSymActive(), true, `${file} color sym active`);
+        assert.equal(simCtx.isVelLayersActive(), true, `${file} H-vel active`);
+        assert.equal(simCtx.getDyeLayersBuffer().orbitGrid, true, `${file} seam-free orbits active`);
+
+        mock.drawLog.length = 0;
+        pm.singleStep();
+        const tags = new Set(mock.drawLog.map(d => d.tag));
+        assert.ok(tags.has('nsEmitNoiseVelLayer'), `${file} must run nsEmitNoiseVelLayer`);
+        assert.ok(tags.has('nsSymDyeLayers'), `${file} must run nsSymDyeLayers`);
+        if (file === 'wp_s632_3color_sources.json') {
+            assert.ok(tags.has('nsSplatLayer'), `${file} pulsing custom nozzle must run nsSplatLayer`);
+        } else {
+            assert.ok(tags.has('nsEmitNoiseLayers'), `${file} noise field must run nsEmitNoiseLayers`);
+        }
+    }
+});
+
+console.log(`\nAll ${passed} Phase 6A + 6B + Option A + Variable Emitter tests passed!\n`);

@@ -22,6 +22,8 @@ import { nsPreviewComposite } from './ns_preview_composite.glsl.mjs';
 import { nsSymVelocityLayers } from './ns_sym_velocity_layers.glsl.mjs';
 import { nsSymPressureLayers } from './ns_sym_pressure_layers.glsl.mjs';
 import { nsVelocityCoupling }  from './ns_velocity_coupling.glsl.mjs';
+import { nsEmitNoise }         from './ns_emit_noise.glsl.mjs';
+import { nsEmitNoiseLayers }   from './ns_emit_noise_layers.glsl.mjs';
 
 const NSName = 'NavierStokesFragments';
 
@@ -49,6 +51,8 @@ const NavierStokesFragments = {
     nsSymVelocityLayers,
     nsSymPressureLayers,
     nsVelocityCoupling,
+    nsEmitNoise,
+    nsEmitNoiseLayers,
 };
 
 export {

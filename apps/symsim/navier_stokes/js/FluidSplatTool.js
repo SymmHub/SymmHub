@@ -82,13 +82,91 @@ export function createFluidSplatTool(host = {}) {
         exclusive:      false,    // carve competing layers when painting
     };
 
-    let mDown        = false;
-    let mMoved       = false;
-    let mLastSim     = null;
-    let mHoverCanvas = null;
-    let mHoverSim    = null;
-    let mHue         = 0.08;
-    let mStrokeCount = 0;
+    let mDown               = false;
+    let mMoved              = false;
+    let mLastSim            = null;
+    let mHoverCanvas        = null;
+    let mHoverSim           = null;
+    let mLastCanvasTransform = null;
+    let mDragHandle         = null; // { worker, kind: 'origin' | 'aim' }
+    let mHoverHandle        = null; // { worker, kind: 'origin' | 'aim' }
+    let mHue                = 0.08;
+    let mStrokeCount        = 0;
+
+    const AIM_HANDLE_LEN_SIM = 0.14;
+
+    function getEmitterHandles() {
+        const workers = (host.pipeline && typeof host.pipeline.getWorkers === 'function')
+            ? host.pipeline.getWorkers()
+            : [];
+        const out = [];
+        for (let i = 0; i < workers.length; i++) {
+            const w = workers[i];
+            if (!w || typeof w.getHandleInfo !== 'function') continue;
+            const info = w.getHandleInfo();
+            if (!info || !info.enabled || !info.showHandles || !info.hasOrigin) continue;
+            out.push({ worker: w, info });
+        }
+        return out;
+    }
+
+    function simToCanvas(simPt, canvasTransform) {
+        const ct = canvasTransform || mLastCanvasTransform;
+        if (!ct || typeof ct.transform !== 'function') return null;
+        const pt = host.patternTransform;
+        const w = [simPt[0], simPt[1]];
+        if (pt && typeof pt.transform === 'function') pt.transform(simPt, w);
+        const c = [0, 0];
+        ct.transform(w, c);
+        return (Number.isFinite(c[0]) && Number.isFinite(c[1])) ? c : null;
+    }
+
+    function emitterAccentColor(info) {
+        const cs = getColorSym();
+        if (cs && info.colorClass && info.colorClass !== 'cycle') {
+            const parsed = parseInt(info.colorClass, 10);
+            if (Number.isFinite(parsed) && parsed >= 1) {
+                return classHex(((parsed - 1) % cs.n + cs.n) % cs.n);
+            }
+        }
+        return info.color || '#38bdf8';
+    }
+
+    function hitTestEmitterHandle(canvasX, canvasY, simPnt) {
+        const handles = getEmitterHandles();
+        if (handles.length === 0) return null;
+        const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+        const aimHitR = 11 * dpr;
+        const origHitR = 12 * dpr;
+
+        // Test aim tip handles first so dragging aim never accidentally grabs origin
+        for (let i = handles.length - 1; i >= 0; i--) {
+            const { worker, info } = handles[i];
+            if (!info.isAimable) continue;
+            const rad = (info.aimAngle * Math.PI) / 180;
+            const tipSim = [info.x + Math.cos(rad) * AIM_HANDLE_LEN_SIM, info.y + Math.sin(rad) * AIM_HANDLE_LEN_SIM];
+            const tipC = simToCanvas(tipSim);
+            if (tipC && Number.isFinite(canvasX) && Number.isFinite(canvasY)) {
+                if (Math.hypot(canvasX - tipC[0], canvasY - tipC[1]) <= aimHitR) {
+                    return { worker, kind: 'aim' };
+                }
+            } else if (simPnt && Math.hypot(simPnt[0] - tipSim[0], simPnt[1] - tipSim[1]) <= 0.04) {
+                return { worker, kind: 'aim' };
+            }
+        }
+        for (let i = handles.length - 1; i >= 0; i--) {
+            const { worker, info } = handles[i];
+            const origC = simToCanvas([info.x, info.y]);
+            if (origC && Number.isFinite(canvasX) && Number.isFinite(canvasY)) {
+                if (Math.hypot(canvasX - origC[0], canvasY - origC[1]) <= origHitR) {
+                    return { worker, kind: 'origin' };
+                }
+            } else if (simPnt && Math.hypot(simPnt[0] - info.x, simPnt[1] - info.y) <= 0.045) {
+                return { worker, kind: 'origin' };
+            }
+        }
+        return null;
+    }
 
     function getColorSym() {
         if (!simCtx || typeof simCtx.isColorSymActive !== 'function' || !simCtx.isColorSymActive()) {
@@ -532,12 +610,117 @@ export function createFluidSplatTool(host = {}) {
         return 0;
     }
 
+    function renderEmitterHandles(ctx, canvasTransform, dpr) {
+        const handles = getEmitterHandles();
+        if (handles.length === 0) return;
+
+        ctx.save();
+        for (let i = 0; i < handles.length; i++) {
+            const { worker, info } = handles[i];
+            const origC = simToCanvas([info.x, info.y], canvasTransform);
+            if (!origC) continue;
+            const [ox, oy] = origC;
+            const accent = emitterAccentColor(info);
+            const isOrigHot = (mDragHandle?.worker === worker && mDragHandle.kind === 'origin')
+                           || (mHoverHandle?.worker === worker && mHoverHandle.kind === 'origin');
+            const isAimHot  = (mDragHandle?.worker === worker && mDragHandle.kind === 'aim')
+                           || (mHoverHandle?.worker === worker && mHoverHandle.kind === 'aim');
+
+            // Subtle orbit/wander extent guide ring
+            if (!info.isAimable && info.orbitRadius > 0.01) {
+                const rGuide = computeScreenRadius([info.x, info.y], info.orbitRadius, canvasTransform);
+                if (rGuide >= 4 * dpr) {
+                    ctx.beginPath();
+                    ctx.arc(ox, oy, rGuide, 0, 2 * Math.PI);
+                    ctx.lineWidth = 1.1 * dpr;
+                    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+                    ctx.setLineDash([4 * dpr, 4 * dpr]);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                }
+            }
+
+            // Aim arrow + sweep cone for custom nozzle
+            if (info.isAimable) {
+                const rad = (info.aimAngle * Math.PI) / 180;
+                const tipC = simToCanvas(
+                    [info.x + Math.cos(rad) * AIM_HANDLE_LEN_SIM, info.y + Math.sin(rad) * AIM_HANDLE_LEN_SIM],
+                    canvasTransform
+                );
+                if (info.aimSweep > 1) {
+                    const sweepRad = (info.aimSweep * Math.PI) / 180;
+                    for (const sign of [-1, 1]) {
+                        const rEdge = rad + sign * sweepRad;
+                        const edgeC = simToCanvas(
+                            [info.x + Math.cos(rEdge) * AIM_HANDLE_LEN_SIM * 0.9, info.y + Math.sin(rEdge) * AIM_HANDLE_LEN_SIM * 0.9],
+                            canvasTransform
+                        );
+                        if (edgeC) {
+                            ctx.beginPath();
+                            ctx.moveTo(ox, oy);
+                            ctx.lineTo(edgeC[0], edgeC[1]);
+                            ctx.lineWidth = 1.0 * dpr;
+                            ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+                            ctx.setLineDash([3 * dpr, 3 * dpr]);
+                            ctx.stroke();
+                            ctx.setLineDash([]);
+                        }
+                    }
+                }
+                if (tipC) {
+                    ctx.beginPath();
+                    ctx.moveTo(ox, oy);
+                    ctx.lineTo(tipC[0], tipC[1]);
+                    ctx.lineWidth = 3.0 * dpr;
+                    ctx.strokeStyle = 'rgba(0, 0, 0, 0.7)';
+                    ctx.stroke();
+
+                    ctx.beginPath();
+                    ctx.moveTo(ox, oy);
+                    ctx.lineTo(tipC[0], tipC[1]);
+                    ctx.lineWidth = 1.5 * dpr;
+                    ctx.strokeStyle = isAimHot ? '#ffffff' : accent;
+                    ctx.stroke();
+
+                    // Draggable aim tip knob
+                    ctx.beginPath();
+                    ctx.arc(tipC[0], tipC[1], (isAimHot ? 5.8 : 4.5) * dpr, 0, 2 * Math.PI);
+                    ctx.fillStyle = isAimHot ? '#ffffff' : accent;
+                    ctx.fill();
+                    ctx.lineWidth = 1.4 * dpr;
+                    ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+                    ctx.stroke();
+                }
+            }
+
+            // Draggable origin handle ring + center dot
+            ctx.beginPath();
+            ctx.arc(ox, oy, (isOrigHot ? 8.2 : 6.8) * dpr, 0, 2 * Math.PI);
+            ctx.fillStyle = 'rgba(10, 14, 23, 0.72)';
+            ctx.fill();
+            ctx.lineWidth = (isOrigHot ? 2.4 : 1.8) * dpr;
+            ctx.strokeStyle = isOrigHot ? '#ffffff' : accent;
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.arc(ox, oy, 2.3 * dpr, 0, 2 * Math.PI);
+            ctx.fillStyle = '#ffffff';
+            ctx.fill();
+        }
+        ctx.restore();
+    }
+
     function renderUI(ctx, canvasTransform) {
-        if (!ctx || !mHoverCanvas || !mHoverSim) return;
+        if (!ctx) return;
+        mLastCanvasTransform = canvasTransform || mLastCanvasTransform;
+        const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+
+        renderEmitterHandles(ctx, canvasTransform, dpr);
+
+        if (mDragHandle || !mHoverCanvas || !mHoverSim) return;
         const rPx = computeScreenRadius(mHoverSim, mConfig.radius, canvasTransform);
         if (rPx < 1) return;
 
-        const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
         const [cx, cy] = mHoverCanvas;
 
         ctx.save();
@@ -620,6 +803,8 @@ export function createFluidSplatTool(host = {}) {
 
         if (e.type === 'pointerout' || e.type === 'pointerleave') {
             endStroke();
+            mDragHandle = null;
+            mHoverHandle = null;
             if (mHoverCanvas) {
                 mHoverCanvas = null;
                 mHoverSim = null;
@@ -638,6 +823,18 @@ export function createFluidSplatTool(host = {}) {
         case 'pointerdown': {
             if (e.pointerType !== 'touch' && !(e.buttons & 1)) return;
             if (!simPnt || !simCtx) return;
+
+            // Grab emitter nozzle origin or aim handle if clicked
+            const hit = hitTestEmitterHandle(e.canvasX, e.canvasY, simPnt);
+            if (hit) {
+                mDragHandle = hit;
+                mHoverHandle = hit;
+                e.preventDefault?.();
+                e.isConsumed = true;
+                host.repaint?.();
+                return;
+            }
+
             e.preventDefault?.();
             e.isConsumed = true;
 
@@ -676,8 +873,33 @@ export function createFluidSplatTool(host = {}) {
             break;
         }
         case 'pointermove': {
+            if (mDragHandle) {
+                const held = (e.pointerType === 'touch' || (e.buttons & 1));
+                if (!held) {
+                    mDragHandle = null;
+                    host.repaint?.();
+                    return;
+                }
+                if (simPnt) {
+                    e.preventDefault?.();
+                    e.isConsumed = true;
+                    if (mDragHandle.kind === 'origin') {
+                        mDragHandle.worker.setOrigin?.(simPnt[0], simPnt[1]);
+                    } else if (mDragHandle.kind === 'aim') {
+                        const info = mDragHandle.worker.getHandleInfo?.();
+                        if (info) {
+                            const deg = Math.atan2(simPnt[1] - info.y, simPnt[0] - info.x) * (180 / Math.PI);
+                            mDragHandle.worker.setAimAngle?.(deg);
+                        }
+                    }
+                    host.repaint?.();
+                }
+                return;
+            }
+
             const dragging = mDown && (e.pointerType === 'touch' || (e.buttons & 1));
             if (!dragging) {
+                mHoverHandle = hitTestEmitterHandle(e.canvasX, e.canvasY, simPnt);
                 if (mDown) endStroke();
                 else host.repaint?.();
                 return;
@@ -730,6 +952,12 @@ export function createFluidSplatTool(host = {}) {
         }
         case 'pointerup':
         case 'pointercancel': {
+            if (mDragHandle) {
+                e.isConsumed = true;
+                mDragHandle = null;
+                host.repaint?.();
+                break;
+            }
             if (mDown) {
                 e.isConsumed = true;
                 endStroke();
@@ -764,6 +992,8 @@ export function createFluidSplatTool(host = {}) {
         setActive: (on) => {
             if (!on) {
                 endStroke();
+                mDragHandle = null;
+                mHoverHandle = null;
                 mHoverCanvas = null;
                 mHoverSim = null;
             }

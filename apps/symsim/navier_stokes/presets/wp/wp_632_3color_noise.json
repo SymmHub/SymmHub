@@ -1,0 +1,150 @@
+{
+  "name": "wp_632_3color_noise",
+  "appInfo": {
+    "appName": "SymRenderer.Group_WP.PipelineManager.InversiveNavigator_v1",
+    "fileFormatRelease": 1
+  },
+  "params": {
+    "display": {
+      "backgroundColor": "#090D16FF"
+    },
+    "pattern": {
+      "patternParams": {
+        "className": "PipelineManager",
+        "params": {
+          "enabled": true,
+          "stepsPerFrame": 1,
+          "gridSize": "512",
+          "workers": {
+            "className": "ObjArray",
+            "params": {
+              "id": "workers",
+              "children": [
+                {
+                  "className": "FluidInitializer",
+                  "params": {
+                    "id": "Fluid initialization",
+                    "enabled": true,
+                    "initType": "curl noise",
+                    "splatCount": 6,
+                    "splatRadius": 0.08,
+                    "splatForce": 2.5,
+                    "splatAlpha": 0.85,
+                    "splatShape": "gauss",
+                    "ringAspect": 0.5,
+                    "noiseScale": 3.0,
+                    "noiseStrength": 2.4,
+                    "seed": 77
+                  }
+                },
+                {
+                  "className": "FluidEmitterWorker",
+                  "params": {
+                    "id": "Noise cloud source",
+                    "enabled": true,
+                    "mode": "noise field",
+                    "emitMode": "both",
+                    "jetCount": 1,
+                    "originX": 0.0,
+                    "originY": 0.0,
+                    "aimAngle": 0,
+                    "aimSweep": 0,
+                    "orbitRadius": 0.28,
+                    "orbitSpeed": 0.6,
+                    "noiseScale": 2.8,
+                    "radius": 0.05,
+                    "force": 1.8,
+                    "alpha": 0.34,
+                    "shape": "gauss",
+                    "colorful": true,
+                    "color": "#ff6b35",
+                    "colorClass": "cycle",
+                    "exclusive": false,
+                    "periodSteps": 20,
+                    "pulseMode": "sine",
+                    "pulseTarget": "dye",
+                    "pulsePeriod": 80,
+                    "pulseDuty": 0.4,
+                    "pulseDepth": 0.85,
+                    "showHandles": false
+                  }
+                },
+                {
+                  "className": "NavierStokesWorker",
+                  "params": {
+                    "id": "NS simulation",
+                    "enabled": true,
+                    "simResolution": "128",
+                    "stepsCount": 1,
+                    "deltaT": 0.016,
+                    "densityDissipation": 0.42,
+                    "velocityDissipation": 0.16,
+                    "vorticity": 8.5,
+                    "viscosity": 0.003,
+                    "pressure": 0.8,
+                    "pressureIterations": 16,
+                    "pressureSymInterval": 4,
+                    "metric": "auto",
+                    "metricScale": 1.0
+                  }
+                },
+                {
+                  "className": "FluidSymmetrizationWorker",
+                  "params": {
+                    "id": "Fluid symmetrization",
+                    "enabled": true,
+                    "symIterations": 12,
+                    "symMix": 1.0,
+                    "conformalScale": false,
+                    "colorMode": "subgroup",
+                    "velocityMode": "per-class (H)",
+                    "velocityCoupling": 0.1,
+                    "maxIndex": 12,
+                    "cosets": "abc bca cab",
+                    "useOrbit": true,
+                    "placement": 0,
+                    "inks": "light",
+                    "paperColor": "#090d16",
+                    "colorMask": "",
+                    "palette": {
+                      "palette": "custom",
+                      "edited": {
+                        "0": "#ff5964",
+                        "1": "#ffd166",
+                        "2": "#06d6a0"
+                      },
+                      "alphas": {}
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "patternTransform": {
+        "centerX": 0,
+        "centerY": 0,
+        "scale": 1,
+        "angle": 0
+      }
+    },
+    "symmetry": {
+      "groupType": "Wallpaper",
+      "group": {
+        "className": "Group_WP",
+        "params": {
+          "type": "632",
+          "a": 0.55,
+          "b": 0.55,
+          "c": 0,
+          "angle_a": 0,
+          "angle_b": 90
+        }
+      },
+      "options": {
+        "iterations": 32
+      }
+    }
+  }
+}
