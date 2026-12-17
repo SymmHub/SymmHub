@@ -1,0 +1,99 @@
+{
+  "name": "wp_s632_kaleidoscope",
+  "appInfo": {
+    "appName": "SymRenderer.Group_WP.PipelineManager.InversiveNavigator_v1",
+    "fileFormatRelease": 1
+  },
+  "params": {
+    "display": {
+      "backgroundColor": "#090D16FF"
+    },
+    "pattern": {
+      "patternParams": {
+        "className": "PipelineManager",
+        "params": {
+          "enabled": true,
+          "stepsPerFrame": 1,
+          "gridSize": "512",
+          "workers": {
+            "className": "ObjArray",
+            "params": {
+              "id": "workers",
+              "children": [
+                {
+                  "className": "FluidInitializer",
+                  "params": {
+                    "id": "Fluid initialization",
+                    "enabled": true,
+                    "initType": "vortex pairs",
+                    "splatCount": 8,
+                    "splatRadius": 0.075,
+                    "splatForce": 3.8,
+                    "splatAlpha": 0.94,
+                    "splatShape": "gauss",
+                    "ringAspect": 0.5,
+                    "noiseScale": 3.0,
+                    "noiseStrength": 2.5,
+                    "seed": 23
+                  }
+                },
+                {
+                  "className": "NavierStokesWorker",
+                  "params": {
+                    "id": "NS simulation",
+                    "enabled": true,
+                    "simResolution": "256",
+                    "stepsCount": 1,
+                    "deltaT": 0.016,
+                    "densityDissipation": 0.1,
+                    "velocityDissipation": 0.03,
+                    "vorticity": 14.0,
+                    "viscosity": 0.0,
+                    "pressure": 0.82,
+                    "pressureIterations": 22,
+                    "pressureSymInterval": 4,
+                    "metric": "auto",
+                    "metricScale": 1.0
+                  }
+                },
+                {
+                  "className": "FluidSymmetrizationWorker",
+                  "params": {
+                    "id": "Fluid symmetrization",
+                    "enabled": true,
+                    "symIterations": 10,
+                    "symMix": 1.0,
+                    "conformalScale": false
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "patternTransform": {
+        "centerX": 0,
+        "centerY": 0,
+        "scale": 1,
+        "angle": 0
+      }
+    },
+    "symmetry": {
+      "groupType": "Wallpaper",
+      "group": {
+        "className": "Group_WP",
+        "params": {
+          "type": "*632",
+          "a": 0.55,
+          "b": 0.55,
+          "c": 0,
+          "angle_a": 0,
+          "angle_b": 90
+        }
+      },
+      "options": {
+        "iterations": 28
+      }
+    }
+  }
+}

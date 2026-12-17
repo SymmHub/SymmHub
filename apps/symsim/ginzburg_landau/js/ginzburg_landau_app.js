@@ -76,6 +76,8 @@ export function runGinzburgLandau({ presets, presetsPath, groupName, gridSize = 
             presetsPath,
             groupName,
             dataUpgrader:   GinzburgLandauUpgradeData,
+            docFolderId:    'symsim_ginzburg_landau_doc_folder',
+            imageLabel:     'Ginzburg-Landau',
             defaultUI,
             panelOptions:   {
                 id:           'simulation',

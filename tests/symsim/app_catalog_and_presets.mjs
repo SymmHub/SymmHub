@@ -52,7 +52,13 @@ const {
     DataPlotPanel,
 } = await import('../../lib/symhublib/symhublib.js');
 const { SymRendererUpgradeData }   = await import('../../lib/symhublib/SymRendererUpgradeData.js');
-const { symsimUI, symsimUIOptions } = await import('../../apps/symsim/js/modules.js');
+const {
+    symsimUI,
+    symsimUIOptions,
+    SymSimLayerFactory,
+    createSymSimVisualizationManager,
+    SYMSIM_UPGRADE_MAPPING,
+} = await import('../../apps/symsim/js/modules.js');
 const { GrayScottUpgradeData, gs_uniformUV } = await import('../../apps/symsim/gray_scott/js/modules.js');
 const { GinzburgLandauUpgradeData } = await import('../../apps/symsim/ginzburg_landau/js/modules.js');
 
@@ -62,14 +68,17 @@ const { GinzburgLandauUpgradeData } = await import('../../apps/symsim/ginzburg_l
 {
     const gsApp = APP_CATALOG.apps.find(a => a.id === 'gray_scott');
     const glApp = APP_CATALOG.apps.find(a => a.id === 'ginzburg_landau');
+    const nsApp = APP_CATALOG.apps.find(a => a.id === 'navier_stokes');
     assert.ok(gsApp, 'APP_CATALOG must include gray_scott');
     assert.ok(glApp, 'APP_CATALOG must include ginzburg_landau');
+    assert.ok(nsApp, 'APP_CATALOG must include navier_stokes');
 
-    for (const app of [gsApp, glApp]) {
+    for (const app of [gsApp, glApp, nsApp]) {
         assert.equal(existsSync(join(ROOT, app.index)), true, `${app.id}: index missing: ${app.index}`);
         assert.equal(existsSync(join(ROOT, app.parentIndex)), true, `${app.id}: parentIndex missing: ${app.parentIndex}`);
         assert.equal(existsSync(join(ROOT, app.thumb)), true, `${app.id}: thumb missing: ${app.thumb}`);
-        assert.ok(app.variants.length >= 4, `${app.id}: expected >= 4 variants`);
+        const minVariants = app.id === 'navier_stokes' ? 1 : 4;
+        assert.ok(app.variants.length >= minVariants, `${app.id}: expected >= ${minVariants} variants`);
         for (const v of app.variants) {
             assert.equal(existsSync(join(ROOT, v.page)), true, `${app.id} (${v.label}): page missing: ${v.page}`);
             if (v.thumbPage) {
@@ -84,9 +93,13 @@ const { GinzburgLandauUpgradeData } = await import('../../apps/symsim/ginzburg_l
 // ═════════════════════════════════════════════════════════════════════════════
 {
     const portals = [
+        'index.html',
         'apps/symsim/index.html',
         'apps/symsim/gray_scott/index.html',
         'apps/symsim/ginzburg_landau/index.html',
+        'apps/symsim/navier_stokes/index.html',
+        'apps/symsim/navier_stokes/symsim_navier_stokes_wp.html',
+        'apps/symsim/navier_stokes/symsim_navier_stokes_thumb_wp.html',
     ];
     for (const rel of portals) {
         const full = join(ROOT, rel);
@@ -119,6 +132,7 @@ const { GinzburgLandauUpgradeData } = await import('../../apps/symsim/ginzburg_l
         { app: 'ginzburg_landau', js: 'apps/symsim/ginzburg_landau/js/presets_klm.js',    dir: 'apps/symsim/ginzburg_landau/presets/klm',    upgrader: GinzburgLandauUpgradeData },
         { app: 'ginzburg_landau', js: 'apps/symsim/ginzburg_landau/js/presets_klmn.js',   dir: 'apps/symsim/ginzburg_landau/presets/klmn',   upgrader: GinzburgLandauUpgradeData },
         { app: 'ginzburg_landau', js: 'apps/symsim/ginzburg_landau/js/presets_5splanes.js', dir: 'apps/symsim/ginzburg_landau/presets/5splanes', upgrader: GinzburgLandauUpgradeData },
+        { app: 'navier_stokes',   js: 'apps/symsim/navier_stokes/js/presets_wp.js',         dir: 'apps/symsim/navier_stokes/presets/wp',         upgrader: null },
     ];
 
     let totalPresets = 0;
@@ -146,7 +160,7 @@ const { GinzburgLandauUpgradeData } = await import('../../apps/symsim/ginzburg_l
 
                 // Run the same upgrade chain SymRenderer executes on document load
                 SymRendererUpgradeData(parsed, {});
-                m.upgrader.upgrade(parsed);
+                if (m.upgrader) m.upgrader.upgrade(parsed);
 
                 const pp = parsed.params?.pattern?.patternParams;
                 assert.equal(pp?.className, 'PipelineManager', `${m.dir}/${name}: must upgrade to PipelineManager`);
@@ -191,8 +205,44 @@ const { GinzburgLandauUpgradeData } = await import('../../apps/symsim/ginzburg_l
     assert.equal(opts.visualizationWindow, true);
     assert.equal(opts.symmetryWindow, true);
     assert.equal(opts.transformsWindow, true);
+    assert.equal(opts.simpleMinimal, true);
     assert.ok(opts.panels.includes(DataPlotPanel));
     assert.equal(typeof opts.patternPanel, 'function');
+
+    // SymSimLayerFactory & VisualizationManager parity (Color Tiles, Image, Color Images + PDE layers)
+    const vm = createSymSimVisualizationManager({ imageLabel: 'Gray-Scott' });
+    const defLayers = vm.getLayers();
+    assert.deepEqual(defLayers.map(l => l.getId()), ['colormap', 'colormap2', 'texmap', 'bumpmap', 'overlay']);
+    assert.equal(defLayers[0].enabled, true);
+    assert.equal(defLayers[1].enabled, false);
+    const kinds = vm.getLayerKinds();
+    const kindNames = kinds.map(k => k.name);
+    for (const req of ['VisualizationColormap', 'VisualizationImage', 'VisualizationColorTiles', 'VisualizationColorSym', 'VisualizationTexmap', 'VisualizationBumpmap', 'VisualizationOverlay', 'OverlayIsolines', 'OverlayWorldGrid', 'OverlayScreenGrid']) {
+        assert.ok(kindNames.includes(req), `SymSimLayerFactory must include ${req}`);
+    }
+    const labelMap = Object.fromEntries(kinds.map(k => [k.name, k.label]));
+    assert.equal(labelMap.VisualizationColormap, 'Colormap');
+    assert.equal(labelMap.VisualizationImage, 'Image');
+    assert.equal(labelMap.VisualizationColorTiles, 'Color Tiles');
+    assert.equal(labelMap.VisualizationColorSym, 'Color Images');
+    assert.ok(SYMSIM_UPGRADE_MAPPING.some(m => m.key === 'colorTiles' && m.cls === 'VisualizationColorTiles'));
+
+    // Factory creates enabled layers with unique names & hueShift default on Color Images
+    const liveLayers = [];
+    const factory = SymSimLayerFactory(() => null, () => () => {}, () => liveLayers, () => null);
+    const addedTiles = factory.getObject('VisualizationColorTiles');
+    const addedSym   = factory.getObject('VisualizationColorSym');
+    assert.equal(addedTiles.enabled, true);
+    assert.equal(addedSym.enabled, true);
+    assert.equal(addedSym.getParams().coloringType.getValue(), 'hueShift');
+
+    // Per-app docFolderId wired in Gray-Scott, Ginzburg-Landau & Navier-Stokes entry points
+    const gsAppSrc = readFileSync(join(ROOT, 'apps/symsim/gray_scott/js/gray_scott_app.js'), 'utf8');
+    const glAppSrc = readFileSync(join(ROOT, 'apps/symsim/ginzburg_landau/js/ginzburg_landau_app.js'), 'utf8');
+    const nsAppSrc = readFileSync(join(ROOT, 'apps/symsim/navier_stokes/js/navier_stokes_app.js'), 'utf8');
+    assert.ok(gsAppSrc.includes("docFolderId:    'symsim_gray_scott_doc_folder'"), 'gray_scott_app must set docFolderId');
+    assert.ok(glAppSrc.includes("docFolderId:    'symsim_ginzburg_landau_doc_folder'"), 'ginzburg_landau_app must set docFolderId');
+    assert.ok(nsAppSrc.includes("docFolderId:    'symsim_navier_stokes_doc_folder'"), 'navier_stokes_app must set docFolderId');
 }
 
 // ═════════════════════════════════════════════════════════════════════════════

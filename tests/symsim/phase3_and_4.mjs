@@ -418,13 +418,54 @@ const { GinzburgLandauWorker } = await import('../../apps/symsim/ginzburg_landau
     const cmPanel = cm.getPanelParams();
     assert.ok(cmPanel._rangeRow && cmPanel._previewStrip && cmPanel._samplingFolder);
 
-    const bm = VisualizationBumpmap();
-    assert.ok(bm.getParams().bumpHeight && bm.getParams().bumpSmooth);
-    const bmPanel = bm.getPanelParams();
-    assert.ok(bmPanel._rangeRow && bmPanel.bumpHeight && bmPanel.bumpSmooth);
+    // Helper to verify Param.createUI applies tooltip to its DOM row
+    const getControlTooltip = (param) => {
+        let rowTitle = '';
+        const fakeCtrl = {
+            domElement: {
+                title: '',
+                parentElement: { set title(v) { rowTitle = v; }, get title() { return rowTitle; } },
+                querySelector: () => null,
+                addEventListener() {},
+            },
+            __li: {
+                set title(v) { rowTitle = v; },
+                get title() { return rowTitle; },
+                setAttribute(k, v) { if (k === 'title') rowTitle = v; },
+            },
+            name() { return this; },
+            onChange() { return this; },
+            onFinishChange() { return this; },
+            listen() { return this; },
+            updateDisplay() {},
+        };
+        const fakeGui = { add: () => fakeCtrl };
+        param.createUI(fakeGui);
+        return rowTitle || fakeCtrl.domElement.title;
+    };
 
+    const bm = VisualizationBumpmap();
+    assert.ok(bm.getParams().bumpHeight && bm.getParams().bumpSmooth && bm.getParams().dataSource);
+    assert.equal(bm.getParams().dataSource.getValue(), 'u');
+    bm.getParams().dataSource.setValue('mod(uv)');
+    assert.equal(bm.getParams().dataSource.getValue(), 'mod(uv)');
+    assert.ok(getControlTooltip(bm.getParams().dataSource), 'Bumpmap dataSource should attach tooltip');
+    assert.ok(getControlTooltip(bm.getParams().bumpHeight), 'Bumpmap bumpHeight should attach tooltip');
+    const bmPanel = bm.getPanelParams();
+    assert.ok(bmPanel.dataSource && bmPanel._rangeRow && bmPanel.bumpHeight && bmPanel.bumpSmooth);
+
+    // Bumpmap Fold G-Buffer program spec & shader source checks
+    const bmShader = readFileSync(resolve(ROOT, 'lib/shaders/bufferToScreenBumpmap.glsl.mjs'), 'utf8');
+    assert.ok(bmShader.includes('USE_FOLD_GBUFFER'), 'bumpmap shader must support USE_FOLD_GBUFFER');
+    assert.ok(bmShader.includes('uDataSource') && bmShader.includes('getDataSouceValue'), 'bumpmap shader must honor uDataSource');
+
+    // Tooltips on Colormap & Texmap
+    assert.ok(getControlTooltip(cm.getParams().dataSource), 'Colormap dataSource should attach tooltip');
+    assert.ok(getControlTooltip(cm.getParams().colormap), 'Colormap palette should attach tooltip');
+    assert.ok(getControlTooltip(cm.getParams().cmBanding), 'Colormap banding should attach tooltip');
     const tm = VisualizationTexmap();
     assert.ok(tm.getParams().transform && tm.getParams().minValue);
+    assert.ok(getControlTooltip(tm.getParams().minValue), 'Texmap minValue should attach tooltip');
     const tmPanel = tm.getPanelParams();
     assert.ok(tmPanel._rangeRow && tmPanel._xfmFolder && tmPanel.scale && tmPanel.texCenterX);
 }

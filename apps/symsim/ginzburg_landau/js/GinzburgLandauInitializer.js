@@ -189,17 +189,17 @@ function GinzburgLandauInitializer(options = {}) {
         const cfg = mConfig;
         const oc = notifyChange;
         return {
-            id:          ParamString({ obj: mIdRef, key: 'id', name: 'id', onChange: () => { if (mOnIdChange) mOnIdChange(); oc(); } }),
-            enabled:     ParamBool({   obj: cfg, key: 'enabled', name: 'enabled', onChange: oc }),
-            initType:    ParamChoice({ obj: cfg, key: 'initType', choice: initTypeNames, name: 'init type', onChange: oc }),
-            noiseForce:  ParamFloat({  obj: cfg.noiseParams, key: 'noiseForce',  min: 0, max: 4, step: 0.01, name: 'force',  onChange: oc }),
-            noiseOffset: ParamFloat({  obj: cfg.noiseParams, key: 'noiseOffset', min: -2, max: 2, step: 0.01, name: 'offset', onChange: oc }),
-            noiseCell:   ParamFloat({  obj: cfg.noiseParams, key: 'noiseCell',   min: 0.1, max: 32, step: 0.1, name: 'cell', onChange: oc }),
+            id:          ParamString({ obj: mIdRef, key: 'id', name: 'id', tooltip: 'Worker identifier name', onChange: () => { if (mOnIdChange) mOnIdChange(); oc(); } }),
+            enabled:     ParamBool({   obj: cfg, key: 'enabled', name: 'enabled', tooltip: 'Toggle initialization pass', onChange: oc }),
+            initType:    ParamChoice({ obj: cfg, key: 'initType', choice: initTypeNames, name: 'init type', tooltip: 'Initial state generator', onChange: oc }),
+            noiseForce:  ParamFloat({  obj: cfg.noiseParams, key: 'noiseForce',  min: 0, max: 4, step: 0.01, name: 'force',  tooltip: 'Noise perturbation strength', onChange: oc }),
+            noiseOffset: ParamFloat({  obj: cfg.noiseParams, key: 'noiseOffset', min: -2, max: 2, step: 0.01, name: 'offset', tooltip: 'Noise baseline offset', onChange: oc }),
+            noiseCell:   ParamFloat({  obj: cfg.noiseParams, key: 'noiseCell',   min: 0.1, max: 32, step: 0.1, name: 'cell', tooltip: 'Noise frequency scale', onChange: oc }),
             clearValue:  ParamGroup({
                 name: 'clear value',
                 params: {
-                    value0: ParamFloat({ obj: cfg.clearValue, key: 'value0', min: -2, max: 2, step: 0.01, name: 'Re (u)', onChange: oc }),
-                    value1: ParamFloat({ obj: cfg.clearValue, key: 'value1', min: -2, max: 2, step: 0.01, name: 'Im (v)', onChange: oc }),
+                    value0: ParamFloat({ obj: cfg.clearValue, key: 'value0', min: -2, max: 2, step: 0.01, name: 'Re (u)', tooltip: 'Constant real part', onChange: oc }),
+                    value1: ParamFloat({ obj: cfg.clearValue, key: 'value1', min: -2, max: 2, step: 0.01, name: 'Im (v)', tooltip: 'Constant imaginary part', onChange: oc }),
                 },
             }),
         };
