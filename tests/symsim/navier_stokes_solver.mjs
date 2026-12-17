@@ -228,6 +228,8 @@ function assertParamTooltips(worker, label) {
     assert.ok(params && typeof params === 'object', `${label}: getParams() must return object`);
     for (const [k, p] of Object.entries(params)) {
         if (!p || typeof p.createUI !== 'function') continue;
+        // Skip nested ParamObj containers (e.g. ColorTiles palette) — check leaf params
+        if (k === 'palette' || typeof p.getObj === 'function') continue;
         let capturedTitle = null;
         const makeCtrl = () => ({
             name() { return this; },

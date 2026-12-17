@@ -5,17 +5,16 @@
  * (registered via PipelineManager's createUITool hook as 'pattern.splat',
  * shortcut 'D').
  *
- * Dragging anywhere on the canvas folds both the pointer position and drag
- * displacement vector into the fundamental domain via FluidContext.splat()
- * (using exact tangent-frame pushforward + crown neighbor stamping +
- * orbifold symmetrization), supporting:
- *   - Modes: Dye + Vel, Velocity only, Dye only
- *   - Shapes: Gauss, Disk, Ring
- *   - Rainbow hue cycling or custom hex color
- *   - Live brush circle preview on 2D overlay
- *   - Keyboard shortcuts: [ / ] brush radius, B random splat burst
- *   - Atomic Undo/Redo strokes (Ctrl+Z / Ctrl+Y)
- *   - Phase 6 color-symmetry seam: optional layerIndex (default 0)
+ * Supports BOTH:
+ *   - Plain mode: Rainbow hue cycling or custom hex color
+ *   - Phase 6A Subgroup Color-Symmetry mode:
+ *       * Live color-class swatch strip (1..8 quick buttons, or dropdown for N > 8)
+ *       * Digit keys 1..9 select screen color class 0..8
+ *       * Auto toggle cycles color class automatically on each stroke
+ *       * Carve (exclusive) toggle attenuates competing color layers under the stroke
+ *       * Painting in any non-home tile stamps the exact subgroup-inverse home layer
+ *         so the user sees their chosen color directly under the cursor!
+ *       * PickTool (K) syncs dominant clicked class straight back to FluidSplatTool.
  */
 
 import {
@@ -23,10 +22,11 @@ import {
     hexToColor,
 } from './modules.js';
 
-const RADIUS_MIN  = 0.005;
-const RADIUS_MAX  = 0.4;
-const RADIUS_STEP = 1.25;
-const MAX_SPEED   = 14.0;
+const RADIUS_MIN   = 0.005;
+const RADIUS_MAX   = 0.4;
+const RADIUS_STEP  = 1.25;
+const MAX_SPEED    = 14.0;
+const MAX_SWATCHES = 8;
 
 const ICON_FLUID_SPLAT = new URL('../css/icon_splat.svg', import.meta.url).pathname;
 
@@ -38,6 +38,29 @@ function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
 }
 
+function contrastingTextColor(hex) {
+    const c = hexToColor(hex || '#888888');
+    const lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    return lum > 0.56 ? '#111827' : '#ffffff';
+}
+
+function buildSwatchDataUri(hex, label, selected) {
+    const bg = (hex && /^#[0-9a-fA-F]{6}/.test(hex)) ? hex.slice(0, 7) : '#38bdf8';
+    const fg = contrastingTextColor(bg);
+    const stroke = selected ? '#ffffff' : 'rgba(0,0,0,0.42)';
+    const sw = selected ? 2.4 : 1.1;
+    const outer = selected
+        ? '<rect x="0.8" y="0.8" width="20.4" height="20.4" rx="4.2" fill="none" stroke="#0284c7" stroke-width="1.6"/>'
+        : '';
+    const svg =
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22">` +
+        `<rect x="1.5" y="1.5" width="19" height="19" rx="3.5" fill="${bg}" stroke="${stroke}" stroke-width="${sw}"/>` +
+        outer +
+        `<text x="11" y="15" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11.5" font-weight="700" fill="${fg}">${label}</text>` +
+        `</svg>`;
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+
 /**
  * Create the interactive FluidSplatTool bound to SymRenderer + FluidContext.
  */
@@ -45,16 +68,18 @@ export function createFluidSplatTool(host = {}) {
     const simCtx = host.simContext || null;
 
     const mConfig = {
-        symmetry:   true,
-        mode:       'both',   // 'both' | 'velocity' | 'dye'
-        shape:      'gauss',  // 'gauss' | 'disk' | 'ring'
-        radius:     0.06,
-        force:      18.0,
-        alpha:      0.85,
-        colorful:   true,
-        color:      '#ff3366',
-        ringAspect: 0.5,
-        layerIndex: 0,        // Phase 6 color-symmetry coset-class seam
+        symmetry:       true,
+        mode:           'both',   // 'both' | 'velocity' | 'dye'
+        shape:          'gauss',  // 'gauss' | 'disk' | 'ring'
+        radius:         0.06,
+        force:          18.0,
+        alpha:          0.85,
+        colorful:       true,
+        color:          '#ff3366',
+        ringAspect:     0.5,
+        layerIndex:     0,        // Phase 6A screen color class index (0..N-1)
+        autoCycleClass: false,    // auto-advance color class on each stroke
+        exclusive:      false,    // carve competing layers when painting
     };
 
     let mDown        = false;
@@ -64,6 +89,49 @@ export function createFluidSplatTool(host = {}) {
     let mHoverSim    = null;
     let mHue         = 0.08;
     let mStrokeCount = 0;
+
+    function getColorSym() {
+        if (!simCtx || typeof simCtx.isColorSymActive !== 'function' || !simCtx.isColorSymActive()) {
+            return null;
+        }
+        return simCtx.getColorSymState ? simCtx.getColorSymState() : null;
+    }
+
+    function activeLayerIndex() {
+        const cs = getColorSym();
+        if (!cs || cs.n < 2) return 0;
+        return ((mConfig.layerIndex | 0) % cs.n + cs.n) % cs.n;
+    }
+
+    function selectClass(idx, notify = true) {
+        const cs = getColorSym();
+        const raw = Math.max(0, Math.round(idx || 0));
+        const clamped = (cs && cs.n > 0) ? ((raw % cs.n) + cs.n) % cs.n : raw;
+        mConfig.layerIndex = clamped;
+        mConfig.autoCycleClass = false;
+        if (notify) {
+            host.propertiesChanged?.();
+            host.repaint?.();
+        }
+    }
+
+    // Sync PickTool dominant-class selection back into FluidSplatTool
+    if (simCtx && typeof simCtx.setOnPaintClassChange === 'function') {
+        simCtx.setOnPaintClassChange((cls) => {
+            mConfig.layerIndex = Math.max(0, Math.round(cls || 0));
+            mConfig.autoCycleClass = false;
+            host.propertiesChanged?.();
+            host.repaint?.();
+        });
+    }
+
+    function classHex(idx) {
+        const cs = getColorSym();
+        if (cs && Array.isArray(cs.paletteHex) && cs.paletteHex[idx]) {
+            return cs.paletteHex[idx];
+        }
+        return '#38bdf8';
+    }
 
     function resolvePremultColor(hueOverride = null) {
         const a = clamp(mConfig.alpha, 0, 1);
@@ -77,6 +145,10 @@ export function createFluidSplatTool(host = {}) {
     }
 
     function resolvePreviewCssColor() {
+        const cs = getColorSym();
+        if (cs) {
+            return classHex(activeLayerIndex());
+        }
         if (mConfig.colorful) {
             const rgb = HSVtoRGB(((mHue % 1) + 1) % 1, 0.9, 0.96);
             return `rgb(${Math.round(rgb.r * 255)}, ${Math.round(rgb.g * 255)}, ${Math.round(rgb.b * 255)})`;
@@ -87,7 +159,9 @@ export function createFluidSplatTool(host = {}) {
     function runRandomSplats() {
         if (!simCtx || typeof simCtx.splat !== 'function') return;
         simCtx.beginBufferEdit?.('random splats');
-        const count = 5;
+        const cs = getColorSym();
+        const nLayers = cs ? cs.n : 1;
+        const count = Math.max(5, nLayers);
         const golden = 0.61803398875;
         mStrokeCount++;
         const baseHue = (mHue + 0.27) % 1;
@@ -110,16 +184,19 @@ export function createFluidSplatTool(host = {}) {
                 vx:         Math.cos(dir) * spd,
                 vy:         Math.sin(dir) * spd,
                 color:      resolvePremultColor(hue),
+                alpha:      mConfig.alpha,
                 radius:     clampRadius(mConfig.radius * (0.85 + 0.4 * u2)),
                 shape:      mConfig.shape,
                 ringAspect: mConfig.ringAspect,
                 mode:       mConfig.mode,
                 symmetry:   mConfig.symmetry,
                 applySym:   false,
-                layerIndex: mConfig.layerIndex,
+                layerIndex: cs ? (i % nLayers) : 0,
+                exclusive:  mConfig.exclusive,
             });
         }
         if (mConfig.symmetry) simCtx.applySymmetry?.('all', { silent: true });
+        else if (cs) simCtx.syncPreviewComposite?.();
         simCtx.computeCurl?.();
         simCtx.markBufferDirty?.();
         simCtx.endBufferEdit?.();
@@ -151,7 +228,6 @@ export function createFluidSplatTool(host = {}) {
     function endStroke() {
         if (!mDown) return;
         if (!mMoved && mLastSim && mConfig.mode === 'velocity' && simCtx) {
-            // Single click in velocity-only mode imparts a gentle swirl impulse
             const ang = (mStrokeCount * 1.1) % (2 * Math.PI);
             const spd = clamp(mConfig.force * 0.15, 0.5, 6.0);
             simCtx.splat({
@@ -164,7 +240,7 @@ export function createFluidSplatTool(host = {}) {
                 mode:       'velocity',
                 symmetry:   mConfig.symmetry,
                 applySym:   true,
-                layerIndex: mConfig.layerIndex,
+                layerIndex: activeLayerIndex(),
             });
             simCtx.computeCurl?.();
             simCtx.markBufferDirty?.();
@@ -174,6 +250,30 @@ export function createFluidSplatTool(host = {}) {
         mDown = false;
         mMoved = false;
         mLastSim = null;
+    }
+
+    function buildColorClassSwatchControls() {
+        const swatches = [];
+        for (let i = 0; i < MAX_SWATCHES; i++) {
+            const idx = i;
+            swatches.push({
+                kind:      'button',
+                title:     `Paint color class ${idx + 1} (key ${idx + 1})`,
+                visible:   () => {
+                    const cs = getColorSym();
+                    return !!(cs && cs.n <= MAX_SWATCHES && idx < cs.n);
+                },
+                image:     () => {
+                    const cs = getColorSym();
+                    if (!cs || idx >= cs.n) return null;
+                    const sel = !mConfig.autoCycleClass && activeLayerIndex() === idx;
+                    return buildSwatchDataUri(classHex(idx), String(idx + 1), sel);
+                },
+                imageSize: [22, 22],
+                action:    () => selectClass(idx, true),
+            });
+        }
+        return swatches;
     }
 
     function getProperties() {
@@ -245,18 +345,82 @@ export function createFluidSplatTool(host = {}) {
                 set:   (v) => { mConfig.alpha = clamp(Number(v) || 0, 0.05, 1.0); },
             },
             { kind: 'separator' },
+            // ── Plain-mode dye color controls (hidden when color sym is active) ──
             {
-                kind:  'toggle',
-                text:  'Rainbow',
-                title: 'Cycle rainbow hues automatically along strokes',
-                get:   () => !!mConfig.colorful,
-                set:   (v) => { mConfig.colorful = !!v; host.propertiesChanged?.(); host.repaint?.(); },
+                kind:    'toggle',
+                text:    'Rainbow',
+                title:   'Cycle rainbow hues automatically along strokes',
+                visible: () => !getColorSym(),
+                get:     () => !!mConfig.colorful,
+                set:     (v) => { mConfig.colorful = !!v; host.propertiesChanged?.(); host.repaint?.(); },
             },
             {
-                kind:  'color',
-                title: 'Fixed dye color (turns off Rainbow when edited)',
-                get:   () => mConfig.color,
-                set:   (v) => { mConfig.color = v; mConfig.colorful = false; host.propertiesChanged?.(); host.repaint?.(); },
+                kind:    'color',
+                title:   'Fixed dye color (turns off Rainbow when edited)',
+                visible: () => !getColorSym(),
+                get:     () => mConfig.color,
+                set:     (v) => { mConfig.color = v; mConfig.colorful = false; host.propertiesChanged?.(); host.repaint?.(); },
+            },
+            // ── Phase 6A subgroup color-class controls (shown when color sym is active) ──
+            {
+                kind:    'toggle',
+                text:    'Auto',
+                title:   'Automatically cycle to the next color class on each stroke',
+                visible: () => !!getColorSym(),
+                get:     () => !!mConfig.autoCycleClass,
+                set:     (v) => { mConfig.autoCycleClass = !!v; host.propertiesChanged?.(); host.repaint?.(); },
+            },
+            {
+                kind:     'group',
+                title:    'Color class swatches (keys 1-8)',
+                controls: buildColorClassSwatchControls(),
+            },
+            {
+                kind:    'choice',
+                label:   'class',
+                title:   'Active color class to paint (keys 1-9)',
+                visible: () => {
+                    const cs = getColorSym();
+                    return !!(cs && cs.n > MAX_SWATCHES);
+                },
+                options: () => {
+                    const cs = getColorSym();
+                    const n = cs ? cs.n : 0;
+                    return Array.from({ length: n }, (_, i) => ({
+                        value: i,
+                        label: `Class ${i + 1}`,
+                    }));
+                },
+                get: () => activeLayerIndex(),
+                set: (v) => selectClass(Number(v) || 0, true),
+            },
+            {
+                kind:      'button',
+                title:     'Active color class swatch (click to cycle)',
+                visible:   () => {
+                    const cs = getColorSym();
+                    return !!(cs && cs.n > MAX_SWATCHES);
+                },
+                image:     () => {
+                    const cs = getColorSym();
+                    if (!cs) return null;
+                    const idx = activeLayerIndex();
+                    return buildSwatchDataUri(classHex(idx), String(idx + 1), true);
+                },
+                imageSize: [22, 22],
+                action:    () => {
+                    const cs = getColorSym();
+                    if (!cs) return;
+                    selectClass((activeLayerIndex() + 1) % cs.n, true);
+                },
+            },
+            {
+                kind:    'toggle',
+                text:    'Carve',
+                title:   'Exclusive paint: carve competing color classes under the brush',
+                visible: () => !!getColorSym(),
+                get:     () => !!mConfig.exclusive,
+                set:     (v) => { mConfig.exclusive = !!v; host.propertiesChanged?.(); },
             },
             { kind: 'separator' },
             {
@@ -282,17 +446,47 @@ export function createFluidSplatTool(host = {}) {
     }
 
     function getContextMenu() {
-        return [
+        const cs = getColorSym();
+        const items = [
             {
                 label:   'Symmetric Splat',
                 checked: !!mConfig.symmetry,
                 action:  () => { mConfig.symmetry = !mConfig.symmetry; host.propertiesChanged?.(); },
             },
-            {
+        ];
+
+        if (cs) {
+            items.push(
+                {
+                    label:   'Auto-Cycle Color Class',
+                    checked: !!mConfig.autoCycleClass,
+                    action:  () => { mConfig.autoCycleClass = !mConfig.autoCycleClass; host.propertiesChanged?.(); },
+                },
+                {
+                    label:   'Exclusive Carve Other Classes',
+                    checked: !!mConfig.exclusive,
+                    action:  () => { mConfig.exclusive = !mConfig.exclusive; host.propertiesChanged?.(); },
+                },
+                { separator: true },
+            );
+            const shown = Math.min(cs.n, 9);
+            for (let i = 0; i < shown; i++) {
+                const idx = i;
+                items.push({
+                    label:   `Paint Class ${idx + 1} (${idx + 1})`,
+                    checked: !mConfig.autoCycleClass && activeLayerIndex() === idx,
+                    action:  () => selectClass(idx, true),
+                });
+            }
+        } else {
+            items.push({
                 label:   'Rainbow Hues',
                 checked: !!mConfig.colorful,
                 action:  () => { mConfig.colorful = !mConfig.colorful; host.propertiesChanged?.(); host.repaint?.(); },
-            },
+            });
+        }
+
+        items.push(
             { separator: true },
             {
                 label:   'Mode: Dye + Velocity',
@@ -313,7 +507,8 @@ export function createFluidSplatTool(host = {}) {
             { label: 'Random Splats (B)', action: runRandomSplats },
             { label: 'Clear Dye',         action: clearDyeAction  },
             { label: 'Clear Velocity',    action: clearVelAction  },
-        ];
+        );
+        return items;
     }
 
     function computeScreenRadius(simPnt, radius, canvasTransform) {
@@ -345,14 +540,12 @@ export function createFluidSplatTool(host = {}) {
         const [cx, cy] = mHoverCanvas;
 
         ctx.save();
-        // Outer dark contrast ring
         ctx.beginPath();
         ctx.arc(cx, cy, rPx, 0, 2 * Math.PI);
         ctx.lineWidth = 2.4 * dpr;
         ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
         ctx.stroke();
 
-        // Inner bright dashed ring
         ctx.beginPath();
         ctx.arc(cx, cy, rPx, 0, 2 * Math.PI);
         ctx.lineWidth = 1.2 * dpr;
@@ -372,15 +565,15 @@ export function createFluidSplatTool(host = {}) {
             }
         }
 
-        // Small color indicator dot at center when painting dye
+        // Center indicator dot: live active color-class swatch when color sym is ON
         if (mConfig.mode !== 'velocity') {
             ctx.beginPath();
-            ctx.arc(cx, cy, 3 * dpr, 0, 2 * Math.PI);
+            ctx.arc(cx, cy, 3.6 * dpr, 0, 2 * Math.PI);
             ctx.fillStyle = resolvePreviewCssColor();
             ctx.fill();
-            ctx.lineWidth = 1 * dpr;
+            ctx.lineWidth = 1.1 * dpr;
             ctx.setLineDash([]);
-            ctx.strokeStyle = 'rgba(0, 0, 0, 0.65)';
+            ctx.strokeStyle = 'rgba(0, 0, 0, 0.75)';
             ctx.stroke();
         }
         ctx.restore();
@@ -393,14 +586,31 @@ export function createFluidSplatTool(host = {}) {
             host.propertiesChanged?.();
             host.repaint?.();
             e.isConsumed = true;
-        } else if (e.code === 'BracketRight' || e.key === ']') {
+            return;
+        }
+        if (e.code === 'BracketRight' || e.key === ']') {
             mConfig.radius = clampRadius(mConfig.radius * RADIUS_STEP);
             host.propertiesChanged?.();
             host.repaint?.();
             e.isConsumed = true;
-        } else if (e.code === 'KeyB' || e.key === 'b' || e.key === 'B') {
+            return;
+        }
+        if (e.code === 'KeyB' || e.key === 'b' || e.key === 'B') {
             runRandomSplats();
             e.isConsumed = true;
+            return;
+        }
+        // Digit keys 1..9 select screen color class 0..8 when subgroup color symmetry is active
+        const cs = getColorSym();
+        if (cs && cs.n >= 2) {
+            const digitMatch = /^Digit([1-9])$/.exec(e.code || '') || /^([1-9])$/.exec(e.key || '');
+            if (digitMatch) {
+                const idx = parseInt(digitMatch[1], 10) - 1;
+                if (idx >= 0 && idx < cs.n) {
+                    selectClass(idx, true);
+                    e.isConsumed = true;
+                }
+            }
         }
     }
 
@@ -431,7 +641,11 @@ export function createFluidSplatTool(host = {}) {
             e.isConsumed = true;
 
             mStrokeCount++;
-            if (mConfig.colorful) {
+            const cs = getColorSym();
+            if (cs && mConfig.autoCycleClass) {
+                mConfig.layerIndex = (activeLayerIndex() + 1) % cs.n;
+                host.propertiesChanged?.();
+            } else if (!cs && mConfig.colorful) {
                 mHue = (mHue + 0.21 + 0.09 * (mStrokeCount % 3)) % 1;
             }
             simCtx.beginBufferEdit?.('fluid splat');
@@ -439,20 +653,21 @@ export function createFluidSplatTool(host = {}) {
             mMoved = false;
             mLastSim = [simPnt[0], simPnt[1]];
 
-            // Immediate dye drop on press so click-only still paints visibly
             if (mConfig.mode !== 'velocity') {
                 simCtx.splat({
                     pointA:     mLastSim,
                     vx:         0,
                     vy:         0,
                     color:      resolvePremultColor(),
+                    alpha:      mConfig.alpha,
                     radius:     mConfig.radius,
                     shape:      mConfig.shape,
                     ringAspect: mConfig.ringAspect,
                     mode:       'dye',
                     symmetry:   mConfig.symmetry,
                     applySym:   true,
-                    layerIndex: mConfig.layerIndex,
+                    layerIndex: activeLayerIndex(),
+                    exclusive:  mConfig.exclusive,
                 });
                 simCtx.markBufferDirty?.();
                 host.repaint?.();
@@ -485,7 +700,7 @@ export function createFluidSplatTool(host = {}) {
                 vy *= s;
             }
 
-            if (mConfig.colorful) {
+            if (!getColorSym() && mConfig.colorful) {
                 mHue = (mHue + dist * 0.22) % 1;
             }
 
@@ -495,13 +710,15 @@ export function createFluidSplatTool(host = {}) {
                 vx,
                 vy,
                 color:      resolvePremultColor(),
+                alpha:      mConfig.alpha,
                 radius:     mConfig.radius,
                 shape:      mConfig.shape,
                 ringAspect: mConfig.ringAspect,
                 mode:       mConfig.mode,
                 symmetry:   mConfig.symmetry,
                 applySym:   true,
-                layerIndex: mConfig.layerIndex,
+                layerIndex: activeLayerIndex(),
+                exclusive:  mConfig.exclusive,
             });
             simCtx.computeCurl?.();
             simCtx.markBufferDirty?.();
@@ -529,7 +746,7 @@ export function createFluidSplatTool(host = {}) {
         key:    'D',
         icon:   ICON_FLUID_SPLAT,
         group:  'pattern',
-        help:   'drag stirs fluid & paints dye symmetrically; [ / ] resizes brush; B random splats; Space+drag pans; P runs/pauses',
+        help:   'drag stirs fluid & paints dye symmetrically; [ / ] resizes brush; 1-9 picks color class; B random splats; Space+drag pans; P runs/pauses',
         cursor: 'crosshair',
         getProperties,
         getContextMenu,
@@ -537,7 +754,9 @@ export function createFluidSplatTool(host = {}) {
         handleEvent,
         renderUI,
         getConfig:       () => ({ ...mConfig }),
-        setLayerIndex:   (idx) => { mConfig.layerIndex = Math.max(0, Math.round(idx || 0)); },
+        setLayerIndex:   (idx) => selectClass(idx, false),
+        setExclusive:    (on) => { mConfig.exclusive = !!on; },
+        setAutoCycle:    (on) => { mConfig.autoCycleClass = !!on; },
         runRandomSplats,
         clearDye:        clearDyeAction,
         clearVelocity:   clearVelAction,

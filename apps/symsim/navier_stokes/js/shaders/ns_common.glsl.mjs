@@ -70,5 +70,24 @@ vec4 nsSample(sampler2D sam, vec2 uv) {
     return texture(sam, uv);
 }
 
+vec4 nsBilerpArray(highp sampler2DArray sam, vec2 uv, int slice) {
+    vec2 size = vec2(textureSize(sam, 0).xy);
+    vec2 st = uv * size - 0.5;
+    ivec2 sz = ivec2(size);
+    ivec2 i0 = clamp(ivec2(floor(st)), ivec2(0), sz - ivec2(1));
+    ivec2 i1 = clamp(i0 + ivec2(1),    ivec2(0), sz - ivec2(1));
+    vec2 fuv = fract(st);
+    vec4 a = texelFetch(sam, ivec3(i0.x, i0.y, slice), 0);
+    vec4 b = texelFetch(sam, ivec3(i1.x, i0.y, slice), 0);
+    vec4 c = texelFetch(sam, ivec3(i0.x, i1.y, slice), 0);
+    vec4 d = texelFetch(sam, ivec3(i1.x, i1.y, slice), 0);
+    return mix(mix(a, b, fuv.x), mix(c, d, fuv.x), fuv.y);
+}
+
+vec4 nsSampleArray(highp sampler2DArray sam, vec2 uv, int slice) {
+    if (uManualFilter) return nsBilerpArray(sam, uv, slice);
+    return texture(sam, vec3(uv, float(slice)));
+}
+
 #endif
 `;

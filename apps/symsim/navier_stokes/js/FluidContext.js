@@ -5,18 +5,14 @@
  * pipeline (passed as the 3rd argument to workers by PipelineManager).
  *
  * Owns:
- *   - dye (aliases PipelineManager's primary RGBA DoubleFBO at gridSize)
- *   - velocity (RG32F/RG16F DoubleFBO at simResolution)
- *   - curl (R32F/R16F FBO at simResolution)
- *   - divergence (R32F/R16F FBO at simResolution)
- *   - pressure (R32F/R16F DoubleFBO at simResolution)
+ *   - dye          (aliases PipelineManager's primary RGBA DoubleFBO at gridSize)
+ *   - dyeLayers    (lazy Phase 6A ping-pong TEXTURE_2D_ARRAY of ceil(N/4) packed
+ *                   4-channel concentration slices when subgroup color symmetry is ON)
+ *   - velocity     (RG32F/RG16F DoubleFBO at simResolution)
+ *   - curl         (R32F/R16F FBO at simResolution)
+ *   - divergence   (R32F/R16F FBO at simResolution)
+ *   - pressure     (R32F/R16F DoubleFBO at simResolution)
  *   - velocityInit (optional RG32F/RG16F scratch FBO for implicit viscosity)
- *
- * Phase 6 color-symmetry seam:
- *   Dye buffers are accessed through getDyeBuffer(), getDyeLayerCount(), and
- *   forEachDyeLayer(fn), and splat() accepts an optional layerIndex (default 0).
- *   In Phase 6 this extends cleanly to N separated per-coset dye layers feeding
- *   PatternData.getDensityLayers().
  */
 
 import {
@@ -27,9 +23,16 @@ import {
     NS_programs,
     nsFragments,
     foldPointWithFrame,
+    foldPointWithFrameAndPerm,
     transformWithFrame,
     pushforwardVector,
     resolveMetricParams,
+    fluidInkModeId,
+    fluidColorLayerAlphas,
+    fluidPlacementOf,
+    fluidPaperRGBA,
+    defaultLayerColors,
+    MAX_COLORS_COUNT,
     saveBufferData,
     loadBufferData,
     fa2str,
@@ -50,6 +53,10 @@ const UV_QUAD_UNI = {
 function parseSimRes(val, fallback = 256) {
     const n = parseInt(val, 10);
     return (Number.isFinite(n) && n >= 16 && n <= 2048) ? n : fallback;
+}
+
+function swapHome(c, placement) {
+    return (c === 0) ? placement : ((c === placement) ? 0 : c);
 }
 
 function disposeFBO(gl, fbo) {
@@ -73,6 +80,7 @@ export function createFluidContext(api = {}, options = {}) {
     let mGLCtx          = null;
     let mDye            = null;
     let mGroup          = null;
+    let mGroupTables    = null;
     let mSimResolution  = parseSimRes(options.simResolution ?? 256, 256);
 
     let mVelocity       = null;
@@ -82,6 +90,12 @@ export function createFluidContext(api = {}, options = {}) {
     let mPressure       = null;
     let mUseHalf        = false;
     let mManualFilter   = false;
+
+    // Phase 6A subgroup color-symmetric separated dye layers
+    let mColorSym       = null; // descriptor pushed by FluidSymmetrizationWorker
+    let mDyeLayers      = null; // ping-pong packed TEXTURE_2D_ARRAY bundle
+    let mActiveClass    = 0;
+    let mOnClassChange  = null;
 
     // DoubleFBO-like read wrapper for the single-sided curl FBO so
     // VisualizationColormap / VisualizationBumpmap / DataPlotPanel can read it directly.
@@ -95,16 +109,114 @@ export function createFluidContext(api = {}, options = {}) {
         const gl  = glCtx.gl;
         const ext = glCtx.ext;
         const noFloatLinear = !!(ext && ext.supportLinearFiltering === false);
-        const hasHalf = !!(gl.RG16F && gl.R16F && gl.HALF_FLOAT);
+        const hasHalf = !!(gl.RG16F && gl.R16F && gl.RGBA16F && gl.HALF_FLOAT);
         mUseHalf = noFloatLinear && hasHalf;
         mManualFilter = noFloatLinear && !hasHalf;
 
-        const rgInt  = mUseHalf ? gl.RG16F : gl.RG32F;
-        const rInt   = mUseHalf ? gl.R16F  : gl.R32F;
-        const type   = mUseHalf ? gl.HALF_FLOAT : gl.FLOAT;
-        const filter = mManualFilter ? gl.NEAREST : gl.LINEAR;
-        return { rgInt, rInt, type, filter };
+        const rgInt   = mUseHalf ? gl.RG16F   : gl.RG32F;
+        const rInt    = mUseHalf ? gl.R16F    : gl.R32F;
+        const rgbaInt = mUseHalf ? gl.RGBA16F : gl.RGBA32F;
+        const type    = mUseHalf ? gl.HALF_FLOAT : gl.FLOAT;
+        const filter  = mManualFilter ? gl.NEAREST : gl.LINEAR;
+        return { rgInt, rInt, rgbaInt, type, filter };
     }
+
+    // ── Packed 4-layer TEXTURE_2D_ARRAY management (Phase 6A) ────────────────
+
+    function disposeDyeLayers(glOverride = null) {
+        const gl = glOverride || mGLCtx?.gl;
+        if (!mDyeLayers) return;
+        if (gl) {
+            try {
+                if (mDyeLayers.readTex && gl.deleteTexture)  gl.deleteTexture(mDyeLayers.readTex);
+                if (mDyeLayers.writeTex && gl.deleteTexture) gl.deleteTexture(mDyeLayers.writeTex);
+                for (const f of (mDyeLayers.readFBOs || []))  if (f?.fbo && gl.deleteFramebuffer) gl.deleteFramebuffer(f.fbo);
+                for (const f of (mDyeLayers.writeFBOs || [])) if (f?.fbo && gl.deleteFramebuffer) gl.deleteFramebuffer(f.fbo);
+            } catch (_) { /* ignore */ }
+        }
+        mDyeLayers = null;
+    }
+
+    function createArraySide(gl, width, height, sliceCount, rgbaInt, type, filter) {
+        gl.activeTexture(gl.TEXTURE0);
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, filter);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, filter);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, rgbaInt, width, height, sliceCount, 0, gl.RGBA, type, null);
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+
+        const fbos = [];
+        for (let s = 0; s < sliceCount; s++) {
+            const fbo = gl.createFramebuffer();
+            gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+            gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, tex, 0, s);
+            fbos.push({ fbo, width, height, slice: s });
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        return { tex, fbos };
+    }
+
+    function ensureDyeLayers() {
+        if (!mGLCtx || !mGLCtx.gl) return null;
+        if (!mColorSym || !mColorSym.active || !(mColorSym.n >= 2)) {
+            disposeDyeLayers();
+            return null;
+        }
+        const dye = getDyeBuffer();
+        const w = dye ? dye.width : 512;
+        const h = dye ? dye.height : 512;
+        const n = Math.min(MAX_COLORS_COUNT, mColorSym.n | 0);
+        const sliceCount = Math.max(1, Math.ceil(n / 4));
+
+        if (mDyeLayers && mDyeLayers.width === w && mDyeLayers.height === h
+            && mDyeLayers.layerCount === n && mDyeLayers.sliceCount === sliceCount) {
+            return mDyeLayers;
+        }
+
+        const gl = mGLCtx.gl;
+        disposeDyeLayers(gl);
+        const { rgbaInt, type, filter } = resolveFloatFormats(mGLCtx);
+        const sideA = createArraySide(gl, w, h, sliceCount, rgbaInt, type, filter);
+        const sideB = createArraySide(gl, w, h, sliceCount, rgbaInt, type, filter);
+
+        mDyeLayers = {
+            readTex:    sideA.tex,
+            writeTex:   sideB.tex,
+            readFBOs:   sideA.fbos,
+            writeFBOs:  sideB.fbos,
+            width:      w,
+            height:     h,
+            layerCount: n,
+            sliceCount,
+            internalFormat: rgbaInt,
+            swap() {
+                const t = this.readTex;   this.readTex   = this.writeTex;  this.writeTex  = t;
+                const f = this.readFBOs;  this.readFBOs  = this.writeFBOs; this.writeFBOs = f;
+            },
+        };
+
+        clearDyeLayers();
+        return mDyeLayers;
+    }
+
+    function clearDyeLayers() {
+        if (!mGLCtx || !mGLCtx.gl || !mDyeLayers) return;
+        const gl = mGLCtx.gl;
+        gl.disable(gl.BLEND);
+        gl.clearColor(0, 0, 0, 0);
+        for (let s = 0; s < mDyeLayers.sliceCount; s++) {
+            gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, mDyeLayers.readFBOs[s].fbo);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, mDyeLayers.writeFBOs[s].fbo);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+        }
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    }
+
+    // ── Simulation buffer allocation ─────────────────────────────────────────
 
     function allocateSimBuffers(size) {
         if (!mGLCtx || !mGLCtx.gl) return;
@@ -160,6 +272,7 @@ export function createFluidContext(api = {}, options = {}) {
 
     function clearDye(rgba = [0, 0, 0, 0]) {
         forEachDyeLayer((buf) => clearDouble(buf, rgba));
+        clearDyeLayers();
     }
 
     function clearVelocity() {
@@ -185,14 +298,20 @@ export function createFluidContext(api = {}, options = {}) {
         mDye = mainBuffer;
         initFragments(nsFragments);
         allocateSimBuffers(mSimResolution);
+        ensureDyeLayers();
     }
 
     function onResize(mainBuffer) {
         mDye = mainBuffer;
+        ensureDyeLayers();
     }
 
     function setGroup(group) {
         mGroup = group;
+    }
+
+    function setGroupTables(tables) {
+        mGroupTables = tables;
     }
 
     function setSimResolution(size) {
@@ -206,19 +325,111 @@ export function createFluidContext(api = {}, options = {}) {
         return true;
     }
 
-    // ── Phase 6 color-symmetry dye-layer seam ────────────────────────────────
+    // ── Phase 6A color-symmetry state & dye-layer accessors ──────────────────
+
+    function setColorSymState(desc) {
+        const prevActive   = !!(mColorSym && mColorSym.active);
+        const prevN        = prevActive ? (mColorSym.n | 0) : 1;
+        const prevCosets   = prevActive ? String(mColorSym.cosets || '') : '';
+        const prevUseOrbit = prevActive ? !!mColorSym.useOrbit : false;
+        mColorSym = (desc && desc.active && (desc.n | 0) >= 2) ? desc : null;
+        const nextActive   = !!mColorSym;
+        const nextN        = nextActive ? (mColorSym.n | 0) : 1;
+        const nextCosets   = nextActive ? String(mColorSym.cosets || '') : '';
+        const nextUseOrbit = nextActive ? !!mColorSym.useOrbit : false;
+
+        ensureDyeLayers();
+        if (isColorSymActive()) {
+            syncPreviewComposite();
+        }
+        api.notifyToolUIChanged?.();
+        return {
+            activeChanged:     prevActive !== nextActive,
+            layerCountChanged: prevN !== nextN,
+            cosetsChanged:     (prevCosets !== nextCosets) || (prevUseOrbit !== nextUseOrbit),
+        };
+    }
+
+    function isColorSymActive() {
+        return !!(mColorSym && mColorSym.active && mDyeLayers && mDyeLayers.layerCount >= 2);
+    }
 
     function getDyeBuffer() {
         return mDye || (api.getBuffer ? api.getBuffer() : null);
     }
 
     function getDyeLayerCount() {
-        return 1;
+        return isColorSymActive() ? mDyeLayers.layerCount : 1;
     }
 
     function forEachDyeLayer(fn) {
         const dye = getDyeBuffer();
         if (dye && typeof fn === 'function') fn(dye, 0);
+    }
+
+    function forEachDyeSlice(fn) {
+        if (!mDyeLayers || typeof fn !== 'function') return;
+        for (let s = 0; s < mDyeLayers.sliceCount; s++) {
+            fn(mDyeLayers.readTex, mDyeLayers.writeFBOs[s], s);
+        }
+    }
+
+    /**
+     * Composite packed color-symmetry layers into the primary RGBA `mDye` buffer
+     * (identity permutation) so Bumpmap, Colormap ('dye'), and Slice Plot stay live.
+     */
+    function syncPreviewComposite() {
+        if (!mGLCtx || !mGLCtx.gl || !isColorSymActive()) return;
+        const dye = getDyeBuffer();
+        if (!dye) return;
+        const gl = mGLCtx.gl;
+        const prog = NS_programs.getProgram(gl, 'nsPreviewComposite');
+        const cs = mColorSym;
+        const n = mDyeLayers.layerCount;
+        const colorsFlat = new Float32Array(3 * MAX_COLORS_COUNT);
+        const def = defaultLayerColors(Math.max(1, n));
+        for (let c = 0; c < n; c++) {
+            const col = (Array.isArray(cs.colors) && cs.colors[c]) || def[c];
+            colorsFlat[3 * c]     = +col[0] || 0;
+            colorsFlat[3 * c + 1] = +col[1] || 0;
+            colorsFlat[3 * c + 2] = +col[2] || 0;
+        }
+        gl.disable(gl.BLEND);
+        gl.viewport(0, 0, dye.width, dye.height);
+        prog.bind();
+        prog.setUniforms(UV_QUAD_UNI);
+        prog.setUniforms({
+            uDyeLayers:   mDyeLayers.readTex,
+            uLayerCount:  n,
+            uSliceCount:  mDyeLayers.sliceCount,
+            uPlacement:   fluidPlacementOf(cs),
+            uInkMode:     fluidInkModeId(cs.inks),
+            uPaperColor:  new Float32Array(fluidPaperRGBA(cs.paper)),
+            uLayerColors: colorsFlat,
+            uLayerAlpha:  fluidColorLayerAlphas(cs),
+        });
+        prog.blit(dye.write);
+        dye.swap();
+    }
+
+    /** Descriptor passed through PatternData to VisualizationImage -> FluidColorLayers. */
+    function getFluidColorLayers() {
+        if (!isColorSymActive()) return null;
+        const cs = mColorSym;
+        return {
+            texture:        mDyeLayers.readTex,
+            n:              mDyeLayers.layerCount,
+            sliceCount:     mDyeLayers.sliceCount,
+            generatorPerms: cs.generatorPerms,
+            sidePerms:      cs.sidePerms,
+            useOrbit:       !!cs.useOrbit,
+            placement:      fluidPlacementOf(cs),
+            inks:           cs.inks || 'light',
+            colors:         cs.colors,
+            alphas:         cs.alphas,
+            mask:           cs.mask || '',
+            paper:          cs.paper,
+        };
     }
 
     // ── Multi-component PatternData & component tree ─────────────────────────
@@ -229,7 +440,10 @@ export function createFluidContext(api = {}, options = {}) {
         if (mVelocity) components.push({ name: 'velocity',  buffer: mVelocity });
         if (mCurl)     components.push({ name: 'vorticity', buffer: mCurlView });
         if (mPressure) components.push({ name: 'pressure',  buffer: mPressure });
-        return makeMultiComponentPatternData({ components });
+        return makeMultiComponentPatternData({
+            components,
+            getFluidColorLayers,
+        });
     }
 
     function getComponentTree() {
@@ -242,6 +456,9 @@ export function createFluidContext(api = {}, options = {}) {
     }
 
     function getStatusSuffix() {
+        if (isColorSymActive()) {
+            return `vel ${mSimResolution}\u00B2 \u00B7 ${mDyeLayers.layerCount} colors`;
+        }
         return `vel ${mSimResolution}\u00B2`;
     }
 
@@ -269,32 +486,67 @@ export function createFluidContext(api = {}, options = {}) {
         targetDbl.swap();
     }
 
+    function blitLayerSplat(pA, pB, layerIdx, alpha, radius, shapeId, ringAspect, exclusive) {
+        if (!mGLCtx || !mGLCtx.gl || !mDyeLayers) return;
+        const gl = mGLCtx.gl;
+        const prog = NS_programs.getProgram(gl, 'nsSplatLayer');
+        const n = mDyeLayers.layerCount;
+        const safeIdx = ((layerIdx | 0) % n + n) % n;
+        const targetSlice = Math.floor(safeIdx / 4);
+        const targetCh = safeIdx - targetSlice * 4;
+        const mask = [
+            targetCh === 0 ? 1 : 0,
+            targetCh === 1 ? 1 : 0,
+            targetCh === 2 ? 1 : 0,
+            targetCh === 3 ? 1 : 0,
+        ];
+
+        gl.disable(gl.BLEND);
+        gl.viewport(0, 0, mDyeLayers.width, mDyeLayers.height);
+        prog.bind();
+        prog.setUniforms(UV_QUAD_UNI);
+        prog.setUniforms({
+            uDyeLayers:  mDyeLayers.readTex,
+            uPointA:     pA,
+            uPointB:     pB,
+            uRadius:     radius,
+            uRingAspect: ringAspect,
+            uShape:      shapeId,
+        });
+
+        // Update ALL slices before swapping so non-target slices never go stale
+        for (let s = 0; s < mDyeLayers.sliceCount; s++) {
+            const isTarget = (s === targetSlice);
+            prog.setUniforms({
+                uSliceIndex:  s,
+                uChannelMask: isTarget ? mask : [0, 0, 0, 0],
+                uAlpha:       (isTarget || exclusive) ? alpha : 0.0,
+                uExclusive:   !!exclusive,
+            });
+            prog.blit(mDyeLayers.writeFBOs[s]);
+        }
+        mDyeLayers.swap();
+    }
+
     /**
-     * Stamp a directional velocity and/or RGBA dye splat (point or capsule) into
-     * the fluid buffers with optional exact orbifold tangent-frame folding and
-     * seamless crown stamping across fundamental-domain boundaries.
+     * Stamp a directional velocity and/or dye splat (point or capsule) into the
+     * fluid buffers with exact orbifold tangent-frame folding and seamless crown
+     * stamping across fundamental-domain boundaries.
      *
-     * @param {object} opt
-     * @param {number[]} opt.pointA       [x, y] in simulation coords [-1, 1]^2
-     * @param {number[]} [opt.pointB]     [x, y] capsule end (defaults to pointA)
-     * @param {number}   [opt.vx=0]       velocity impulse X (world units/sec)
-     * @param {number}   [opt.vy=0]       velocity impulse Y (world units/sec)
-     * @param {number[]} [opt.color]      premultiplied [r*a, g*a, b*a, a]
-     * @param {number}   [opt.radius=0.06] world-unit splat radius
-     * @param {string}   [opt.shape='gauss'] 'gauss' | 'disk' | 'ring'
-     * @param {number}   [opt.ringAspect=0.5]
-     * @param {string}   [opt.mode='both'] 'both' | 'velocity' | 'dye'
-     * @param {string}   [opt.dyeBlend='over'] 'over' | 'add'
-     * @param {boolean}  [opt.symmetry=true]
-     * @param {boolean}  [opt.applySym=true] run applySymmetry() immediately after
-     * @param {number}   [opt.layerIndex=0] Phase 6 color-class layer seam
+     * In Phase 6A subgroup color-symmetry mode (`isColorSymActive()`):
+     *   - `opt.layerIndex` chooses the SCREEN color class painted under the cursor.
+     *   - Folding `pointA` yields `(pA0, Q, perm, invPerm)`; we inject into home
+     *     layer `invPerm[swapHome(layerIndex, placement)]` inside F and into exact
+     *     permuted layers `sidePerms[g][homeLayer]` across immediate crown walls!
+     *   - `opt.exclusive` carves competing color classes under the stroke.
      */
     function splat(opt = {}) {
         if (!mGLCtx || !mGLCtx.gl) return;
+        const colorActive = isColorSymActive();
         const dyeBuf = getDyeBuffer();
         const mode = opt.mode || 'both';
         const doVel = (mode === 'both' || mode === 'velocity') && !!mVelocity;
-        const doDye = (mode === 'both' || mode === 'dye') && !!dyeBuf;
+        const doDye = (mode === 'both' || mode === 'dye') && (colorActive ? !!mDyeLayers : !!dyeBuf);
         if (!doVel && !doDye) return;
 
         const pA = opt.pointA || [0, 0];
@@ -302,52 +554,101 @@ export function createFluidContext(api = {}, options = {}) {
         const vx = opt.vx ?? 0;
         const vy = opt.vy ?? 0;
         const color = opt.color || [0.6, 0.2, 0.8, 0.8];
+        const alpha = Number.isFinite(opt.alpha) ? opt.alpha : (color[3] ?? 0.85);
         const radius = Math.max(0.002, opt.radius ?? 0.06);
         const shapeId = SPLAT_SHAPE_ID[opt.shape] ?? 0;
         const ringAspect = opt.ringAspect ?? 0.5;
         const dyeBlendMode = (opt.dyeBlend === 'add') ? 2 : 1;
+        const exclusive = !!opt.exclusive;
         const useSym = opt.symmetry !== false && !!mGroup;
         const wantApplySym = opt.applySym !== false;
-        const _layerIndex = opt.layerIndex ?? 0; // Phase 6 seam
 
-        // Build list of stamps: primary in FD (+ crown neighbors near FD boundary)
         const stamps = [];
-        if (useSym) {
-            const folded = foldPointWithFrame(mGroup, pA, 80);
-            const pA0 = folded.pnt;
-            const pB0 = (pB === pA) ? pA0 : transformWithFrame(folded.transform, pB).pnt;
-            const v0  = pushforwardVector(folded.Q, [vx, vy]);
-            stamps.push({ pA: pA0, pB: pB0, v: v0 });
+        if (colorActive) {
+            const cs = mColorSym;
+            const n = mDyeLayers.layerCount;
+            const placement = fluidPlacementOf(cs);
+            const screenClass = ((opt.layerIndex ?? 0) % n + n) % n;
+            const unswappedScreen = swapHome(screenClass, placement);
+            const sidePerms = cs.sidePerms || [];
 
-            // Stamp immediate neighbor crown images that fall near [-1, 1]^2 so
-            // splats near a wall or corner blend seamlessly across FD seams.
-            const directTrs = (typeof mGroup.getTransforms === 'function') ? mGroup.getTransforms() : [];
-            const bound = 1.0 + 2.5 * radius;
-            for (let i = 0; i < directTrs.length; i++) {
-                const tr = directTrs[i];
-                const nbA = transformWithFrame(tr, pA0);
-                const maxCoord = Math.max(Math.abs(nbA.pnt[0]), Math.abs(nbA.pnt[1]));
-                if (maxCoord > bound) continue;
-                const nbB = (pB === pA) ? nbA.pnt : transformWithFrame(tr, pB0).pnt;
-                const nbV = pushforwardVector(nbA.Q, v0);
-                stamps.push({ pA: nbA.pnt, pB: nbB, v: nbV });
+            if (useSym) {
+                const folded = foldPointWithFrameAndPerm(mGroup, pA, sidePerms, !!cs.useOrbit, 80);
+                const pA0 = folded.pnt;
+                const pB0 = (pB === pA) ? pA0 : transformWithFrame(folded.refs, pB).pnt;
+                const v0  = pushforwardVector(folded.Q, [vx, vy]);
+                const homeLayer = (folded.invPerm && folded.invPerm.length === n)
+                    ? folded.invPerm[unswappedScreen]
+                    : unswappedScreen;
+                stamps.push({ pA: pA0, pB: pB0, v: v0, layer: homeLayer });
+
+                // Immediate crown neighbors across each side g of F with exact permuted class
+                const directTrs = (typeof mGroup.getTransforms === 'function') ? mGroup.getTransforms() : [];
+                const bound = 1.0 + 2.5 * radius;
+                for (let g = 0; g < directTrs.length; g++) {
+                    const tr = directTrs[g];
+                    const nbA = transformWithFrame(tr, pA0);
+                    if (Math.max(Math.abs(nbA.pnt[0]), Math.abs(nbA.pnt[1])) > bound) continue;
+                    const nbB = (pB === pA) ? nbA.pnt : transformWithFrame(tr, pB0).pnt;
+                    const nbV = pushforwardVector(nbA.Q, v0);
+                    // Compute exact fold permutation at neighbor point so paired non-involutive
+                    // walls (translations / 3-fold / 4-fold / 6-fold rotations) match nsSymDyeLayers!
+                    const nbFold = foldPointWithFrameAndPerm(mGroup, nbA.pnt, sidePerms, !!cs.useOrbit, 20);
+                    const nbLayer = (nbFold.perm && nbFold.perm.length === n)
+                        ? nbFold.perm[homeLayer]
+                        : ((sidePerms[g] && sidePerms[g].length === n) ? sidePerms[g][homeLayer] : homeLayer);
+                    stamps.push({ pA: nbA.pnt, pB: nbB, v: nbV, layer: nbLayer });
+                }
+            } else {
+                stamps.push({ pA, pB, v: [vx, vy], layer: unswappedScreen });
+            }
+
+            for (let i = 0; i < stamps.length; i++) {
+                const st = stamps[i];
+                if (doVel) {
+                    blitSplat(mVelocity, st.pA, st.pB, [st.v[0], st.v[1], 0, 0], radius, shapeId, ringAspect, 0);
+                }
+                if (doDye) {
+                    blitLayerSplat(st.pA, st.pB, st.layer, alpha, radius, shapeId, ringAspect, exclusive);
+                }
             }
         } else {
-            stamps.push({ pA, pB, v: [vx, vy] });
-        }
+            if (useSym) {
+                const folded = foldPointWithFrame(mGroup, pA, 80);
+                const pA0 = folded.pnt;
+                const pB0 = (pB === pA) ? pA0 : transformWithFrame(folded.transform, pB).pnt;
+                const v0  = pushforwardVector(folded.Q, [vx, vy]);
+                stamps.push({ pA: pA0, pB: pB0, v: v0 });
 
-        for (let i = 0; i < stamps.length; i++) {
-            const st = stamps[i];
-            if (doVel) {
-                blitSplat(mVelocity, st.pA, st.pB, [st.v[0], st.v[1], 0, 0], radius, shapeId, ringAspect, 0);
+                const directTrs = (typeof mGroup.getTransforms === 'function') ? mGroup.getTransforms() : [];
+                const bound = 1.0 + 2.5 * radius;
+                for (let i = 0; i < directTrs.length; i++) {
+                    const tr = directTrs[i];
+                    const nbA = transformWithFrame(tr, pA0);
+                    if (Math.max(Math.abs(nbA.pnt[0]), Math.abs(nbA.pnt[1])) > bound) continue;
+                    const nbB = (pB === pA) ? nbA.pnt : transformWithFrame(tr, pB0).pnt;
+                    const nbV = pushforwardVector(nbA.Q, v0);
+                    stamps.push({ pA: nbA.pnt, pB: nbB, v: nbV });
+                }
+            } else {
+                stamps.push({ pA, pB, v: [vx, vy] });
             }
-            if (doDye) {
-                blitSplat(dyeBuf, st.pA, st.pB, color, radius, shapeId, ringAspect, dyeBlendMode);
+
+            for (let i = 0; i < stamps.length; i++) {
+                const st = stamps[i];
+                if (doVel) {
+                    blitSplat(mVelocity, st.pA, st.pB, [st.v[0], st.v[1], 0, 0], radius, shapeId, ringAspect, 0);
+                }
+                if (doDye) {
+                    blitSplat(dyeBuf, st.pA, st.pB, color, radius, shapeId, ringAspect, dyeBlendMode);
+                }
             }
         }
 
         if (useSym && wantApplySym && api.applySymmetry) {
             api.applySymmetry(mode === 'velocity' ? 'velocity' : (mode === 'dye' ? 'dye' : 'all'));
+        } else if (colorActive && doDye) {
+            syncPreviewComposite();
         }
     }
 
@@ -360,6 +661,7 @@ export function createFluidContext(api = {}, options = {}) {
         const rgba = new Float32Array(4 * w * h);
         gl.bindFramebuffer(gl.FRAMEBUFFER, dbl.read.fbo);
         gl.readPixels(0, 0, w, h, gl.RGBA, gl.FLOAT, rgba);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         const rg = new Float32Array(2 * w * h);
         for (let i = 0, j = 0; i < rg.length; i += 2, j += 4) {
             rg[i]     = rgba[j];
@@ -385,23 +687,69 @@ export function createFluidContext(api = {}, options = {}) {
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     }
 
+    function readDyeLayers() {
+        if (!mGLCtx || !mGLCtx.gl || !isColorSymActive()) return null;
+        const gl = mGLCtx.gl;
+        const { width: w, height: h, layerCount, sliceCount, readFBOs } = mDyeLayers;
+        const sliceLen = 4 * w * h;
+        const data = new Float32Array(sliceLen * sliceCount);
+        const tmp = new Float32Array(sliceLen);
+        for (let s = 0; s < sliceCount; s++) {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, readFBOs[s].fbo);
+            gl.readPixels(0, 0, w, h, gl.RGBA, gl.FLOAT, tmp);
+            data.set(tmp, s * sliceLen);
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        return { width: w, height: h, layerCount, sliceCount, data };
+    }
+
+    function writeDyeLayers(snap) {
+        if (!mGLCtx || !mGLCtx.gl || !snap || !snap.data || !mDyeLayers) return;
+        const gl = mGLCtx.gl;
+        const w = snap.width, h = snap.height;
+        const sCount = Math.min(snap.sliceCount || 1, mDyeLayers.sliceCount);
+        if (w !== mDyeLayers.width || h !== mDyeLayers.height) return;
+        const sliceLen = 4 * w * h;
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        for (const tex of [mDyeLayers.readTex, mDyeLayers.writeTex]) {
+            gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+            for (let s = 0; s < sCount; s++) {
+                const sub = snap.data.subarray(s * sliceLen, (s + 1) * sliceLen);
+                gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, s, w, h, 1, gl.RGBA, gl.FLOAT, sub);
+            }
+        }
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+        syncPreviewComposite();
+    }
+
     function captureAuxSnapshot() {
         const vel = readRG(mVelocity);
-        return vel ? { velocity: vel } : null;
+        const dyeLayers = isColorSymActive() ? readDyeLayers() : null;
+        if (!vel && !dyeLayers) return null;
+        return {
+            ...(vel ? { velocity: vel } : {}),
+            ...(dyeLayers ? { dyeLayers } : {}),
+        };
     }
 
     function restoreAuxSnapshot(snap) {
-        if (!snap || !snap.velocity || !snap.velocity.data) return;
-        const v = snap.velocity;
-        writeRG(mVelocity, v.data, v.width, v.height);
-        clearPressure();
+        if (!snap) return;
+        if (snap.velocity && snap.velocity.data) {
+            const v = snap.velocity;
+            writeRG(mVelocity, v.data, v.width, v.height);
+            clearPressure();
+        }
+        if (snap.dyeLayers && snap.dyeLayers.data && isColorSymActive()) {
+            writeDyeLayers(snap.dyeLayers);
+        }
     }
 
     function getAuxBufferData() {
+        const out = {};
         const vel = readRG(mVelocity);
-        if (!vel) return null;
-        return {
-            velocity: saveBufferData({
+        if (vel) {
+            out.velocity = saveBufferData({
                 name:          'FluidContext.velocity',
                 width:         vel.width,
                 height:        vel.height,
@@ -409,19 +757,64 @@ export function createFluidContext(api = {}, options = {}) {
                 useBinary:     true,
                 readData:      () => vel.data,
                 getLegacyData: () => fa2str(vel.data),
-            }),
-        };
+            });
+        }
+        if (isColorSymActive()) {
+            const dl = readDyeLayers();
+            if (dl) {
+                out.dyeLayers = {
+                    layerCount: dl.layerCount,
+                    sliceCount: dl.sliceCount,
+                    width:      dl.width,
+                    height:     dl.height,
+                    packed: saveBufferData({
+                        name:          'FluidContext.dyeLayers',
+                        width:         dl.width,
+                        height:        dl.height * dl.sliceCount,
+                        components:    4,
+                        useBinary:     true,
+                        readData:      () => dl.data,
+                        getLegacyData: () => fa2str(dl.data),
+                    }),
+                };
+            }
+        }
+        return Object.keys(out).length ? out : null;
     }
 
     function setAuxBufferData(data) {
-        if (!data || !data.velocity || !mVelocity) return;
-        loadBufferData(data.velocity, {
-            name:        'FluidContext.velocity',
-            writeData:   (fa, w, h) => writeRG(mVelocity, fa, w, h),
-            writeLegacy: (d) => writeRG(mVelocity, str2fa(d.buffer), d.width, d.height),
-        });
-        clearPressure();
+        if (!data) return;
+        if (data.velocity && mVelocity) {
+            loadBufferData(data.velocity, {
+                name:        'FluidContext.velocity',
+                writeData:   (fa, w, h) => writeRG(mVelocity, fa, w, h),
+                writeLegacy: (d) => writeRG(mVelocity, str2fa(d.buffer), d.width, d.height),
+            });
+            clearPressure();
+        }
+        if (data.dyeLayers && data.dyeLayers.packed && isColorSymActive()) {
+            const dl = data.dyeLayers;
+            loadBufferData(dl.packed, {
+                name: 'FluidContext.dyeLayers',
+                writeData: (fa) => writeDyeLayers({
+                    width:      dl.width,
+                    height:     dl.height,
+                    layerCount: dl.layerCount,
+                    sliceCount: dl.sliceCount,
+                    data:       fa,
+                }),
+                writeLegacy: (d) => writeDyeLayers({
+                    width:      dl.width,
+                    height:     dl.height,
+                    layerCount: dl.layerCount,
+                    sliceCount: dl.sliceCount,
+                    data:       str2fa(d.buffer),
+                }),
+            });
+        }
     }
+
+    // ── Sampling & diagnostic helpers ────────────────────────────────────────
 
     function hasActiveSymmetrization() {
         if (!mGroup) return false;
@@ -447,6 +840,52 @@ export function createFluidContext(api = {}, options = {}) {
         return [out[0], out[1]];
     }
 
+    /**
+     * Sample all N separated dye concentrations at simulation point `simPnt`,
+     * returned ordered by SCREEN color class 0..N-1 (accounting for fold perm
+     * and placement swap).
+     */
+    function sampleDyeLayersAt(simPnt) {
+        if (!mGLCtx || !mGLCtx.gl || !isColorSymActive() || !simPnt) return null;
+        const gl = mGLCtx.gl;
+        const cs = mColorSym;
+        const n = mDyeLayers.layerCount;
+        const placement = fluidPlacementOf(cs);
+
+        let samplePnt = simPnt;
+        let perm = null;
+        if (mGroup && cs.sidePerms) {
+            const folded = foldPointWithFrameAndPerm(mGroup, simPnt, cs.sidePerms, !!cs.useOrbit, 80);
+            samplePnt = folded.pnt;
+            perm = folded.perm;
+        }
+
+        const w = mDyeLayers.width, h = mDyeLayers.height;
+        const px = Math.max(0, Math.min(w - 1, Math.floor((0.5 * samplePnt[0] + 0.5) * w)));
+        const py = Math.max(0, Math.min(h - 1, Math.floor((0.5 * samplePnt[1] + 0.5) * h)));
+
+        const rawByHome = new Float32Array(n);
+        const tmp = new Float32Array(4);
+        for (let s = 0; s < mDyeLayers.sliceCount; s++) {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, mDyeLayers.readFBOs[s].fbo);
+            gl.readPixels(px, py, 1, 1, gl.RGBA, gl.FLOAT, tmp);
+            for (let ch = 0; ch < 4; ch++) {
+                const j = s * 4 + ch;
+                if (j < n) rawByHome[j] = tmp[ch];
+            }
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+        // Map home layer j -> screen color c = swapHome(perm[j], placement)
+        const byScreen = new Array(n).fill(0);
+        for (let j = 0; j < n; j++) {
+            const pj = (perm && perm.length === n) ? perm[j] : j;
+            const c = swapHome(pj, placement);
+            byScreen[c] = rawByHome[j];
+        }
+        return byScreen;
+    }
+
     function computeCurl(metricParams = null) {
         if (!mGLCtx || !mGLCtx.gl || !mVelocity || !mCurl) return;
         const gl = mGLCtx.gl;
@@ -470,6 +909,7 @@ export function createFluidContext(api = {}, options = {}) {
     function dispose(gl) {
         const g = gl || mGLCtx?.gl;
         if (!g) return;
+        disposeDyeLayers(g);
         disposeDoubleFBO(g, mVelocity);
         disposeFBO(g, mVelocityInit);
         disposeFBO(g, mCurl);
@@ -483,6 +923,7 @@ export function createFluidContext(api = {}, options = {}) {
         init,
         onResize,
         setGroup,
+        setGroupTables,
         getPatternData,
         getComponentTree,
         getStatusSuffix,
@@ -492,15 +933,32 @@ export function createFluidContext(api = {}, options = {}) {
         setAuxBufferData,
         dispose,
 
-        // Buffer & resolution accessors
+        // Buffer, resolution & Phase 6A color-layer accessors
         getGLCtx:           () => mGLCtx,
         getGroup:           () => mGroup,
+        getGroupTables:     () => mGroupTables,
         getSimResolution:   () => mSimResolution,
         setSimResolution,
         usesManualFilter:   () => mManualFilter,
+        setColorSymState,
+        getColorSymState:     () => mColorSym,
+        isColorSymActive,
+        getActivePaintClass:  () => mActiveClass,
+        setActivePaintClass:  (cls) => {
+            const n = getDyeLayerCount();
+            const next = Math.max(0, Math.min(Math.max(0, n - 1), Math.round(cls || 0)));
+            mActiveClass = next;
+            if (typeof mOnClassChange === 'function') mOnClassChange(next);
+            api.notifyToolUIChanged?.();
+        },
+        setOnPaintClassChange: (fn) => { mOnClassChange = fn || null; },
+        getFluidColorLayers,
         getDyeBuffer,
+        getDyeLayersBuffer: () => mDyeLayers,
         getDyeLayerCount,
         forEachDyeLayer,
+        forEachDyeSlice,
+        syncPreviewComposite,
         getVelocityBuffer:  () => mVelocity,
         getCurlBuffer:      () => mCurl,
         getDivergenceBuffer: () => mDivergence,
@@ -514,11 +972,14 @@ export function createFluidContext(api = {}, options = {}) {
         clearAll,
         splat,
         sampleVelocityAt,
+        sampleDyeLayersAt,
         computeCurl,
         hasActiveSymmetrization,
-        applySymmetry:      (which, opt) => api.applySymmetry?.(which, opt),
-        notifyImageChanged: () => api.notifyImageChanged?.(),
-        beginBufferEdit:    (label) => api.beginBufferEdit?.(label),
+        applySymmetry:       (which, opt) => api.applySymmetry?.(which, opt),
+        requestReinit:       () => api.requestReinit?.(),
+        notifyImageChanged:  () => api.notifyImageChanged?.(),
+        notifyToolUIChanged: () => api.notifyToolUIChanged?.(),
+        beginBufferEdit:     (label) => api.beginBufferEdit?.(label),
         markBufferDirty:    () => api.markBufferDirty?.(),
         endBufferEdit:      () => api.endBufferEdit?.(),
     };

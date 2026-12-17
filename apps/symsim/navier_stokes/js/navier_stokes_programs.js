@@ -1,7 +1,8 @@
 /**
  * navier_stokes_programs.js
  *
- * GPU shader program registry for the orbifold Navier-Stokes fluid simulation.
+ * GPU shader program registry for the orbifold Navier-Stokes fluid simulation
+ * (including Phase 6A subgroup color-symmetric separated dye layer shaders).
  *
  * Exports:
  *   NS_programs  — programBuilder result; call NS_programs.getProgram(gl, name)
@@ -21,6 +22,7 @@ const fragSimplexNoise     = { obj: SF,  id: 'simplexNoise' };
 const fragIsplane          = { obj: SF,  id: 'isplane' };
 const fragInversiveSampler = { obj: SF,  id: 'inversiveSampler' };
 const fragInversiveFrame   = { obj: SF,  id: 'inversiveFrame' };
+const fragPermutations24   = { obj: SF,  id: 'permutations24' };
 
 const fragNsCommon           = { obj: NSF, id: 'nsCommon' };
 const fragNsCurl             = { obj: NSF, id: 'nsCurl' };
@@ -35,6 +37,11 @@ const fragNsSplat            = { obj: NSF, id: 'nsSplat' };
 const fragNsSymVelocity      = { obj: NSF, id: 'nsSymVelocity' };
 const fragNsSymScalar        = { obj: NSF, id: 'nsSymScalar' };
 const fragNsInitNoise        = { obj: NSF, id: 'nsInitNoise' };
+const fragNsAdvectLayers     = { obj: NSF, id: 'nsAdvectLayers' };
+const fragNsSplatLayer       = { obj: NSF, id: 'nsSplatLayer' };
+const fragNsSymDyeLayers     = { obj: NSF, id: 'nsSymDyeLayers' };
+const fragNsInitNoiseLayers  = { obj: NSF, id: 'nsInitNoiseLayers' };
+const fragNsPreviewComposite = { obj: NSF, id: 'nsPreviewComposite' };
 
 // ── All fragments — passed to initFragments() before first use ────────────────
 
@@ -44,6 +51,7 @@ export const nsFragments = [
     fragIsplane,
     fragInversiveSampler,
     fragInversiveFrame,
+    fragPermutations24,
     fragNsCommon,
     fragNsCurl,
     fragNsVorticity,
@@ -57,6 +65,11 @@ export const nsFragments = [
     fragNsSymVelocity,
     fragNsSymScalar,
     fragNsInitNoise,
+    fragNsAdvectLayers,
+    fragNsSplatLayer,
+    fragNsSymDyeLayers,
+    fragNsInitNoiseLayers,
+    fragNsPreviewComposite,
 ];
 
 // ── Shared vertex stage ───────────────────────────────────────────────────────
@@ -126,6 +139,33 @@ const nsPrograms = {
         name: 'NSInitNoise',
         vs:   baseVertexShader,
         fs:   { frags: [fragSimplexNoise, fragNsInitNoise] },
+    },
+    // Phase 6A: Subgroup color-symmetric separated dye layer shaders
+    nsAdvectLayers: {
+        name: 'NSAdvectLayers',
+        vs:   baseVertexShader,
+        fs:   { frags: [fragNsCommon, fragNsAdvectLayers] },
+    },
+    nsSplatLayer: {
+        name: 'NSSplatLayer',
+        vs:   baseVertexShader,
+        fs:   { frags: [fragNsSplatLayer] },
+    },
+    nsSymDyeLayers: {
+        name:    'NSSymDyeLayers',
+        defines: '#define USE_GLOBAL_UPERM 1\n#define NO_PLAIN_FOLD 1\n#define FF_MODE_GROUP 1\n',
+        vs:      baseVertexShader,
+        fs:      { frags: [fragIsplane, fragInversiveSampler, fragPermutations24, fragNsCommon, fragNsSymDyeLayers] },
+    },
+    nsInitNoiseLayers: {
+        name: 'NSInitNoiseLayers',
+        vs:   baseVertexShader,
+        fs:   { frags: [fragSimplexNoise, fragNsInitNoiseLayers] },
+    },
+    nsPreviewComposite: {
+        name: 'NSPreviewComposite',
+        vs:   baseVertexShader,
+        fs:   { frags: [fragNsPreviewComposite] },
     },
 };
 

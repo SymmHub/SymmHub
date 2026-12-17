@@ -111,11 +111,18 @@ function FluidInitializer(options = {}) {
 
     function getRequiredPrograms(ctx = {}) {
         if (!mConfig.enabled) return [];
+        const colorOn = !!(mSimCtx && typeof mSimCtx.isColorSymActive === 'function' && mSimCtx.isColorSymActive());
         const specs = [
             { builder: NS_programs, name: 'nsSplat', label: 'Fluid Splat', weight: 1, expectedMs: 60 },
         ];
+        if (colorOn) {
+            specs.push({ builder: NS_programs, name: 'nsSplatLayer', label: 'Fluid Layer Splat', weight: 1, expectedMs: 60 });
+        }
         if (ctx.needsInit && mConfig.initType === INIT_CURL_NOISE) {
             specs.push({ builder: NS_programs, name: 'nsInitNoise', label: 'Fluid Curl Noise', weight: 1, expectedMs: 90 });
+            if (colorOn) {
+                specs.push({ builder: NS_programs, name: 'nsInitNoiseLayers', label: 'Fluid Layer Noise', weight: 1, expectedMs: 90 });
+            }
         }
         return specs;
     }
@@ -126,6 +133,7 @@ function FluidInitializer(options = {}) {
         const c = mConfig;
         const rng = makeRng(seedValue);
         const count = Math.max(1, Math.round(countOverride ?? c.splatCount));
+        const layerCount = (typeof ctx.getDyeLayerCount === 'function') ? Math.max(1, ctx.getDyeLayerCount()) : 1;
         const baseHue = rng();
         const golden = 0.61803398875;
 
@@ -150,12 +158,14 @@ function FluidInitializer(options = {}) {
                 vx,
                 vy,
                 color,
+                alpha:      c.splatAlpha,
                 radius:     rad,
                 shape:      c.splatShape,
                 ringAspect: c.ringAspect,
                 mode:       'both',
                 symmetry:   true,
                 applySym:   false,
+                layerIndex: i % layerCount,
             });
         }
     }
@@ -164,6 +174,7 @@ function FluidInitializer(options = {}) {
         const c = mConfig;
         const rng = makeRng(seedValue);
         const pairCount = Math.max(1, Math.round(c.splatCount / 2));
+        const layerCount = (typeof ctx.getDyeLayerCount === 'function') ? Math.max(1, ctx.getDyeLayerCount()) : 1;
         const baseHue = rng();
         const golden = 0.61803398875;
         const sep = Math.max(0.03, c.splatRadius * 1.25);
@@ -189,24 +200,28 @@ function FluidInitializer(options = {}) {
                 vx:         dx * speed,
                 vy:         dy * speed,
                 color:      makePremultHueColor(hueA, c.splatAlpha),
+                alpha:      c.splatAlpha,
                 radius:     c.splatRadius,
                 shape:      c.splatShape,
                 ringAspect: c.ringAspect,
                 mode:       'both',
                 symmetry:   true,
                 applySym:   false,
+                layerIndex: (2 * i) % layerCount,
             });
             ctx.splat({
                 pointA:     [cx - nx * sep, cy - ny * sep],
                 vx:         -dx * speed,
                 vy:         -dy * speed,
                 color:      makePremultHueColor(hueB, c.splatAlpha),
+                alpha:      c.splatAlpha,
                 radius:     c.splatRadius,
                 shape:      c.splatShape,
                 ringAspect: c.ringAspect,
                 mode:       'both',
                 symmetry:   true,
                 applySym:   false,
+                layerIndex: (2 * i + 1) % layerCount,
             });
         }
     }
@@ -249,7 +264,24 @@ function FluidInitializer(options = {}) {
             dyeBuf.swap();
         };
 
-        if (typeof ctx.forEachDyeLayer === 'function') {
+        if (typeof ctx.isColorSymActive === 'function' && ctx.isColorSymActive()) {
+            const dyeLayers = ctx.getDyeLayersBuffer();
+            const progLayers = NS_programs.getProgram(gl, 'nsInitNoiseLayers');
+            gl.viewport(0, 0, dyeLayers.width, dyeLayers.height);
+            progLayers.bind();
+            progLayers.setUniforms(UV_QUAD_UNI);
+            progLayers.setUniforms({
+                uLayerCount: dyeLayers.layerCount,
+                uScale:      c.noiseScale,
+                uOffset:     offset,
+                uAlpha:      c.splatAlpha,
+            });
+            for (let s = 0; s < dyeLayers.sliceCount; s++) {
+                progLayers.setUniforms({ uSliceIndex: s });
+                progLayers.blit(dyeLayers.writeFBOs[s]);
+            }
+            dyeLayers.swap();
+        } else if (typeof ctx.forEachDyeLayer === 'function') {
             ctx.forEachDyeLayer(stampDye);
         } else if (buffer) {
             stampDye(buffer);
