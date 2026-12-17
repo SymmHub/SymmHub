@@ -1656,6 +1656,18 @@ test('new variable-source presets (wp_s632_3color_sources, wp_632_3color_noise) 
             assert.ok(tags.has('nsEmitNoiseLayers'), `${file} noise field must run nsEmitNoiseLayers`);
         }
     }
+
+    // Verify PipelineManager saveSimData switch on full WebGL2 Navier-Stokes pipeline
+    const pmParams = pm.getParams();
+    assert.equal(pmParams.saveSimData.getValue(), true, 'saveSimData defaults to true');
+    const savedOn = JSON.parse(JSON.stringify(pmParams.getValue()));
+    assert.ok(savedOn.buffer && savedOn.auxBuffers, 'saveSimData=true includes buffer & auxBuffers');
+
+    pmParams.saveSimData.setValue(false);
+    const savedOff = JSON.parse(JSON.stringify(pmParams.getValue()));
+    assert.equal('buffer' in savedOff, false, 'saveSimData=false omits buffer');
+    assert.equal('auxBuffers' in savedOff, false, 'saveSimData=false omits auxBuffers');
+    assert.equal('saveSimData' in savedOff, false, 'saveSimData itself is not serialized');
 });
 
 console.log(`\nAll ${passed} Phase 6A + 6B + Option A + Variable Emitter tests passed!\n`);
