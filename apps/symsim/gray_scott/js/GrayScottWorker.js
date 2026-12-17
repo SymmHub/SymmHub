@@ -223,20 +223,20 @@ function GrayScottWorker(options = {}) {
     function makeParams() {
         const c = mConfig;
         const params = {
-            id:           ParamString({ obj: mIdRef, key: 'id', name: 'id', onChange: () => { if (mOnIdChange) mOnIdChange(); notifyChange(); } }),
-            enabled:      ParamBool({   obj: c, key: 'enabled', name: 'enabled', onChange: notifyChange }),
-            preset:       ParamChoice({ obj: c, key: 'preset', choice: Presets.names, name: 'preset', onChange: onPresetChanged }),
-            feedCoeff:    ParamFloat({  obj: c, key: 'feedCoeff',    min: -0.1, max: 1.0, step: 0.0000001, name: 'Feed (F)',    onChange: onFeedKillChanged }),
-            killCoeff:    ParamFloat({  obj: c, key: 'killCoeff',    min: -0.1, max: 1.0, step: 0.0000001, name: 'Kill (k)',    onChange: onFeedKillChanged }),
-            feedGradient: ParamFloat({  obj: c, key: 'feedGradient', step: 0.0000001,                      name: 'feed grad',   onChange: notifyChange }),
-            killGradient: ParamFloat({  obj: c, key: 'killGradient', step: 0.0000001,                      name: 'kill grad',   onChange: notifyChange }),
-            stepsCount:   ParamInt({    obj: c, key: 'stepsCount',   min: 1, max: 10000,                   name: 'steps/pass',  onChange: notifyChange }),
-            deltaT:       ParamFloat({  obj: c, key: 'deltaT',       min: 0.001, max: 4.0, step: 0.01,     name: 'time step',   onChange: notifyChange }),
-            DiffR:        ParamFloat({  obj: c, key: 'DiffR',        min: 0, max: 2, step: 0.001,          name: 'Diff U',      onChange: notifyChange }),
-            DiffG:        ParamFloat({  obj: c, key: 'DiffG',        min: 0, max: 2, step: 0.001,          name: 'Diff V',      onChange: notifyChange }),
-            useHMetric:   ParamBool({   obj: c, key: 'useHMetric',                                         name: 'use H-metric', onChange: notifyChange }),
-            HMetricScale: ParamFloat({  obj: c, key: 'HMetricScale', min: 0.01, max: 10, step: 0.01,       name: 'H-scale',     onChange: notifyChange }),
-            useLaplas9:   ParamBool({   obj: c, key: 'useLaplas9',                                         name: '9-pt Laplacian', onChange: notifyChange }),
+            id:           ParamString({ obj: mIdRef, key: 'id', name: 'id', tooltip: 'Worker identifier name', onChange: () => { if (mOnIdChange) mOnIdChange(); notifyChange(); } }),
+            enabled:      ParamBool({   obj: c, key: 'enabled', name: 'enabled', tooltip: 'Toggle PDE step', onChange: notifyChange }),
+            preset:       ParamChoice({ obj: c, key: 'preset', choice: Presets.names, name: 'preset', tooltip: 'Gray-Scott F/k preset', onChange: onPresetChanged }),
+            feedCoeff:    ParamFloat({  obj: c, key: 'feedCoeff',    min: -0.1, max: 1.0, step: 0.0000001, name: 'Feed (F)',    tooltip: 'Chemical U feed rate', onChange: onFeedKillChanged }),
+            killCoeff:    ParamFloat({  obj: c, key: 'killCoeff',    min: -0.1, max: 1.0, step: 0.0000001, name: 'Kill (k)',    tooltip: 'Chemical V kill rate', onChange: onFeedKillChanged }),
+            feedGradient: ParamFloat({  obj: c, key: 'feedGradient', step: 0.0000001,                      name: 'feed grad',   tooltip: 'Vertical F gradient', onChange: notifyChange }),
+            killGradient: ParamFloat({  obj: c, key: 'killGradient', step: 0.0000001,                      name: 'kill grad',   tooltip: 'Horizontal k gradient', onChange: notifyChange }),
+            stepsCount:   ParamInt({    obj: c, key: 'stepsCount',   min: 1, max: 10000,                   name: 'steps/pass',  tooltip: 'PDE substeps per pass', onChange: notifyChange }),
+            deltaT:       ParamFloat({  obj: c, key: 'deltaT',       min: 0.001, max: 4.0, step: 0.01,     name: 'time step',   tooltip: 'Integration time step', onChange: notifyChange }),
+            DiffR:        ParamFloat({  obj: c, key: 'DiffR',        min: 0, max: 2, step: 0.001,          name: 'Diff U',      tooltip: 'U diffusion coefficient', onChange: notifyChange }),
+            DiffG:        ParamFloat({  obj: c, key: 'DiffG',        min: 0, max: 2, step: 0.001,          name: 'Diff V',      tooltip: 'V diffusion coefficient', onChange: notifyChange }),
+            useHMetric:   ParamBool({   obj: c, key: 'useHMetric',                                         name: 'use H-metric', tooltip: 'Hyperbolic disk diffusion metric', onChange: notifyChange }),
+            HMetricScale: ParamFloat({  obj: c, key: 'HMetricScale', min: 0.01, max: 10, step: 0.01,       name: 'H-scale',     tooltip: 'Hyperbolic disk radius scale', onChange: notifyChange }),
+            useLaplas9:   ParamBool({   obj: c, key: 'useLaplas9',                                         name: '9-pt Laplacian', tooltip: 'Isotropic 9-point stencil', onChange: notifyChange }),
         };
         if (mPresetsPlot) {
             params.presetsPlot = ParamObj({ name: 'presets', obj: mPresetsPlot, serializable: false });

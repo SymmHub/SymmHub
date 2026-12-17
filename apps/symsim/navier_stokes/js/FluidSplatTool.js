@@ -1,0 +1,552 @@
+/**
+ * FluidSplatTool.js
+ *
+ * Interactive orbifold fluid stirring & dye splatting tool for SymRenderer
+ * (registered via PipelineManager's createUITool hook as 'pattern.splat',
+ * shortcut 'D').
+ *
+ * Dragging anywhere on the canvas folds both the pointer position and drag
+ * displacement vector into the fundamental domain via FluidContext.splat()
+ * (using exact tangent-frame pushforward + crown neighbor stamping +
+ * orbifold symmetrization), supporting:
+ *   - Modes: Dye + Vel, Velocity only, Dye only
+ *   - Shapes: Gauss, Disk, Ring
+ *   - Rainbow hue cycling or custom hex color
+ *   - Live brush circle preview on 2D overlay
+ *   - Keyboard shortcuts: [ / ] brush radius, B random splat burst
+ *   - Atomic Undo/Redo strokes (Ctrl+Z / Ctrl+Y)
+ *   - Phase 6 color-symmetry seam: optional layerIndex (default 0)
+ */
+
+import {
+    HSVtoRGB,
+    hexToColor,
+} from './modules.js';
+
+const RADIUS_MIN  = 0.005;
+const RADIUS_MAX  = 0.4;
+const RADIUS_STEP = 1.25;
+const MAX_SPEED   = 14.0;
+
+const ICON_FLUID_SPLAT = new URL('../css/icon_splat.svg', import.meta.url).pathname;
+
+function clampRadius(r) {
+    return Number(Math.max(RADIUS_MIN, Math.min(RADIUS_MAX, r)).toFixed(4));
+}
+
+function clamp(v, lo, hi) {
+    return Math.max(lo, Math.min(hi, v));
+}
+
+/**
+ * Create the interactive FluidSplatTool bound to SymRenderer + FluidContext.
+ */
+export function createFluidSplatTool(host = {}) {
+    const simCtx = host.simContext || null;
+
+    const mConfig = {
+        symmetry:   true,
+        mode:       'both',   // 'both' | 'velocity' | 'dye'
+        shape:      'gauss',  // 'gauss' | 'disk' | 'ring'
+        radius:     0.06,
+        force:      18.0,
+        alpha:      0.85,
+        colorful:   true,
+        color:      '#ff3366',
+        ringAspect: 0.5,
+        layerIndex: 0,        // Phase 6 color-symmetry coset-class seam
+    };
+
+    let mDown        = false;
+    let mMoved       = false;
+    let mLastSim     = null;
+    let mHoverCanvas = null;
+    let mHoverSim    = null;
+    let mHue         = 0.08;
+    let mStrokeCount = 0;
+
+    function resolvePremultColor(hueOverride = null) {
+        const a = clamp(mConfig.alpha, 0, 1);
+        if (mConfig.colorful) {
+            const h = ((((hueOverride ?? mHue) % 1) + 1) % 1);
+            const rgb = HSVtoRGB(h, 0.9, 0.96);
+            return [rgb.r * a, rgb.g * a, rgb.b * a, a];
+        }
+        const rgb = hexToColor(mConfig.color || '#ff3366');
+        return [rgb.r * a, rgb.g * a, rgb.b * a, a];
+    }
+
+    function resolvePreviewCssColor() {
+        if (mConfig.colorful) {
+            const rgb = HSVtoRGB(((mHue % 1) + 1) % 1, 0.9, 0.96);
+            return `rgb(${Math.round(rgb.r * 255)}, ${Math.round(rgb.g * 255)}, ${Math.round(rgb.b * 255)})`;
+        }
+        return mConfig.color || '#ff3366';
+    }
+
+    function runRandomSplats() {
+        if (!simCtx || typeof simCtx.splat !== 'function') return;
+        simCtx.beginBufferEdit?.('random splats');
+        const count = 5;
+        const golden = 0.61803398875;
+        mStrokeCount++;
+        const baseHue = (mHue + 0.27) % 1;
+        mHue = (baseHue + 0.31) % 1;
+
+        for (let i = 0; i < count; i++) {
+            const seedA = Math.sin((mStrokeCount * 13.7 + i * 7.3) * 12.9898) * 43758.5453;
+            const u1 = seedA - Math.floor(seedA);
+            const seedB = Math.sin((mStrokeCount * 29.1 + i * 19.7) * 78.233) * 43758.5453;
+            const u2 = seedB - Math.floor(seedB);
+
+            const ang = (i + 0.3 + 0.5 * u1) * (2 * Math.PI / count);
+            const r = 0.12 + 0.50 * Math.sqrt((i + 0.5) / count);
+            const dir = ang + (0.7 + 1.6 * u2) * (i % 2 === 0 ? 1 : -1);
+            const spd = clamp(mConfig.force * 0.16, 0.5, 8.0);
+            const hue = (baseHue + i * golden) % 1;
+
+            simCtx.splat({
+                pointA:     [Math.cos(ang) * r, Math.sin(ang) * r],
+                vx:         Math.cos(dir) * spd,
+                vy:         Math.sin(dir) * spd,
+                color:      resolvePremultColor(hue),
+                radius:     clampRadius(mConfig.radius * (0.85 + 0.4 * u2)),
+                shape:      mConfig.shape,
+                ringAspect: mConfig.ringAspect,
+                mode:       mConfig.mode,
+                symmetry:   mConfig.symmetry,
+                applySym:   false,
+                layerIndex: mConfig.layerIndex,
+            });
+        }
+        if (mConfig.symmetry) simCtx.applySymmetry?.('all', { silent: true });
+        simCtx.computeCurl?.();
+        simCtx.markBufferDirty?.();
+        simCtx.endBufferEdit?.();
+        simCtx.notifyImageChanged?.();
+        host.repaint?.();
+    }
+
+    function clearDyeAction() {
+        if (!simCtx) return;
+        simCtx.beginBufferEdit?.('clear dye');
+        simCtx.clearDye?.();
+        simCtx.markBufferDirty?.();
+        simCtx.endBufferEdit?.();
+        simCtx.notifyImageChanged?.();
+        host.repaint?.();
+    }
+
+    function clearVelAction() {
+        if (!simCtx) return;
+        simCtx.beginBufferEdit?.('clear velocity');
+        simCtx.clearVelocity?.();
+        simCtx.clearPressure?.();
+        simCtx.markBufferDirty?.();
+        simCtx.endBufferEdit?.();
+        simCtx.notifyImageChanged?.();
+        host.repaint?.();
+    }
+
+    function endStroke() {
+        if (!mDown) return;
+        if (!mMoved && mLastSim && mConfig.mode === 'velocity' && simCtx) {
+            // Single click in velocity-only mode imparts a gentle swirl impulse
+            const ang = (mStrokeCount * 1.1) % (2 * Math.PI);
+            const spd = clamp(mConfig.force * 0.15, 0.5, 6.0);
+            simCtx.splat({
+                pointA:     mLastSim,
+                vx:         Math.cos(ang) * spd,
+                vy:         Math.sin(ang) * spd,
+                radius:     mConfig.radius,
+                shape:      mConfig.shape,
+                ringAspect: mConfig.ringAspect,
+                mode:       'velocity',
+                symmetry:   mConfig.symmetry,
+                applySym:   true,
+                layerIndex: mConfig.layerIndex,
+            });
+            simCtx.computeCurl?.();
+            simCtx.markBufferDirty?.();
+            host.repaint?.();
+        }
+        simCtx?.endBufferEdit?.();
+        mDown = false;
+        mMoved = false;
+        mLastSim = null;
+    }
+
+    function getProperties() {
+        return [
+            {
+                kind:  'toggle',
+                text:  'Sym',
+                title: 'Fold splats symmetrically across the orbifold',
+                get:   () => !!mConfig.symmetry,
+                set:   (v) => { mConfig.symmetry = !!v; host.propertiesChanged?.(); },
+            },
+            { kind: 'separator' },
+            {
+                kind:    'choice',
+                label:   'mode',
+                title:   'Inject dye + velocity, velocity only, or dye only',
+                options: [
+                    { value: 'both',     label: 'Dye + Vel' },
+                    { value: 'velocity', label: 'Velocity'  },
+                    { value: 'dye',      label: 'Dye'       },
+                ],
+                get: () => mConfig.mode,
+                set: (v) => { mConfig.mode = v; host.propertiesChanged?.(); },
+            },
+            {
+                kind:    'choice',
+                label:   'shape',
+                title:   'Splat radial falloff profile',
+                options: [
+                    { value: 'gauss', label: 'Gauss' },
+                    { value: 'disk',  label: 'Disk'  },
+                    { value: 'ring',  label: 'Ring'  },
+                ],
+                get: () => mConfig.shape,
+                set: (v) => { mConfig.shape = v; host.repaint?.(); },
+            },
+            { kind: 'separator' },
+            {
+                kind:  'number',
+                label: 'radius',
+                title: 'Splat world radius ([ / ] to resize)',
+                min:   RADIUS_MIN,
+                max:   RADIUS_MAX,
+                step:  0.005,
+                width: 5,
+                get:   () => mConfig.radius,
+                set:   (v) => { mConfig.radius = clampRadius(v); host.repaint?.(); },
+            },
+            {
+                kind:  'number',
+                label: 'force',
+                title: 'Velocity drag strength multiplier',
+                min:   0,
+                max:   60,
+                step:  0.5,
+                width: 4,
+                get:   () => mConfig.force,
+                set:   (v) => { mConfig.force = clamp(Number(v) || 0, 0, 60); },
+            },
+            {
+                kind:  'number',
+                label: 'alpha',
+                title: 'Dye opacity strength (0..1)',
+                min:   0.05,
+                max:   1.0,
+                step:  0.05,
+                width: 4,
+                get:   () => mConfig.alpha,
+                set:   (v) => { mConfig.alpha = clamp(Number(v) || 0, 0.05, 1.0); },
+            },
+            { kind: 'separator' },
+            {
+                kind:  'toggle',
+                text:  'Rainbow',
+                title: 'Cycle rainbow hues automatically along strokes',
+                get:   () => !!mConfig.colorful,
+                set:   (v) => { mConfig.colorful = !!v; host.propertiesChanged?.(); host.repaint?.(); },
+            },
+            {
+                kind:  'color',
+                title: 'Fixed dye color (turns off Rainbow when edited)',
+                get:   () => mConfig.color,
+                set:   (v) => { mConfig.color = v; mConfig.colorful = false; host.propertiesChanged?.(); host.repaint?.(); },
+            },
+            { kind: 'separator' },
+            {
+                kind:   'button',
+                text:   'Random Splats',
+                title:  'Inject a burst of symmetric colorful splats (B)',
+                action: runRandomSplats,
+            },
+            {
+                kind:   'button',
+                text:   'Clear Dye',
+                title:  'Clear dye buffer while keeping velocity',
+                action: clearDyeAction,
+            },
+            {
+                kind:   'button',
+                text:   'Clear Vel',
+                title:  'Clear velocity & pressure while keeping dye',
+                action: clearVelAction,
+            },
+            { kind: 'hint' },
+        ];
+    }
+
+    function getContextMenu() {
+        return [
+            {
+                label:   'Symmetric Splat',
+                checked: !!mConfig.symmetry,
+                action:  () => { mConfig.symmetry = !mConfig.symmetry; host.propertiesChanged?.(); },
+            },
+            {
+                label:   'Rainbow Hues',
+                checked: !!mConfig.colorful,
+                action:  () => { mConfig.colorful = !mConfig.colorful; host.propertiesChanged?.(); host.repaint?.(); },
+            },
+            { separator: true },
+            {
+                label:   'Mode: Dye + Velocity',
+                checked: mConfig.mode === 'both',
+                action:  () => { mConfig.mode = 'both'; host.propertiesChanged?.(); },
+            },
+            {
+                label:   'Mode: Velocity Only',
+                checked: mConfig.mode === 'velocity',
+                action:  () => { mConfig.mode = 'velocity'; host.propertiesChanged?.(); },
+            },
+            {
+                label:   'Mode: Dye Only',
+                checked: mConfig.mode === 'dye',
+                action:  () => { mConfig.mode = 'dye'; host.propertiesChanged?.(); },
+            },
+            { separator: true },
+            { label: 'Random Splats (B)', action: runRandomSplats },
+            { label: 'Clear Dye',         action: clearDyeAction  },
+            { label: 'Clear Velocity',    action: clearVelAction  },
+        ];
+    }
+
+    function computeScreenRadius(simPnt, radius, canvasTransform) {
+        if (!simPnt || !Number.isFinite(radius) || radius <= 0) return 0;
+        const pt = host.patternTransform;
+        if (pt && pt.transform && canvasTransform && canvasTransform.transform) {
+            const w0 = [0, 0], wx = [0, 0], wy = [0, 0];
+            const c0 = [0, 0], cx = [0, 0], cy = [0, 0];
+            pt.transform(simPnt, w0);
+            pt.transform([simPnt[0] + radius, simPnt[1]], wx);
+            pt.transform([simPnt[0], simPnt[1] + radius], wy);
+            canvasTransform.transform(w0, c0);
+            canvasTransform.transform(wx, cx);
+            canvasTransform.transform(wy, cy);
+            const rx = Math.hypot(cx[0] - c0[0], cx[1] - c0[1]);
+            const ry = Math.hypot(cy[0] - c0[0], cy[1] - c0[1]);
+            const avg = 0.5 * (rx + ry);
+            if (Number.isFinite(avg) && avg > 0) return avg;
+        }
+        return 0;
+    }
+
+    function renderUI(ctx, canvasTransform) {
+        if (!ctx || !mHoverCanvas || !mHoverSim) return;
+        const rPx = computeScreenRadius(mHoverSim, mConfig.radius, canvasTransform);
+        if (rPx < 1) return;
+
+        const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+        const [cx, cy] = mHoverCanvas;
+
+        ctx.save();
+        // Outer dark contrast ring
+        ctx.beginPath();
+        ctx.arc(cx, cy, rPx, 0, 2 * Math.PI);
+        ctx.lineWidth = 2.4 * dpr;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
+        ctx.stroke();
+
+        // Inner bright dashed ring
+        ctx.beginPath();
+        ctx.arc(cx, cy, rPx, 0, 2 * Math.PI);
+        ctx.lineWidth = 1.2 * dpr;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+        ctx.setLineDash([4 * dpr, 3 * dpr]);
+        ctx.stroke();
+
+        if (mConfig.shape === 'ring') {
+            const innerPx = rPx * clamp(1 - mConfig.ringAspect, 0.15, 0.9);
+            if (innerPx >= 2 * dpr) {
+                ctx.beginPath();
+                ctx.arc(cx, cy, innerPx, 0, 2 * Math.PI);
+                ctx.lineWidth = 1.1 * dpr;
+                ctx.strokeStyle = 'rgba(56, 189, 248, 0.9)';
+                ctx.setLineDash([2 * dpr, 3 * dpr]);
+                ctx.stroke();
+            }
+        }
+
+        // Small color indicator dot at center when painting dye
+        if (mConfig.mode !== 'velocity') {
+            ctx.beginPath();
+            ctx.arc(cx, cy, 3 * dpr, 0, 2 * Math.PI);
+            ctx.fillStyle = resolvePreviewCssColor();
+            ctx.fill();
+            ctx.lineWidth = 1 * dpr;
+            ctx.setLineDash([]);
+            ctx.strokeStyle = 'rgba(0, 0, 0, 0.65)';
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+
+    function handleKey(e) {
+        if (!e || e.type !== 'keydown' || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.code === 'BracketLeft' || e.key === '[') {
+            mConfig.radius = clampRadius(mConfig.radius / RADIUS_STEP);
+            host.propertiesChanged?.();
+            host.repaint?.();
+            e.isConsumed = true;
+        } else if (e.code === 'BracketRight' || e.key === ']') {
+            mConfig.radius = clampRadius(mConfig.radius * RADIUS_STEP);
+            host.propertiesChanged?.();
+            host.repaint?.();
+            e.isConsumed = true;
+        } else if (e.code === 'KeyB' || e.key === 'b' || e.key === 'B') {
+            runRandomSplats();
+            e.isConsumed = true;
+        }
+    }
+
+    function handleEvent(e) {
+        if (!e) return;
+
+        if (e.type === 'pointerout' || e.type === 'pointerleave') {
+            endStroke();
+            if (mHoverCanvas) {
+                mHoverCanvas = null;
+                mHoverSim = null;
+                host.repaint?.();
+            }
+            return;
+        }
+
+        const simPnt = e.simPnt || e.wpnt;
+        if (Number.isFinite(e.canvasX) && Number.isFinite(e.canvasY) && simPnt) {
+            mHoverCanvas = [e.canvasX, e.canvasY];
+            mHoverSim = [simPnt[0], simPnt[1]];
+        }
+
+        switch (e.type) {
+        case 'pointerdown': {
+            if (e.pointerType !== 'touch' && !(e.buttons & 1)) return;
+            if (!simPnt || !simCtx) return;
+            e.preventDefault?.();
+            e.isConsumed = true;
+
+            mStrokeCount++;
+            if (mConfig.colorful) {
+                mHue = (mHue + 0.21 + 0.09 * (mStrokeCount % 3)) % 1;
+            }
+            simCtx.beginBufferEdit?.('fluid splat');
+            mDown = true;
+            mMoved = false;
+            mLastSim = [simPnt[0], simPnt[1]];
+
+            // Immediate dye drop on press so click-only still paints visibly
+            if (mConfig.mode !== 'velocity') {
+                simCtx.splat({
+                    pointA:     mLastSim,
+                    vx:         0,
+                    vy:         0,
+                    color:      resolvePremultColor(),
+                    radius:     mConfig.radius,
+                    shape:      mConfig.shape,
+                    ringAspect: mConfig.ringAspect,
+                    mode:       'dye',
+                    symmetry:   mConfig.symmetry,
+                    applySym:   true,
+                    layerIndex: mConfig.layerIndex,
+                });
+                simCtx.markBufferDirty?.();
+                host.repaint?.();
+            }
+            break;
+        }
+        case 'pointermove': {
+            const dragging = mDown && (e.pointerType === 'touch' || (e.buttons & 1));
+            if (!dragging) {
+                if (mDown) endStroke();
+                else host.repaint?.();
+                return;
+            }
+            if (!simPnt || !simCtx) return;
+            e.preventDefault?.();
+            e.isConsumed = true;
+
+            const prev = mLastSim || [simPnt[0], simPnt[1]];
+            const dx = simPnt[0] - prev[0];
+            const dy = simPnt[1] - prev[1];
+            const dist = Math.hypot(dx, dy);
+            if (dist < 1e-4) return;
+
+            let vx = dx * mConfig.force;
+            let vy = dy * mConfig.force;
+            const spd = Math.hypot(vx, vy);
+            if (spd > MAX_SPEED) {
+                const s = MAX_SPEED / spd;
+                vx *= s;
+                vy *= s;
+            }
+
+            if (mConfig.colorful) {
+                mHue = (mHue + dist * 0.22) % 1;
+            }
+
+            simCtx.splat({
+                pointA:     prev,
+                pointB:     [simPnt[0], simPnt[1]],
+                vx,
+                vy,
+                color:      resolvePremultColor(),
+                radius:     mConfig.radius,
+                shape:      mConfig.shape,
+                ringAspect: mConfig.ringAspect,
+                mode:       mConfig.mode,
+                symmetry:   mConfig.symmetry,
+                applySym:   true,
+                layerIndex: mConfig.layerIndex,
+            });
+            simCtx.computeCurl?.();
+            simCtx.markBufferDirty?.();
+            mLastSim = [simPnt[0], simPnt[1]];
+            mMoved = true;
+            host.repaint?.();
+            break;
+        }
+        case 'pointerup':
+        case 'pointercancel': {
+            if (mDown) {
+                e.isConsumed = true;
+                endStroke();
+            }
+            break;
+        }
+        default:
+            break;
+        }
+    }
+
+    return {
+        name:   'splat',
+        label:  'Fluid Splat',
+        key:    'D',
+        icon:   ICON_FLUID_SPLAT,
+        group:  'pattern',
+        help:   'drag stirs fluid & paints dye symmetrically; [ / ] resizes brush; B random splats; Space+drag pans; P runs/pauses',
+        cursor: 'crosshair',
+        getProperties,
+        getContextMenu,
+        handleKey,
+        handleEvent,
+        renderUI,
+        getConfig:       () => ({ ...mConfig }),
+        setLayerIndex:   (idx) => { mConfig.layerIndex = Math.max(0, Math.round(idx || 0)); },
+        runRandomSplats,
+        clearDye:        clearDyeAction,
+        clearVelocity:   clearVelAction,
+        setActive: (on) => {
+            if (!on) {
+                endStroke();
+                mHoverCanvas = null;
+                mHoverSim = null;
+            }
+        },
+    };
+}

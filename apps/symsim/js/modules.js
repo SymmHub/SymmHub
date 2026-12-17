@@ -9,6 +9,17 @@ export {
     createPipelinePanel,
     makeSamplesArray,
     InversiveNavigator,
+    VisualizationManager,
+    VisualizationColormap,
+    VisualizationImage,
+    VisualizationColorTiles,
+    VisualizationColorSym,
+    VisualizationTexmap,
+    VisualizationBumpmap,
+    VisualizationOverlay,
+    OverlayIsolines,
+    OverlayWorldGrid,
+    OverlayScreenGrid,
 } from '../../../lib/symhublib/symhublib.js';
 
 export {
@@ -17,7 +28,16 @@ export {
 
 export {
     getHashParams,
+    ObjectFactory,
 } from '../../../lib/uilib/uilib.js';
+
+export {
+    SymSimLayerFactory,
+    createSymSimLayerFactory,
+    makeDefaultSymSimLayers,
+    createSymSimVisualizationManager,
+    SYMSIM_UPGRADE_MAPPING,
+} from './SymSimLayerFactory.js';
 
 export {
     symsimUI,

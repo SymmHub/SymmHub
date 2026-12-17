@@ -83,6 +83,8 @@ export function runGrayScott({ presets, presetsPath, groupName, gridSize = 512, 
             presetsPath,
             groupName,
             dataUpgrader:   GrayScottUpgradeData,
+            docFolderId:    'symsim_gray_scott_doc_folder',
+            imageLabel:     'Gray-Scott',
             defaultUI,
             panelOptions:   {
                 id:           'simulation',

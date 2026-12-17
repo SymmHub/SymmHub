@@ -20,6 +20,7 @@ import {
     InversiveNavigator,
     GroupMakerFactory,
     getHashParams,
+    createSymSimVisualizationManager,
 } from './modules.js';
 
 const BareUI = {
@@ -49,6 +50,7 @@ export function symsimUIOptions(extra = {}, panelOptions = {}) {
         leaveOut:            ['pattern'],
         defaultTab:          'simulation',
         panels:              [DataPlotPanel],
+        simpleMinimal:       true,
         ...extra,
     };
 }
@@ -63,6 +65,9 @@ export function symsimUIOptions(extra = {}, panelOptions = {}) {
  * @param {string} opt.groupName        GroupMakerFactory defaultName (e.g. 'KLM')
  * @param {Function} [opt.dataUpgrader] legacy JSON upgrader function
  * @param {string} [opt.defaultUI]      default UI mode ('studio' | 'simple' | ...)
+ * @param {string} [opt.docFolderId]    per-app document & UI storage prefix
+ * @param {string} [opt.imageLabel]     readonly source label for Image / Color Images layers
+ * @param {object} [opt.visualization]  optional VisualizationManager override
  * @param {object} [opt.panelOptions]   options forwarded to createPipelinePanel()
  * @param {object} [opt.rendererOpts]   extra SymRenderer options
  * @param {Function} [opt.onStart]      optional (app) => void callback after app.run()
@@ -74,18 +79,22 @@ export function startSymSim(opt = {}) {
 
     const uiOptions = symsimUIOptions(rendererOpts.uiOptions || {}, opt.panelOptions || {});
     const { uiOptions: _ignoredUiOpts, ...restRendererOpts } = rendererOpts;
+    const visualization = restRendererOpts.visualization
+        || opt.visualization
+        || createSymSimVisualizationManager({ imageLabel: opt.imageLabel });
 
     const boot = () => {
         const app = SymRenderer({
             ui:                restRendererOpts.ui || symsimUI(opt.defaultUI || 'studio'),
             uiOptions,
             patternCreator:    opt.patternCreator,
+            visualization,
             samples:           makeSamplesArray(opt.presets || '', opt.presetsPath || ''),
             groupMakerFactory: GroupMakerFactory({ defaultName: opt.groupName || 'Wallpaper' }),
             navigator:         new InversiveNavigator(),
             ...(opt.dataUpgrader ? { dataUpgrader: opt.dataUpgrader } : {}),
             ...(opt.docFolderId  ? { docFolderId:  opt.docFolderId }  : {}),
-            ...(hasInitialDoc    ? {} : { params: START_PARAMS }),
+            ...(hasInitialDoc    ? {} : { params: opt.defaultParams || START_PARAMS }),
             ...(opt.preset       ? { preset: opt.preset } : {}),
             ...restRendererOpts,
         });

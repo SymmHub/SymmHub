@@ -208,18 +208,18 @@ function GinzburgLandauWorker(options = {}) {
         const cfg = mConfig.simParams;
         const oc = notifyChange;
         const params = {
-            id:            ParamString({ obj: mIdRef,  key: 'id',            name: 'id', onChange: () => { if (mOnIdChange) mOnIdChange(); oc(); } }),
-            enabled:       ParamBool({   obj: mConfig, key: 'enabled',       name: 'enabled', onChange: oc }),
-            preset:        ParamChoice({ obj: mConfig, key: 'preset',        choice: Presets.names, name: 'preset', onChange: onPresetChanged }),
-            alpha:         ParamFloat({  obj: cfg,     key: 'alpha',         min: -0.5, max: 3.0, step: 0.0000001, name: 'alpha (\u03B1)', onChange: onAlphaBetaChanged }),
-            beta:          ParamFloat({  obj: cfg,     key: 'beta',          min: -0.5, max: 3.0, step: 0.0000001, name: 'beta (\u03B2)',  onChange: onAlphaBetaChanged }),
-            alphaGradient: ParamFloat({  obj: cfg,     key: 'alphaGradient', step: 0.0000001, name: 'a-grad', onChange: oc }),
-            betaGradient:  ParamFloat({  obj: cfg,     key: 'betaGradient',  step: 0.0000001, name: 'b-grad', onChange: oc }),
-            stepsCount:    ParamInt({    obj: cfg,     key: 'stepsCount',    min: 1, max: 10000, name: 'steps/pass', onChange: oc }),
-            timestep:      ParamFloat({  obj: cfg,     key: 'timestep',      min: 0.0001, max: 1.0, step: 0.001, name: 'time step', onChange: oc }),
-            Da:            ParamFloat({  obj: cfg,     key: 'Da',            min: 0, max: 20, step: 0.1, name: 'Da', onChange: oc }),
-            Db:            ParamFloat({  obj: cfg,     key: 'Db',            min: 0, max: 20, step: 0.1, name: 'Db', onChange: oc }),
-            useHMetric:    ParamBool({   obj: cfg,     key: 'useHMetric',    name: 'H-metric', onChange: oc }),
+            id:            ParamString({ obj: mIdRef,  key: 'id',            name: 'id', tooltip: 'Worker identifier name', onChange: () => { if (mOnIdChange) mOnIdChange(); oc(); } }),
+            enabled:       ParamBool({   obj: mConfig, key: 'enabled',       name: 'enabled', tooltip: 'Toggle PDE step', onChange: oc }),
+            preset:        ParamChoice({ obj: mConfig, key: 'preset',        choice: Presets.names, name: 'preset', tooltip: 'Ginzburg-Landau α/β preset', onChange: onPresetChanged }),
+            alpha:         ParamFloat({  obj: cfg,     key: 'alpha',         min: -0.5, max: 3.0, step: 0.0000001, name: 'alpha (\u03B1)', tooltip: 'Linear dispersion parameter', onChange: onAlphaBetaChanged }),
+            beta:          ParamFloat({  obj: cfg,     key: 'beta',          min: -0.5, max: 3.0, step: 0.0000001, name: 'beta (\u03B2)',  tooltip: 'Nonlinear dispersion parameter', onChange: onAlphaBetaChanged }),
+            alphaGradient: ParamFloat({  obj: cfg,     key: 'alphaGradient', step: 0.0000001, name: 'a-grad', tooltip: 'Horizontal α gradient', onChange: oc }),
+            betaGradient:  ParamFloat({  obj: cfg,     key: 'betaGradient',  step: 0.0000001, name: 'b-grad', tooltip: 'Vertical β gradient', onChange: oc }),
+            stepsCount:    ParamInt({    obj: cfg,     key: 'stepsCount',    min: 1, max: 10000, name: 'steps/pass', tooltip: 'PDE substeps per pass', onChange: oc }),
+            timestep:      ParamFloat({  obj: cfg,     key: 'timestep',      min: 0.0001, max: 1.0, step: 0.001, name: 'time step', tooltip: 'Integration time step', onChange: oc }),
+            Da:            ParamFloat({  obj: cfg,     key: 'Da',            min: 0, max: 20, step: 0.1, name: 'Da', tooltip: 'Real part diffusion', onChange: oc }),
+            Db:            ParamFloat({  obj: cfg,     key: 'Db',            min: 0, max: 20, step: 0.1, name: 'Db', tooltip: 'Imaginary part diffusion', onChange: oc }),
+            useHMetric:    ParamBool({   obj: cfg,     key: 'useHMetric',    name: 'H-metric', tooltip: 'Hyperbolic disk diffusion metric', onChange: oc }),
         };
         if (mPresetsPlot) {
             params.presetsPlot = ParamObj({ name: 'presets', obj: mPresetsPlot, serializable: false });

@@ -705,7 +705,7 @@ function makeHeadlessPipeline() {
 
     // Verify all published HTML pages under apps/symsim (excluding local/ scratch dirs)
     const htmlFiles = allFiles.filter(f => f.endsWith('.html'));
-    assert.equal(htmlFiles.length, 20, `Expected 20 published SymSim HTML pages, found ${htmlFiles.length}`);
+    assert.equal(htmlFiles.length, 23, `Expected 23 published SymSim HTML pages, found ${htmlFiles.length}`);
 
     for (const file of htmlFiles) {
         const html = readFileSync(file, 'utf8');
