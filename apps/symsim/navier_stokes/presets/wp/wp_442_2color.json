@@ -1,0 +1,133 @@
+{
+  "name": "wp_442_2color",
+  "appInfo": {
+    "appName": "SymRenderer.Group_WP.PipelineManager.InversiveNavigator_v1",
+    "fileFormatRelease": 1
+  },
+  "params": {
+    "display": {
+      "backgroundColor": "#0A0D16FF"
+    },
+    "pattern": {
+      "patternParams": {
+        "className": "PipelineManager",
+        "params": {
+          "enabled": true,
+          "stepsPerFrame": 1,
+          "gridSize": "512",
+          "workers": {
+            "className": "ObjArray",
+            "params": {
+              "id": "workers",
+              "children": [
+                {
+                  "className": "FluidInitializer",
+                  "params": {
+                    "id": "Fluid initialization",
+                    "enabled": true,
+                    "initType": "vortex pairs",
+                    "splatCount": 6,
+                    "splatRadius": 0.085,
+                    "splatForce": 3.0,
+                    "splatAlpha": 0.92,
+                    "splatShape": "gauss",
+                    "ringAspect": 0.5,
+                    "noiseScale": 3.0,
+                    "noiseStrength": 2.5,
+                    "seed": 31
+                  }
+                },
+                {
+                  "className": "FluidEmitterWorker",
+                  "params": {
+                    "id": "Fluid emitter",
+                    "enabled": true,
+                    "mode": "orbiting jets",
+                    "jetCount": 2,
+                    "orbitRadius": 0.28,
+                    "orbitSpeed": 0.7,
+                    "radius": 0.055,
+                    "force": 2.4,
+                    "alpha": 0.75,
+                    "shape": "gauss",
+                    "colorful": true,
+                    "color": "#ff9e1b",
+                    "periodSteps": 24
+                  }
+                },
+                {
+                  "className": "NavierStokesWorker",
+                  "params": {
+                    "id": "NS simulation",
+                    "enabled": true,
+                    "simResolution": "256",
+                    "stepsCount": 1,
+                    "deltaT": 0.016,
+                    "densityDissipation": 0.14,
+                    "velocityDissipation": 0.04,
+                    "vorticity": 9.0,
+                    "viscosity": 0.004,
+                    "pressure": 0.8,
+                    "pressureIterations": 20,
+                    "pressureSymInterval": 4,
+                    "metric": "auto",
+                    "metricScale": 1.0
+                  }
+                },
+                {
+                  "className": "FluidSymmetrizationWorker",
+                  "params": {
+                    "id": "Fluid symmetrization",
+                    "enabled": true,
+                    "symIterations": 10,
+                    "symMix": 1.0,
+                    "conformalScale": false,
+                    "colorMode": "subgroup",
+                    "maxIndex": 12,
+                    "cosets": "ba ba ba",
+                    "useOrbit": false,
+                    "placement": 0,
+                    "inks": "light",
+                    "paperColor": "#f7f5ef",
+                    "colorMask": "",
+                    "palette": {
+                      "palette": "custom",
+                      "edited": {
+                        "0": "#ff9e1b",
+                        "1": "#38bdf8"
+                      },
+                      "alphas": {}
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "patternTransform": {
+        "centerX": 0,
+        "centerY": 0,
+        "scale": 1,
+        "angle": 0
+      }
+    },
+    "symmetry": {
+      "groupType": "Wallpaper",
+      "group": {
+        "className": "Group_WP",
+        "params": {
+          "type": "442",
+          "a": 0.5,
+          "b": 0.5,
+          "c": 0,
+          "angle_a": 0,
+          "angle_b": 90
+        }
+      },
+      "options": {
+        "iterations": 28
+      }
+    }
+  }
+}

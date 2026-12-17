@@ -104,7 +104,7 @@ function NavierStokesWorker(options = {}) {
 
     function getRequiredPrograms() {
         if (!mConfig.enabled) return [];
-        return [
+        const specs = [
             { builder: NS_programs, name: 'nsCurl',             label: 'Fluid Curl',          weight: 1, expectedMs: 60 },
             { builder: NS_programs, name: 'nsVorticity',        label: 'Fluid Vorticity',     weight: 1, expectedMs: 60 },
             { builder: NS_programs, name: 'nsDivergence',       label: 'Fluid Divergence',    weight: 1, expectedMs: 60 },
@@ -114,6 +114,10 @@ function NavierStokesWorker(options = {}) {
             { builder: NS_programs, name: 'nsViscosity',        label: 'Fluid Viscosity',     weight: 1, expectedMs: 60 },
             { builder: NS_programs, name: 'nsAdvection',        label: 'Fluid Advection',     weight: 1, expectedMs: 80 },
         ];
+        if (mSimCtx && typeof mSimCtx.isColorSymActive === 'function' && mSimCtx.isColorSymActive()) {
+            specs.push({ builder: NS_programs, name: 'nsAdvectLayers', label: 'Fluid Layer Advect', weight: 1, expectedMs: 80 });
+        }
+        return specs;
     }
 
     // ── processing ────────────────────────────────────────────────────────────
@@ -281,8 +285,27 @@ function NavierStokesWorker(options = {}) {
             progAdvect.blit(vel.write);
             vel.swap();
 
-            // 10. Semi-Lagrangian dye advection across all dye layers (Phase 6 seam)
-            if (typeof ctx.forEachDyeLayer === 'function') {
+            // 10. Semi-Lagrangian dye advection (packed color-symmetry layers or plain RGBA)
+            if (typeof ctx.isColorSymActive === 'function' && ctx.isColorSymActive()) {
+                const dyeLayers = ctx.getDyeLayersBuffer();
+                const progAdvectLayers = NS_programs.getProgram(gl, 'nsAdvectLayers');
+                gl.viewport(0, 0, dyeLayers.width, dyeLayers.height);
+                progAdvectLayers.bind();
+                progAdvectLayers.setUniforms(UV_QUAD_UNI);
+                progAdvectLayers.setUniforms(metricUni);
+                progAdvectLayers.setUniforms({
+                    uVelocity:    vel.read,
+                    uDyeLayers:   dyeLayers.readTex,
+                    uDt:          c.deltaT,
+                    uDissipation: c.densityDissipation,
+                });
+                for (let s = 0; s < dyeLayers.sliceCount; s++) {
+                    progAdvectLayers.setUniforms({ uSliceIndex: s });
+                    progAdvectLayers.blit(dyeLayers.writeFBOs[s]);
+                }
+                dyeLayers.swap();
+                if (!activeSym) ctx.syncPreviewComposite?.();
+            } else if (typeof ctx.forEachDyeLayer === 'function') {
                 ctx.forEachDyeLayer((dyeBuf) => {
                     gl.viewport(0, 0, dyeBuf.width, dyeBuf.height);
                     progAdvect.bind();
@@ -374,20 +397,52 @@ function NavierStokesWorker(options = {}) {
             labels:        ['R', 'G', 'B', 'A'],
             drawToolName:  'pattern.splat',
             drawToolLabel: 'Use in Splat (D)',
+            onPick: (sample) => {
+                if (!mSimCtx || !mSimCtx.isColorSymActive || !mSimCtx.isColorSymActive() || !sample?.pnt) return;
+                const classes = mSimCtx.sampleDyeLayersAt?.(sample.pnt);
+                if (!Array.isArray(classes) || classes.length === 0) return;
+                let bestIdx = 0;
+                for (let i = 1; i < classes.length; i++) {
+                    if (classes[i] > classes[bestIdx]) bestIdx = i;
+                }
+                if (classes[bestIdx] > 0.005) {
+                    mSimCtx.setActivePaintClass?.(bestIdx);
+                }
+            },
             formatSample:  (vals, sample) => {
+                const vel = (mSimCtx && sample && sample.pnt && typeof mSimCtx.sampleVelocityAt === 'function')
+                    ? mSimCtx.sampleVelocityAt(sample.pnt)
+                    : null;
+                const velStr = vel
+                    ? `  \u00B7  Vel(${vel[0].toFixed(2)}, ${vel[1].toFixed(2)}, |v|=${Math.hypot(vel[0], vel[1]).toFixed(2)})`
+                    : '';
+
+                if (mSimCtx && typeof mSimCtx.isColorSymActive === 'function' && mSimCtx.isColorSymActive() && sample?.pnt) {
+                    const classes = mSimCtx.sampleDyeLayersAt?.(sample.pnt);
+                    if (Array.isArray(classes) && classes.length > 0) {
+                        let bestIdx = 0;
+                        for (let i = 1; i < classes.length; i++) {
+                            if (classes[i] > classes[bestIdx]) bestIdx = i;
+                        }
+                        const ranked = classes
+                            .map((v, i) => ({ i, v }))
+                            .filter(x => x.v > 0.01)
+                            .sort((a, b) => b.v - a.v)
+                            .slice(0, 3)
+                            .map(x => `c${x.i}:${x.v.toFixed(2)}`)
+                            .join(' ');
+                        const clsStr = ranked
+                            ? `Class ${bestIdx} [${ranked}]`
+                            : `Class ${bestIdx} [0.00]`;
+                        return clsStr + velStr;
+                    }
+                }
+
                 const r = vals?.[0] ?? 0;
                 const g = vals?.[1] ?? 0;
                 const b = vals?.[2] ?? 0;
                 const a = vals?.[3] ?? 0;
-                const dyeStr = `Dye(${r.toFixed(2)}, ${g.toFixed(2)}, ${b.toFixed(2)}, a=${a.toFixed(2)})`;
-                const vel = (mSimCtx && sample && sample.pnt && typeof mSimCtx.sampleVelocityAt === 'function')
-                    ? mSimCtx.sampleVelocityAt(sample.pnt)
-                    : null;
-                if (vel) {
-                    const spd = Math.hypot(vel[0], vel[1]);
-                    return `${dyeStr}  \u00B7  Vel(${vel[0].toFixed(2)}, ${vel[1].toFixed(2)}, |v|=${spd.toFixed(2)})`;
-                }
-                return dyeStr;
+                return `Dye(${r.toFixed(2)}, ${g.toFixed(2)}, ${b.toFixed(2)}, a=${a.toFixed(2)})${velStr}`;
             },
         };
     }

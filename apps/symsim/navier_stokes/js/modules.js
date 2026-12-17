@@ -19,6 +19,7 @@ export {
 
 export {
     FluidSymmetrizationWorker,
+    FLUID_COLOR_MODES,
 } from './FluidSymmetrizationWorker.js';
 
 export {
@@ -59,9 +60,23 @@ export {
     packFastFoldFloatData,
     METRIC_MODES,
     foldPointWithFrame,
+    foldPointWithFrameAndPerm,
     transformWithFrame,
     pushforwardVector,
     resolveMetricParams,
+    makeSubgroupChooser,
+    ColorTiles,
+    createPerm24FoldState,
+    defaultLayerColors,
+    FLUID_INK_MODES,
+    FLUID_INK_LIGHT,
+    FLUID_INK_MIX,
+    FLUID_INK_PRINT,
+    fluidInkModeId,
+    fluidColorLayerAlphas,
+    fluidPlacementOf,
+    fluidPaperRGBA,
+    MAX_COLORS_COUNT,
     SymRenderer,
     ClassicUI,
     WorkspaceUI,
@@ -86,6 +101,10 @@ export {
     Group_WP,
     GroupMakerFactory,
     buildFastFoldPlan,
+    cosetsToFoldPerms,
+    sidePermutations,
+    cosetTableProblems,
+    normalizeCosets,
 } from '../../../../lib/grouplib/grouplib.js';
 
 export {

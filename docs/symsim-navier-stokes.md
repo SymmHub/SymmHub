@@ -185,7 +185,9 @@ Key design details:
 
 ## Phase 6 (Future Architecture) — Subgroup Color-Symmetric Navier-Stokes
 
-To support fluid obeying a chosen color subgroup $H \le G$ of index $N = [G:H]$ with coset permutations $\pi_g \in S_N$ (reusing SymmHub's `SubgroupChooser`, `Perm24FoldState`, `ColorTiles`, and `DensityLayers`):
+> See the full detailed technical specification in [`docs/symsim-navier-stokes-phase6.md`](symsim-navier-stokes-phase6.md).
+
+To support fluid obeying a chosen color subgroup $H \le G$ of index $N = [G:H]$ with coset permutations $\pi_g \in S_N$ (reusing SymmHub's `SubgroupChooser`, `Perm24FoldState`, `ColorTiles`, and `FoldBuffer.ensurePerm24`):
 
 - **Separated per-layer dye buffers:** `FluidContext` extends its dye representation from 1 RGBA `DoubleFBO` to $N$ separated concentration layers (a `TEXTURE_2D_ARRAY` of $N$ `R16F`/`R32F` or `RGBA16F` slices — or paired ping-pong texture arrays — one per coset $k \in \{0,\dots,N-1\}$).
   - **Shared $G$-symmetric velocity mode (primary):** Velocity $\mathbf{v}$ obeys the full parent group $G$ ($\mathbf{v}(p) = Q_g(p)^T \mathbf{v}(g(p))$), advecting all $N$ separated dye layers in parallel, while dye layers permute across orbifold walls according to the subgroup action:
