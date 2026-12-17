@@ -180,19 +180,20 @@ export function createFluidSplatTool(host = {}) {
             const hue = (baseHue + i * golden) % 1;
 
             simCtx.splat({
-                pointA:     [Math.cos(ang) * r, Math.sin(ang) * r],
-                vx:         Math.cos(dir) * spd,
-                vy:         Math.sin(dir) * spd,
-                color:      resolvePremultColor(hue),
-                alpha:      mConfig.alpha,
-                radius:     clampRadius(mConfig.radius * (0.85 + 0.4 * u2)),
-                shape:      mConfig.shape,
-                ringAspect: mConfig.ringAspect,
-                mode:       mConfig.mode,
-                symmetry:   mConfig.symmetry,
-                applySym:   false,
-                layerIndex: cs ? (i % nLayers) : 0,
-                exclusive:  mConfig.exclusive,
+                pointA:         [Math.cos(ang) * r, Math.sin(ang) * r],
+                vx:             Math.cos(dir) * spd,
+                vy:             Math.sin(dir) * spd,
+                color:          resolvePremultColor(hue),
+                alpha:          mConfig.alpha,
+                radius:         clampRadius(mConfig.radius * (0.85 + 0.4 * u2)),
+                shape:          mConfig.shape,
+                ringAspect:     mConfig.ringAspect,
+                mode:           mConfig.mode,
+                symmetry:       mConfig.symmetry,
+                applySym:       false,
+                layerIndex:     cs ? (i % nLayers) : 0,
+                orbitTileClass: cs ? (i % nLayers) : undefined,
+                exclusive:      mConfig.exclusive,
             });
         }
         if (mConfig.symmetry) simCtx.applySymmetry?.('all', { silent: true });

@@ -11,23 +11,23 @@ export const nsDivergence =
 in vec2 vUv;
 out vec4 outColor;
 
-uniform sampler2D uVelocity;
+uniform NS_SAMPLER uVelocity;
 uniform bool uReflectiveBoundary;
 
 void main() {
-    vec2 texel = 1.0 / vec2(textureSize(uVelocity, 0));
+    vec2 texel = 1.0 / NS_TEX_SIZE(uVelocity);
     vec2 uvL = vUv - vec2(texel.x, 0.0);
     vec2 uvR = vUv + vec2(texel.x, 0.0);
     vec2 uvB = vUv - vec2(0.0, texel.y);
     vec2 uvT = vUv + vec2(0.0, texel.y);
 
-    vec2 C = texture(uVelocity, vUv).xy;
+    vec2 C = NS_TEX(uVelocity, vUv).xy;
     float muC = nsEvalMu(vUv);
 
-    float L = texture(uVelocity, clamp(uvL, vec2(0.0), vec2(1.0))).x / nsEvalMu(clamp(uvL, vec2(0.0), vec2(1.0)));
-    float R = texture(uVelocity, clamp(uvR, vec2(0.0), vec2(1.0))).x / nsEvalMu(clamp(uvR, vec2(0.0), vec2(1.0)));
-    float T = texture(uVelocity, clamp(uvT, vec2(0.0), vec2(1.0))).y / nsEvalMu(clamp(uvT, vec2(0.0), vec2(1.0)));
-    float B = texture(uVelocity, clamp(uvB, vec2(0.0), vec2(1.0))).y / nsEvalMu(clamp(uvB, vec2(0.0), vec2(1.0)));
+    float L = NS_TEX(uVelocity, clamp(uvL, vec2(0.0), vec2(1.0))).x / nsEvalMu(clamp(uvL, vec2(0.0), vec2(1.0)));
+    float R = NS_TEX(uVelocity, clamp(uvR, vec2(0.0), vec2(1.0))).x / nsEvalMu(clamp(uvR, vec2(0.0), vec2(1.0)));
+    float T = NS_TEX(uVelocity, clamp(uvT, vec2(0.0), vec2(1.0))).y / nsEvalMu(clamp(uvT, vec2(0.0), vec2(1.0)));
+    float B = NS_TEX(uVelocity, clamp(uvB, vec2(0.0), vec2(1.0))).y / nsEvalMu(clamp(uvB, vec2(0.0), vec2(1.0)));
 
     if (uReflectiveBoundary) {
         if (uvL.x < 0.0) L = -C.x / muC;

@@ -19,6 +19,9 @@ import { nsSplatLayer }       from './ns_splat_layer.glsl.mjs';
 import { nsSymDyeLayers }     from './ns_sym_dye_layers.glsl.mjs';
 import { nsInitNoiseLayers }  from './ns_init_noise_layers.glsl.mjs';
 import { nsPreviewComposite } from './ns_preview_composite.glsl.mjs';
+import { nsSymVelocityLayers } from './ns_sym_velocity_layers.glsl.mjs';
+import { nsSymPressureLayers } from './ns_sym_pressure_layers.glsl.mjs';
+import { nsVelocityCoupling }  from './ns_velocity_coupling.glsl.mjs';
 
 const NSName = 'NavierStokesFragments';
 
@@ -43,6 +46,9 @@ const NavierStokesFragments = {
     nsSymDyeLayers,
     nsInitNoiseLayers,
     nsPreviewComposite,
+    nsSymVelocityLayers,
+    nsSymPressureLayers,
+    nsVelocityCoupling,
 };
 
 export {

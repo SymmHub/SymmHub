@@ -89,5 +89,18 @@ vec4 nsSampleArray(highp sampler2DArray sam, vec2 uv, int slice) {
     return texture(sam, vec3(uv, float(slice)));
 }
 
+#ifdef NS_LAYER_MODE
+uniform int uLayerIndex;
+#define NS_SAMPLER highp sampler2DArray
+#define NS_TEX_SIZE(s) vec2(textureSize(s, 0).xy)
+#define NS_TEX(s, uv) texture(s, vec3(uv, float(uLayerIndex)))
+#define NS_SAMPLE(s, uv) nsSampleArray(s, uv, uLayerIndex)
+#else
+#define NS_SAMPLER sampler2D
+#define NS_TEX_SIZE(s) vec2(textureSize(s, 0))
+#define NS_TEX(s, uv) texture(s, uv)
+#define NS_SAMPLE(s, uv) nsSample(s, uv)
+#endif
+
 #endif
 `;

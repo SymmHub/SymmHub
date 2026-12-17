@@ -10,18 +10,18 @@ export const nsGradientSubtract =
 in vec2 vUv;
 out vec4 outColor;
 
-uniform sampler2D uPressure;
-uniform sampler2D uVelocity;
+uniform NS_SAMPLER uPressure;
+uniform NS_SAMPLER uVelocity;
 
 void main() {
-    vec2 texel = 1.0 / vec2(textureSize(uPressure, 0));
-    float L = texture(uPressure, clamp(vUv - vec2(texel.x, 0.0), vec2(0.0), vec2(1.0))).x;
-    float R = texture(uPressure, clamp(vUv + vec2(texel.x, 0.0), vec2(0.0), vec2(1.0))).x;
-    float B = texture(uPressure, clamp(vUv - vec2(0.0, texel.y), vec2(0.0), vec2(1.0))).x;
-    float T = texture(uPressure, clamp(vUv + vec2(0.0, texel.y), vec2(0.0), vec2(1.0))).x;
+    vec2 texel = 1.0 / NS_TEX_SIZE(uPressure);
+    float L = NS_TEX(uPressure, clamp(vUv - vec2(texel.x, 0.0), vec2(0.0), vec2(1.0))).x;
+    float R = NS_TEX(uPressure, clamp(vUv + vec2(texel.x, 0.0), vec2(0.0), vec2(1.0))).x;
+    float B = NS_TEX(uPressure, clamp(vUv - vec2(0.0, texel.y), vec2(0.0), vec2(1.0))).x;
+    float T = NS_TEX(uPressure, clamp(vUv + vec2(0.0, texel.y), vec2(0.0), vec2(1.0))).x;
 
     float muC = nsEvalMu(vUv);
-    vec2 vel = texture(uVelocity, vUv).xy;
+    vec2 vel = NS_TEX(uVelocity, vUv).xy;
     vel -= 0.5 * muC * vec2(R - L, T - B);
     outColor = vec4(vel, 0.0, 1.0);
 }

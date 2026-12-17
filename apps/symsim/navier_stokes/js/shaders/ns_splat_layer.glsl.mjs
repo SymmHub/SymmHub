@@ -20,6 +20,7 @@ uniform int   uSliceIndex;
 uniform vec2  uPointA;      // in simulation coords [-1, 1]^2
 uniform vec2  uPointB;      // in simulation coords [-1, 1]^2
 uniform vec4  uChannelMask; // one-hot mask for target channel in slice (or 0 for carve-only)
+uniform vec4  uCarveMask;   // per-channel mask of competing layers to carve when uExclusive is true
 uniform float uAlpha;       // target concentration deposit [0, 1]
 uniform float uRadius;
 uniform float uRingAspect;
@@ -64,9 +65,8 @@ void main() {
     vec4 updated = base;
 
     if (uExclusive) {
-        // Carve non-target channels proportionally under the stroke, saturate target channel
-        vec4 otherMask = vec4(1.0) - uChannelMask;
-        updated = base * (vec4(1.0) - otherMask * deposit) + uChannelMask * ((1.0 - base) * deposit);
+        // Carve specified competing channels proportionally under the stroke, saturate target channel
+        updated = base * (vec4(1.0) - uCarveMask * deposit) + uChannelMask * ((1.0 - base) * deposit);
     } else {
         // Screen-like saturation into target channel without overwriting other classes
         updated = base + uChannelMask * ((1.0 - base) * deposit);

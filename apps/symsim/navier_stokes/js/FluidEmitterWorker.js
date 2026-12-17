@@ -130,17 +130,18 @@ function FluidEmitterWorker(options = {}) {
                 const vx = (tx * 0.88 - Math.cos(ang) * 0.35) * c.force;
                 const vy = (ty * 0.88 - Math.sin(ang) * 0.35) * c.force;
                 simCtx.splat({
-                    pointA:     [px, py],
+                    pointA:         [px, py],
                     vx,
                     vy,
-                    color:      resolveColor(i / count),
-                    alpha:      c.alpha,
-                    radius:     c.radius,
-                    shape:      c.shape,
-                    mode:       'both',
-                    symmetry:   true,
-                    applySym:   false,
-                    layerIndex: i % layerCount,
+                    color:          resolveColor(i / count),
+                    alpha:          c.alpha,
+                    radius:         c.radius,
+                    shape:          c.shape,
+                    mode:           'both',
+                    symmetry:       true,
+                    applySym:       false,
+                    layerIndex:     i % layerCount,
+                    orbitTileClass: i % layerCount,
                 });
             }
             return;
@@ -152,18 +153,20 @@ function FluidEmitterWorker(options = {}) {
             const aim = mPhase * 1.5;
             const vx = Math.cos(aim) * c.force;
             const vy = Math.sin(aim) * c.force;
+            const oscLayer = Math.floor((mStep - 1) / 45) % layerCount;
             simCtx.splat({
-                pointA:     [px, py],
+                pointA:         [px, py],
                 vx,
                 vy,
-                color:      resolveColor(0),
-                alpha:      c.alpha,
-                radius:     c.radius,
-                shape:      c.shape,
-                mode:       'both',
-                symmetry:   true,
-                applySym:   false,
-                layerIndex: Math.floor((mStep - 1) / 45) % layerCount,
+                color:          resolveColor(0),
+                alpha:          c.alpha,
+                radius:         c.radius,
+                shape:          c.shape,
+                mode:           'both',
+                symmetry:       true,
+                applySym:       false,
+                layerIndex:     oscLayer,
+                orbitTileClass: oscLayer,
             });
             return;
         }
@@ -175,18 +178,20 @@ function FluidEmitterWorker(options = {}) {
             const r = (0.1 + 0.55 * hash01(idx * 17 + 1)) * Math.max(0.2, c.orbitRadius * 2.5);
             const ang = hash01(idx * 31 + 3) * 2 * Math.PI;
             const dir = hash01(idx * 53 + 7) * 2 * Math.PI;
+            const perLayer = (idx - 1) % layerCount;
             simCtx.splat({
-                pointA:     [Math.cos(ang) * r, Math.sin(ang) * r],
-                vx:         Math.cos(dir) * c.force,
-                vy:         Math.sin(dir) * c.force,
-                color:      resolveColor(hash01(idx * 71 + 11)),
-                alpha:      c.alpha,
-                radius:     c.radius,
-                shape:      c.shape,
-                mode:       'both',
-                symmetry:   true,
-                applySym:   false,
-                layerIndex: (idx - 1) % layerCount,
+                pointA:         [Math.cos(ang) * r, Math.sin(ang) * r],
+                vx:             Math.cos(dir) * c.force,
+                vy:             Math.sin(dir) * c.force,
+                color:          resolveColor(hash01(idx * 71 + 11)),
+                alpha:          c.alpha,
+                radius:         c.radius,
+                shape:          c.shape,
+                mode:           'both',
+                symmetry:       true,
+                applySym:       false,
+                layerIndex:     perLayer,
+                orbitTileClass: perLayer,
             });
         }
     }

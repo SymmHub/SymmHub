@@ -15,11 +15,13 @@ export {
     createFluidContext,
     SIM_RESOLUTIONS,
     SPLAT_SHAPES,
+    MAX_VEL_LAYERS,
 } from './FluidContext.js';
 
 export {
     FluidSymmetrizationWorker,
     FLUID_COLOR_MODES,
+    FLUID_VELOCITY_MODES,
 } from './FluidSymmetrizationWorker.js';
 
 export {
@@ -63,6 +65,7 @@ export {
     foldPointWithFrameAndPerm,
     transformWithFrame,
     pushforwardVector,
+    pullbackVector,
     resolveMetricParams,
     makeSubgroupChooser,
     ColorTiles,
@@ -77,6 +80,7 @@ export {
     fluidPlacementOf,
     fluidPaperRGBA,
     MAX_COLORS_COUNT,
+    MAX_ORBIT_COLORS,
     SymRenderer,
     ClassicUI,
     WorkspaceUI,

@@ -40,8 +40,11 @@ const fragNsInitNoise        = { obj: NSF, id: 'nsInitNoise' };
 const fragNsAdvectLayers     = { obj: NSF, id: 'nsAdvectLayers' };
 const fragNsSplatLayer       = { obj: NSF, id: 'nsSplatLayer' };
 const fragNsSymDyeLayers     = { obj: NSF, id: 'nsSymDyeLayers' };
-const fragNsInitNoiseLayers  = { obj: NSF, id: 'nsInitNoiseLayers' };
-const fragNsPreviewComposite = { obj: NSF, id: 'nsPreviewComposite' };
+const fragNsInitNoiseLayers   = { obj: NSF, id: 'nsInitNoiseLayers' };
+const fragNsPreviewComposite  = { obj: NSF, id: 'nsPreviewComposite' };
+const fragNsSymVelocityLayers = { obj: NSF, id: 'nsSymVelocityLayers' };
+const fragNsSymPressureLayers = { obj: NSF, id: 'nsSymPressureLayers' };
+const fragNsVelocityCoupling  = { obj: NSF, id: 'nsVelocityCoupling' };
 
 // ── All fragments — passed to initFragments() before first use ────────────────
 
@@ -70,6 +73,9 @@ export const nsFragments = [
     fragNsSymDyeLayers,
     fragNsInitNoiseLayers,
     fragNsPreviewComposite,
+    fragNsSymVelocityLayers,
+    fragNsSymPressureLayers,
+    fragNsVelocityCoupling,
 ];
 
 // ── Shared vertex stage ───────────────────────────────────────────────────────
@@ -166,6 +172,78 @@ const nsPrograms = {
         name: 'NSPreviewComposite',
         vs:   baseVertexShader,
         fs:   { frags: [fragNsPreviewComposite] },
+    },
+    // Phase 6B: Per-class H-symmetric velocity & pressure array programs (lazy-compiled)
+    nsCurlLayer: {
+        name:    'NSCurlLayer',
+        defines: '#define NS_LAYER_MODE 1\n',
+        vs:      baseVertexShader,
+        fs:      { frags: [fragNsCommon, fragNsCurl] },
+    },
+    nsVorticityLayer: {
+        name:    'NSVorticityLayer',
+        defines: '#define NS_LAYER_MODE 1\n',
+        vs:      baseVertexShader,
+        fs:      { frags: [fragNsCommon, fragNsVorticity] },
+    },
+    nsDivergenceLayer: {
+        name:    'NSDivergenceLayer',
+        defines: '#define NS_LAYER_MODE 1\n',
+        vs:      baseVertexShader,
+        fs:      { frags: [fragNsCommon, fragNsDivergence] },
+    },
+    nsPressureClearLayer: {
+        name:    'NSPressureClearLayer',
+        defines: '#define NS_LAYER_MODE 1\n',
+        vs:      baseVertexShader,
+        fs:      { frags: [fragNsCommon, fragNsPressureClear] },
+    },
+    nsPressureJacobiLayer: {
+        name:    'NSPressureJacobiLayer',
+        defines: '#define NS_LAYER_MODE 1\n',
+        vs:      baseVertexShader,
+        fs:      { frags: [fragNsCommon, fragNsPressureJacobi] },
+    },
+    nsGradientSubtractLayer: {
+        name:    'NSGradientSubtractLayer',
+        defines: '#define NS_LAYER_MODE 1\n',
+        vs:      baseVertexShader,
+        fs:      { frags: [fragNsCommon, fragNsGradientSubtract] },
+    },
+    nsViscosityLayer: {
+        name:    'NSViscosityLayer',
+        defines: '#define NS_LAYER_MODE 1\n',
+        vs:      baseVertexShader,
+        fs:      { frags: [fragNsCommon, fragNsViscosity] },
+    },
+    nsAdvectionLayer: {
+        name:    'NSAdvectionLayer',
+        defines: '#define NS_LAYER_MODE 1\n',
+        vs:      baseVertexShader,
+        fs:      { frags: [fragNsCommon, fragNsAdvection] },
+    },
+    nsSplatVelLayer: {
+        name:    'NSSplatVelLayer',
+        defines: '#define NS_LAYER_MODE 1\n',
+        vs:      baseVertexShader,
+        fs:      { frags: [fragNsCommon, fragNsSplat] },
+    },
+    nsSymVelocityLayers: {
+        name:    'NSSymVelocityLayers',
+        defines: '#define USE_GLOBAL_UPERM 1\n#define NO_PLAIN_FOLD 1\n#define FF_MODE_GROUP 1\n#define INVERSIVE_FRAME_PERM24 1\n',
+        vs:      baseVertexShader,
+        fs:      { frags: [fragIsplane, fragInversiveSampler, fragPermutations24, fragInversiveFrame, fragNsCommon, fragNsSymVelocityLayers] },
+    },
+    nsSymPressureLayers: {
+        name:    'NSSymPressureLayers',
+        defines: '#define USE_GLOBAL_UPERM 1\n#define NO_PLAIN_FOLD 1\n#define FF_MODE_GROUP 1\n',
+        vs:      baseVertexShader,
+        fs:      { frags: [fragIsplane, fragInversiveSampler, fragPermutations24, fragNsCommon, fragNsSymPressureLayers] },
+    },
+    nsVelocityCoupling: {
+        name: 'NSVelocityCoupling',
+        vs:   baseVertexShader,
+        fs:   { frags: [fragNsVelocityCoupling] },
     },
 };
 
