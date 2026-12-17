@@ -676,6 +676,64 @@ test('multi-slice splat updates ALL slices before swap, handles exclusive carve,
     assert.ok(Math.abs(mock.texStore.get(dl.readTex).slices[1][pixIdx + 0] - 0.55) < 1e-6, 'aux load must recover slice 1');
 });
 
+test('changing color count preserves existing dye layers and leaves newly added layers empty (0)', () => {
+    const mock = sharedMock;
+    const dye = { width: 8, height: 8, read: { fbo: mock.gl.createFramebuffer(), attach() {} }, write: { fbo: mock.gl.createFramebuffer(), attach() {} }, swap() {} };
+    const ctx = createFluidContext({}, { simResolution: 8 });
+    ctx.init(mock, dye);
+
+    // Start with N = 2 and seed known values in layers 0 and 1 at pixel 5
+    ctx.setColorSymState({ active: true, n: 2, cosets: 'ba ba ba ba', generatorPerms: [], sidePerms: [] });
+    let dl = ctx.getDyeLayersBuffer();
+    const p = 5 * 4;
+    mock.texStore.get(dl.readTex).slices[0][p + 0] = 0.77;
+    mock.texStore.get(dl.readTex).slices[0][p + 1] = 0.44;
+
+    // Grow 2 -> 3 (same slice): layers 0 & 1 preserved, layer 2 empty
+    ctx.setColorSymState({ active: true, n: 3, cosets: 'acb acb bac', generatorPerms: [], sidePerms: [] });
+    dl = ctx.getDyeLayersBuffer();
+    assert.equal(dl.layerCount, 3);
+    let s0 = mock.texStore.get(dl.readTex).slices[0];
+    assert.ok(Math.abs(s0[p + 0] - 0.77) < 1e-6, 'layer 0 preserved on 2->3');
+    assert.ok(Math.abs(s0[p + 1] - 0.44) < 1e-6, 'layer 1 preserved on 2->3');
+    assert.equal(s0[p + 2], 0, 'new layer 2 must be empty (0) on 2->3');
+
+    // Paint layer 2, then grow 3 -> 6 (cross-slice S=1 -> S=2): layers 0..2 preserved, 3..5 empty
+    s0[p + 2] = 0.61;
+    ctx.setColorSymState({ active: true, n: 6, cosets: 'dummy6', generatorPerms: [], sidePerms: [] });
+    dl = ctx.getDyeLayersBuffer();
+    assert.equal(dl.layerCount, 6);
+    assert.equal(dl.sliceCount, 2);
+    s0 = mock.texStore.get(dl.readTex).slices[0];
+    let s1 = mock.texStore.get(dl.readTex).slices[1];
+    assert.ok(Math.abs(s0[p + 0] - 0.77) < 1e-6, 'layer 0 preserved on 3->6');
+    assert.ok(Math.abs(s0[p + 1] - 0.44) < 1e-6, 'layer 1 preserved on 3->6');
+    assert.ok(Math.abs(s0[p + 2] - 0.61) < 1e-6, 'layer 2 preserved on 3->6');
+    assert.equal(s0[p + 3], 0, 'new layer 3 must be empty (0) on 3->6');
+    assert.equal(s1[p + 0], 0, 'new layer 4 must be empty (0) on 3->6');
+    assert.equal(s1[p + 1], 0, 'new layer 5 must be empty (0) on 3->6');
+
+    // Shrink 6 -> 2 (S=2 -> S=1): layers 0..1 preserved, dropped channels zeroed
+    ctx.setColorSymState({ active: true, n: 2, cosets: 'ba ba ba ba', generatorPerms: [], sidePerms: [] });
+    dl = ctx.getDyeLayersBuffer();
+    assert.equal(dl.layerCount, 2);
+    assert.equal(dl.sliceCount, 1);
+    s0 = mock.texStore.get(dl.readTex).slices[0];
+    assert.ok(Math.abs(s0[p + 0] - 0.77) < 1e-6, 'layer 0 preserved on 6->2');
+    assert.ok(Math.abs(s0[p + 1] - 0.44) < 1e-6, 'layer 1 preserved on 6->2');
+    assert.equal(s0[p + 2], 0, 'dropped channel 2 must be zeroed on 6->2');
+    assert.equal(s0[p + 3], 0, 'dropped channel 3 must be zeroed on 6->2');
+
+    // Grow again 2 -> 4: dropped layer 2 stays empty (no stale resurrection)
+    ctx.setColorSymState({ active: true, n: 4, cosets: 'abdc bacd cdab', generatorPerms: [], sidePerms: [] });
+    dl = ctx.getDyeLayersBuffer();
+    s0 = mock.texStore.get(dl.readTex).slices[0];
+    assert.ok(Math.abs(s0[p + 0] - 0.77) < 1e-6, 'layer 0 preserved on 2->4');
+    assert.ok(Math.abs(s0[p + 1] - 0.44) < 1e-6, 'layer 1 preserved on 2->4');
+    assert.equal(s0[p + 2], 0, 'layer 2 stays empty on 2->4');
+    assert.equal(s0[p + 3], 0, 'layer 3 stays empty on 2->4');
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 5. Full PipelineManager + 5 Curated WP Color Presets + FluidSplatTool + PickTool
 // ─────────────────────────────────────────────────────────────────────────────
