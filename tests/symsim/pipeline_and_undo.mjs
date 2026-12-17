@@ -168,7 +168,7 @@ function makeFakeWorker(className, defaultId, opts = {}) {
     };
 }
 
-function makeHeadlessPipeline() {
+function makeHeadlessPipeline(extraOpts = {}) {
     let bufData = new Float32Array([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]); // 2x2 RG32F
     let initCalls = 0;
 
@@ -220,6 +220,7 @@ function makeHeadlessPipeline() {
             f.getObject('SimWorker'),
             f.getObject('SymWorker'),
         ],
+        ...extraOpts,
     });
 
     return {
@@ -729,6 +730,42 @@ function makeHeadlessPipeline() {
             assert.ok(html.includes('../css/boot-loader.css'), `${rel}: missing ../css/boot-loader.css`);
         }
     }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  7. PipelineManager saveSimData toggle (default ON, transient across preset loads)
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    let auxCalls = 0;
+    const fakeSimCtx = {
+        getAuxBufferData: () => { auxCalls++; return { velocity: { width: 4, height: 4 } }; },
+        setAuxBufferData: () => {},
+    };
+    const { pm } = makeHeadlessPipeline({
+        createContext: () => fakeSimCtx,
+    });
+    const params = pm.getParams();
+
+    // Defaults to ON and serializes buffer + auxBuffers (saveSimData itself is non-serializable)
+    assert.equal(params.saveSimData.getValue(), true, 'saveSimData must default to true');
+    assert.equal(params.saveSimData.serializable, false, 'saveSimData must be non-serializable so it persists across preset loads');
+
+    const withData = JSON.parse(JSON.stringify(params.getValue()));
+    assert.equal('saveSimData' in withData, false, 'saveSimData key must not pollute saved JSON');
+    assert.ok('auxBuffers' in withData && withData.auxBuffers !== null, 'auxBuffers serialized when saveSimData=true');
+    assert.equal(auxCalls, 1);
+
+    // Turning OFF omits both buffer and auxBuffers completely from JSON and makes zero aux reads
+    params.saveSimData.setValue(false);
+    auxCalls = 0;
+    const withoutData = JSON.parse(JSON.stringify(params.getValue()));
+    assert.equal('buffer' in withoutData, false, 'buffer must be omitted from JSON when saveSimData=false');
+    assert.equal('auxBuffers' in withoutData, false, 'auxBuffers must be omitted from JSON when saveSimData=false');
+    assert.equal(auxCalls, 0, 'getAuxBufferData must not be called when saveSimData=false');
+
+    // Loading a preset (initialize=true) must NOT reset saveSimData back to true
+    pm.setParamsMap({ enabled: true, stepsPerFrame: 2, gridSize: '512' }, true);
+    assert.equal(params.saveSimData.getValue(), false, 'saveSimData=false must persist across preset loads');
 }
 
 console.log('tests/symsim/pipeline_and_undo.mjs: ALL PASSED');
