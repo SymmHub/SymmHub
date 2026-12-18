@@ -37,6 +37,22 @@ For a point $p$ folded into $p_0 = g(p) \in F$ via a sequence of side crossings 
    - Allows each color class to carry its own $H$-symmetric velocity field (e.g., counter-rotating red and blue streams whose flow itself breaks $G$ down to $H$).
    - Uses a new `iToFundamentalDomainFramePerm24` helper in `lib/shaders/inversiveFrame.glsl.mjs` (extending the standalone `iReflectFrame` seam already built in Phase 2).
 
+### Visual & Physical Behavior: Why Shared Velocity Resists Color Mixing
+
+The two velocity modes produce qualitatively different mixing behavior because **one incompressible velocity field is a bijection (diffeomorphism) of the plane, whereas $N$ independent velocity fields are not**:
+
+- **Shared $G$-symmetric velocity (`shared (G)`) looks like immiscible marbled inks:**
+  - All dye classes obey $\partial_t u_k + \mathbf{v}(\mathbf{x}, t) \cdot \nabla u_k = -\alpha u_k$ under the *same* flow map $\Phi_t$. By uniqueness of ODE trajectories, streamlines cannot cross: two parcels starting at distinct locations never arrive at the same pixel simultaneously, so initially separated colors satisfy $u_a(\mathbf{x}, t) \cdot u_b(\mathbf{x}, t) = 0$ under exact advection.
+  - Because a single pressure field $P$ enforces $\nabla \cdot \mathbf{v} = 0$, a jet of one color physically *displaces* neighboring colors aside rather than passing through them — creating crisp stagnation boundaries and stretched, non-mixing marbling ribbons.
+  - The solver has viscosity for velocity, but no explicit molecular dye diffusion ($D \nabla^2 u_k = 0$), so the only blending occurs from 1–2 pixels of numerical interpolation blur along stretched filament edges.
+  - Full $G$-symmetry also forces $\mathbf{v} \cdot \mathbf{n} = 0$ on every reflection mirror wall, keeping plumes sliding along mirrors rather than crossing through one another.
+- **Per-class $H$-symmetric velocity (`per-class (H)`) looks like independent translucent ink sheets:**
+  - Each class $k$ evolves under its own velocity $\mathbf{v}_k$ and its own pressure $P_k$ ($\nabla \cdot \mathbf{v}_k = 0$ independently). At the same pixel $\mathbf{x}$, $\mathbf{v}_a$ and $\mathbf{v}_b$ can point in completely different directions, so trajectories freely cross.
+  - Pressure $P_a$ only pushes class $a$ — class $b$ feels no repulsion from it — and color-swapping mirror walls become permeable ($\mathbf{v}_a \cdot \mathbf{n}$ need not vanish). Plumes pass straight *through* one another across mirrors, producing broad regions where multiple $u_k(\mathbf{x}, t) > 0$ overlap and are blended by the ink compositor (`light` / `mix` / `print`) like stacked transparent ink layers.
+- **Interpolating between the two regimes:**
+  - **`layer drag` (`velocityCoupling`)** in `per-class (H)` mode relaxes each $\mathbf{v}_k$ toward the $G$-symmetric mean $\bar{\mathbf{v}}$ via $\mathbf{v}_k \leftarrow \bar{\mathbf{v}} + (\mathbf{v}_k - \bar{\mathbf{v}}) e^{-\gamma \Delta t}$: `0` gives fully independent overlapping sheets; intermediate values (`1`–`5`) add viscous inter-layer drag so crossing jets pull neighboring colors along; very high values lock all layers onto $\bar{\mathbf{v}}$ and recover the non-mixing marbled look of `shared (G)`.
+  - Conversely, soft color bleeding inside `shared (G)` would require adding an explicit dye diffusion step ($D \nabla^2 u_k$) so adjacent marbled filaments diffuse across their sharp boundaries.
+
 ---
 
 ## 3. GPU Data Layout (Zero Overhead When Off)
