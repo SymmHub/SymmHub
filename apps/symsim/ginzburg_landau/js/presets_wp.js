@@ -1,4 +1,9 @@
 export const presets=`
+wp_2222_2color_territories.json
+wp_s632_3color_kaleidoscope.json
+wp_632_3color_rps_print.json
+wp_s442_4color_overlap.json
+wp_333_3color_manakov.json
 par-24-07-16-14-42-11-186.json
 par-24-07-16-14-42-54-991.json
 par-24-07-16-14-44-36-539.json

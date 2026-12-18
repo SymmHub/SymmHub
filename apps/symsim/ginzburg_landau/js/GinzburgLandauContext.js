@@ -1,0 +1,836 @@
+/**
+ * GinzburgLandauContext.js
+ *
+ * Shared multi-buffer simulation context for the orbifold Ginzburg-Landau
+ * pipeline (passed as the 3rd argument to workers by PipelineManager).
+ *
+ * Zero VRAM overhead when color symmetry is OFF (`colorMode === 'off'`):
+ *   - Primary buffer aliases PipelineManager's RG32F DoubleFBO.
+ *   - `mLayers` (ping-pong RGBA32F/RGBA16F TEXTURE_2D_ARRAY of depth ceil(N / 2),
+ *     packing 2 complex fields per RGBA slice) is allocated lazily ONLY when
+ *     subgroup color symmetry is active (`2 <= N <= 24`, cosets-only).
+ *   - `mFoldLut` (MRT RGBA32F geom + RGBA32UI perm) caches the static
+ *     simulation-grid orbifold fold once per group/subgroup/metric change so
+ *     every-substep ghost-halo symmetrization executes with zero folding loops
+ *     and zero interior resampling blur.
+ */
+
+import {
+    makeMultiComponentPatternData,
+    initFragments,
+    GL_programs,
+    gsFragments,
+    foldPointWithFrameAndPerm,
+    transformWithFrame,
+    resolveMetricParams,
+    detectHalfPlaneModel,
+    isFoldBufferSupported,
+    MAX_COLORS_COUNT,
+    SPLANE_PLANE,
+    SPLANE_SPHERE,
+    saveBufferData,
+    loadBufferData,
+    fa2str,
+    str2fa,
+} from './modules.js';
+
+const UV_QUAD_UNI = {
+    u_aspect:   1.0,
+    u_scale:    0.5,
+    u_rotation: 0.0,
+    u_center:   [0.5, 0.5],
+};
+
+const WORLD_QUAD_UNI = {
+    u_aspect:   1.0,
+    u_scale:    1.0,
+    u_rotation: 0.0,
+    u_center:   [0.0, 0.0],
+};
+
+function swapHome(c, placement) {
+    return (c === 0) ? placement : ((c === placement) ? 0 : c);
+}
+
+/**
+ * Pure check: returns true iff every permutation p in `perms` is a pure cyclic
+ * shift p[k] = (k + s_p) mod N (required for cyclic Rock-Paper-Scissors
+ * asymmetric coupling k+1 vs k-1 to commute identically with the color group).
+ */
+export function isCyclicShiftGroup(perms, n) {
+    if (!Array.isArray(perms) || perms.length === 0 || !(n >= 3)) return false;
+    for (let i = 0; i < perms.length; i++) {
+        const p = perms[i];
+        if (!Array.isArray(p) || p.length !== n) return false;
+        const shift = ((p[0] | 0) % n + n) % n;
+        for (let k = 0; k < n; k++) {
+            if (p[k] !== ((k + shift) % n)) return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * Estimate the centroid and bounding radius of the group's fundamental domain
+ * inside simulation coordinates [-1, 1]^2 (works for Wallpaper, Poincaré disk,
+ * Poincaré UHP half-plane, and spherical orbifolds).
+ */
+export function estimateDomainBounds(group) {
+    const fallback = { center: [0, 0], radius: 0.45 };
+    if (!group || typeof group.getFundDomain !== 'function') return fallback;
+    const fd = group.getFundDomain();
+    if (!Array.isArray(fd) || fd.length === 0) return fallback;
+
+    const isInside = (x, y) => {
+        for (let i = 0; i < fd.length; i++) {
+            const sp = fd[i];
+            if (!sp || !Array.isArray(sp.v)) continue;
+            const v = sp.v;
+            if (sp.type === SPLANE_PLANE) {
+                const d = x * v[0] + y * v[1] - (v[3] || 0);
+                if (d > 1e-6) return false;
+            } else if (sp.type === SPLANE_SPHERE) {
+                const dx = x - v[0], dy = y - v[1];
+                const r = v[3];
+                const sgn = r >= 0 ? 1 : -1;
+                const d = sgn * (Math.hypot(dx, dy) - Math.abs(r));
+                if (d > 1e-6) return false;
+            }
+        }
+        return true;
+    };
+
+    const hp = detectHalfPlaneModel(group);
+    const N = 29;
+    let sumX = 0, sumY = 0, count = 0;
+    const pts = [];
+    for (let iy = 0; iy < N; iy++) {
+        const y = -0.94 + (1.88 * iy) / (N - 1);
+        for (let ix = 0; ix < N; ix++) {
+            const x = -0.94 + (1.88 * ix) / (N - 1);
+            if (hp) {
+                const sd = hp.normal[0] * x + hp.normal[1] * y - hp.offset;
+                if (sd <= 0.05) continue;
+            }
+            if (isInside(x, y)) {
+                sumX += x;
+                sumY += y;
+                count++;
+                pts.push([x, y]);
+            }
+        }
+    }
+    if (count < 4) return fallback;
+
+    const cx = sumX / count;
+    const cy = sumY / count;
+    let maxD = 0;
+    for (let i = 0; i < pts.length; i++) {
+        const d = Math.hypot(pts[i][0] - cx, pts[i][1] - cy);
+        if (d > maxD) maxD = d;
+    }
+    return {
+        center: [cx, cy],
+        radius: Math.max(0.15, Math.min(0.85, maxD)),
+    };
+}
+
+/**
+ * Create a GinzburgLandauContext bound to PipelineManager's lifecycle API.
+ */
+export function createGinzburgLandauContext(api = {}) {
+    let mGLCtx       = null;
+    let mMainBuffer  = null;
+    let mGroup       = null;
+    let mGroupTables = null;
+    let mUseHalf     = false;
+    let mManualFilter = false;
+
+    // Coupled Multi-Component S_N color-symmetry state & GPU resources
+    let mColorSym     = null;  // descriptor pushed by GLSymmetrizationWorker
+    let mLayers       = null;  // lazy ping-pong RGBA32F/RGBA16F TEXTURE_2D_ARRAY (depth ceil(N/2))
+    let mActiveClass  = 0;
+    let mOnClassChange = null;
+    let mDomainBounds = { center: [0, 0], radius: 0.45 };
+
+    // Static simulation-grid Fold LUT (MRT: RGBA32F geom + RGBA32UI invPerm)
+    let mFoldLut      = null;
+    let mFoldLutKey   = '';
+    let mLutSupported = null;
+    let mDummyUintTex = null;
+    let mMetricParams = resolveMetricParams(null, 'auto', 1.0);
+    let mMetricKey    = '0:0,0:0,1:0:1';
+
+    function getDummyUintTex() {
+        if (!mGLCtx || !mGLCtx.gl) return null;
+        if (!mDummyUintTex) {
+            const gl = mGLCtx.gl;
+            gl.activeTexture(gl.TEXTURE0);
+            const t = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D, t);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, 1, 1, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, new Uint32Array([0, 0, 0, 0]));
+            gl.bindTexture(gl.TEXTURE_2D, null);
+            mDummyUintTex = t;
+        }
+        return mDummyUintTex;
+    }
+
+    function resolveFloatFormats(glCtx) {
+        const gl  = glCtx.gl;
+        const ext = glCtx.ext;
+        const extLinear = (ext && ext.supportLinearFiltering !== undefined)
+            ? !!ext.supportLinearFiltering
+            : !!(gl && typeof gl.getExtension === 'function' && gl.getExtension('OES_texture_float_linear'));
+        mUseHalf = !extLinear && !!(gl.RGBA16F && gl.HALF_FLOAT);
+        mManualFilter = !extLinear && !mUseHalf;
+        return {
+            rgbaIntFmt: mUseHalf ? gl.RGBA16F : gl.RGBA32F,
+            rgbaType:   mUseHalf ? gl.HALF_FLOAT : gl.FLOAT,
+            filter:     mManualFilter ? gl.NEAREST : gl.LINEAR,
+        };
+    }
+
+    function disposeLayers(gl) {
+        if (!gl || !mLayers) return;
+        try {
+            if (mLayers.readTex)  gl.deleteTexture(mLayers.readTex);
+            if (mLayers.writeTex) gl.deleteTexture(mLayers.writeTex);
+            for (const t of (mLayers.readFBOs || []))  if (t && t.fbo) gl.deleteFramebuffer(t.fbo);
+            for (const t of (mLayers.writeFBOs || [])) if (t && t.fbo) gl.deleteFramebuffer(t.fbo);
+        } catch (_) { /* ignore */ }
+        mLayers = null;
+    }
+
+    function disposeFoldLut(gl) {
+        if (!gl || !mFoldLut) return;
+        try {
+            if (mFoldLut.geomTex) gl.deleteTexture(mFoldLut.geomTex);
+            if (mFoldLut.permTex) gl.deleteTexture(mFoldLut.permTex);
+            if (mFoldLut.fbo)     gl.deleteFramebuffer(mFoldLut.fbo);
+        } catch (_) { /* ignore */ }
+        mFoldLut = null;
+        mFoldLutKey = '';
+    }
+
+    function allocateLayers(width, height, layerCount) {
+        if (!mGLCtx || !mGLCtx.gl) return null;
+        const gl = mGLCtx.gl;
+        const n = Math.max(2, Math.min(MAX_COLORS_COUNT, layerCount | 0));
+        const sliceCount = Math.ceil(n / 2);
+
+        if (mLayers && mLayers.width === width && mLayers.height === height
+            && mLayers.sliceCount === sliceCount && mLayers.layerCount === n) {
+            return mLayers;
+        }
+        disposeLayers(gl);
+
+        const fmt = resolveFloatFormats(mGLCtx);
+        const makeTexArray = () => {
+            const tex = gl.createTexture();
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+            gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, fmt.filter);
+            gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, fmt.filter);
+            gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.texImage3D(
+                gl.TEXTURE_2D_ARRAY, 0, fmt.rgbaIntFmt,
+                width, height, sliceCount, 0,
+                gl.RGBA, fmt.rgbaType, null,
+            );
+            gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+            return tex;
+        };
+
+        const makeSliceFBOs = (tex) => {
+            const out = [];
+            for (let s = 0; s < sliceCount; s++) {
+                const fbo = gl.createFramebuffer();
+                gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+                gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, tex, 0, s);
+                gl.viewport(0, 0, width, height);
+                gl.clearColor(0, 0, 0, 0);
+                gl.clear(gl.COLOR_BUFFER_BIT);
+                out.push({ fbo, width, height });
+            }
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            return out;
+        };
+
+        const readTex   = makeTexArray();
+        const writeTex  = makeTexArray();
+        const readFBOs  = makeSliceFBOs(readTex);
+        const writeFBOs = makeSliceFBOs(writeTex);
+
+        mLayers = {
+            readTex,
+            writeTex,
+            readFBOs,
+            writeFBOs,
+            width,
+            height,
+            layerCount: n,
+            sliceCount,
+            internalFormat: fmt.rgbaIntFmt,
+            type:           fmt.rgbaType,
+            swap() {
+                const t = this.readTex;  this.readTex  = this.writeTex;  this.writeTex  = t;
+                const f = this.readFBOs; this.readFBOs = this.writeFBOs; this.writeFBOs = f;
+            },
+        };
+        return mLayers;
+    }
+
+    function ensureFoldLutStorage(width, height) {
+        if (!mGLCtx || !mGLCtx.gl) return null;
+        const gl = mGLCtx.gl;
+        if (mLutSupported === null) mLutSupported = isFoldBufferSupported(gl);
+        if (!mLutSupported) return null;
+
+        if (mFoldLut && mFoldLut.width === width && mFoldLut.height === height) {
+            return mFoldLut;
+        }
+        disposeFoldLut(gl);
+
+        gl.activeTexture(gl.TEXTURE0);
+        const geomTex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, geomTex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, width, height, 0, gl.RGBA, gl.FLOAT, null);
+
+        const permTex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, permTex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, width, height, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, null);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+
+        const fbo = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, geomTex, 0);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, permTex, 0);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+        const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+        if (!ok) {
+            gl.deleteFramebuffer(fbo);
+            gl.deleteTexture(geomTex);
+            gl.deleteTexture(permTex);
+            mLutSupported = false;
+            return null;
+        }
+
+        mFoldLut = { fbo, geomTex, permTex, width, height };
+        mFoldLutKey = '';
+        return mFoldLut;
+    }
+
+    function invalidateFoldLut() {
+        mFoldLutKey = '';
+    }
+
+    function setMetricParams(mp) {
+        if (!mp) return;
+        const key = `${mp.kind}:${mp.center?.[0]?.toFixed(4)},${mp.center?.[1]?.toFixed(4)}:${mp.normal?.[0]?.toFixed(4)},${mp.normal?.[1]?.toFixed(4)}:${(mp.offset || 0).toFixed(4)}:${(mp.radius || 1).toFixed(4)}:${(mp.minMu || 0.05).toFixed(4)}`;
+        mMetricParams = mp;
+        if (key !== mMetricKey) {
+            mMetricKey = key;
+            mFoldLutKey = '';
+        }
+    }
+
+    /**
+     * Bake the static simulation-grid Fold LUT if group/subgroup/iterations/metric
+     * changed since last bake. Returns `{ geomTex, permTex }` or null if MRT is unavailable.
+     */
+    function ensureFoldLut({ groupDataSampler, permUni, iterations, groupKey, permKey }) {
+        if (!mGLCtx || !mGLCtx.gl || !mMainBuffer || !groupDataSampler) return null;
+        const w = mMainBuffer.width;
+        const h = mMainBuffer.height;
+        const lut = ensureFoldLutStorage(w, h);
+        if (!lut) return null;
+
+        const key = `${w}x${h}|${groupKey || ''}|${permKey || ''}|${iterations | 0}|${mMetricKey}`;
+        if (mFoldLutKey === key) return lut;
+
+        const gl = mGLCtx.gl;
+        const prog = GL_programs.getProgram(gl, 'glFoldLut');
+        if (!prog) return null;
+
+        gl.disable(gl.BLEND);
+        gl.viewport(0, 0, w, h);
+        prog.bind();
+        prog.setUniforms({
+            ...WORLD_QUAD_UNI,
+            u_aspect: h / w,
+        });
+        const mp = mMetricParams || resolveMetricParams(mGroup, 'auto', 1.0);
+        const fastPermTex = permUni.uFastPermData || getDummyUintTex();
+        prog.setUniforms({
+            uGroupData:       groupDataSampler,
+            uPermData:        permUni.uPermData,
+            uPermSize:        permUni.uPermSize,
+            uAnchorPerm:      permUni.uAnchorPerm,
+            uFastPermEnabled: !!(permUni.uFastPermEnabled && permUni.uFastPermData),
+            uFastPermData:    fastPermTex,
+            uIterations:      iterations | 0,
+            uNoFastFold:      false,
+            uMetricKind:      mp.kind,
+            uMetricCenter:    mp.center,
+            uMetricNormal:    mp.normal || [0, 1],
+            uMetricOffset:    mp.offset || 0,
+            uMetricRadius:    mp.radius,
+            uMetricMinMu:     mp.minMu,
+            uManualFilter:    mManualFilter,
+        });
+
+        prog.blit({ fbo: lut.fbo, textures: [lut.geomTex, lut.permTex], width: w, height: h });
+        mFoldLutKey = key;
+        return lut;
+    }
+
+    // ── Lifecycle hooks called by PipelineManager ────────────────────────────
+
+    function init(glCtx, mainBuffer) {
+        mGLCtx = glCtx;
+        mMainBuffer = mainBuffer;
+        initFragments(gsFragments);
+        resolveFloatFormats(glCtx);
+        if (mColorSym && mColorSym.active && mMainBuffer) {
+            allocateLayers(mMainBuffer.width, mMainBuffer.height, mColorSym.n);
+        }
+    }
+
+    function onResize(mainBuffer) {
+        mMainBuffer = mainBuffer;
+        invalidateFoldLut();
+        if (mGLCtx && mColorSym && mColorSym.active && mMainBuffer) {
+            allocateLayers(mMainBuffer.width, mMainBuffer.height, mColorSym.n);
+        }
+    }
+
+    function setGroup(group) {
+        mGroup = group;
+        mDomainBounds = estimateDomainBounds(group);
+        invalidateFoldLut();
+    }
+
+    function setGroupTables(tables) {
+        mGroupTables = tables;
+    }
+
+    // ── Color-symmetry state & layer management ──────────────────────────────
+
+    function isColorSymActive() {
+        return !!(mColorSym && mColorSym.active && mColorSym.n >= 2);
+    }
+
+    function getColorSymState() {
+        return mColorSym;
+    }
+
+    function getLayerCount() {
+        return isColorSymActive() ? mColorSym.n : 1;
+    }
+
+    function getLayersBuffer() {
+        if (!isColorSymActive()) return null;
+        if (!mLayers && mGLCtx && mMainBuffer) {
+            allocateLayers(mMainBuffer.width, mMainBuffer.height, mColorSym.n);
+        }
+        return mLayers;
+    }
+
+    function setColorSymState(nextState) {
+        const prev = mColorSym;
+        const prevActive = !!(prev && prev.active && prev.n >= 2);
+        const nextActive = !!(nextState && nextState.active && nextState.n >= 2);
+        const activeChanged = prevActive !== nextActive;
+        const layerCountChanged = (prevActive ? prev.n : 1) !== (nextActive ? nextState.n : 1);
+        const cosetsChanged = (prev?.cosets || '') !== (nextState?.cosets || '');
+
+        mColorSym = nextActive ? { ...nextState } : null;
+
+        if (!nextActive) {
+            if (mGLCtx && mGLCtx.gl) disposeLayers(mGLCtx.gl);
+            mActiveClass = 0;
+        } else {
+            if (mActiveClass >= nextState.n) {
+                mActiveClass = 0;
+                if (mOnClassChange) mOnClassChange(mActiveClass);
+            }
+            if (mGLCtx && mMainBuffer) {
+                allocateLayers(mMainBuffer.width, mMainBuffer.height, nextState.n);
+            }
+        }
+
+        if (activeChanged || layerCountChanged || cosetsChanged) {
+            invalidateFoldLut();
+        }
+
+        return { activeChanged, layerCountChanged, cosetsChanged };
+    }
+
+    // ── Preview composite (syncs primary RG32F for Colormap / Bumpmap / Slice) ─
+
+    function syncPreviewBuffer() {
+        if (!mGLCtx || !mGLCtx.gl || !mMainBuffer || !mLayers || !isColorSymActive()) return;
+        const gl = mGLCtx.gl;
+        const prog = GL_programs.getProgram(gl, 'glPreviewComposite');
+        if (!prog) return;
+
+        gl.disable(gl.BLEND);
+        gl.viewport(0, 0, mMainBuffer.width, mMainBuffer.height);
+        prog.bind();
+        prog.setUniforms(UV_QUAD_UNI);
+        prog.setUniforms({
+            uGLLayers:   mLayers.readTex,
+            uLayerCount: mLayers.layerCount,
+            uSliceCount: mLayers.sliceCount,
+        });
+        prog.blit(mMainBuffer.write);
+        mMainBuffer.swap();
+    }
+
+    // ── Interactive color-class brush / vortex splat ─────────────────────────
+
+    function splatColorLayer(opt = {}) {
+        if (!mGLCtx || !mGLCtx.gl || !mLayers || !isColorSymActive()) return false;
+        const gl = mGLCtx.gl;
+        const prog = GL_programs.getProgram(gl, 'glSplatLayer');
+        if (!prog) return false;
+
+        const cs = mColorSym;
+        const n = cs.n;
+        const rawPt = Array.isArray(opt.point) ? opt.point : [0, 0];
+        const radius = Math.max(0.01, Number(opt.radius) || 0.12);
+        const strength = Math.max(0, Math.min(1, Number(opt.strength) ?? 0.85));
+        const vortexMode = !!opt.vortexMode;
+        const vortexTwist = Number.isFinite(opt.vortexTwist) ? opt.vortexTwist : 1.0;
+        const vortexWave = Number.isFinite(opt.vortexWave) ? opt.vortexWave : 5.0;
+        const exclusive = opt.exclusive !== false;
+        const brushValue = Array.isArray(opt.value) ? opt.value : [1.0, 0.0];
+        const screenColor = ((opt.layerIndex ?? mActiveClass) % n + n) % n;
+        const unswapped = swapHome(screenColor, cs.placement || 0);
+
+        // Fold cursor point into F and map screen color -> home layer inside F
+        const stamps = [];
+        if (mGroup && Array.isArray(cs.sidePerms) && cs.sidePerms.length > 0) {
+            const folded = foldPointWithFrameAndPerm(mGroup, rawPt, cs.sidePerms, false);
+            if (!folded.inDomain) return false;
+            const homeLayer = (folded.invPerm && folded.invPerm.length === n)
+                ? folded.invPerm[unswapped] : unswapped;
+            stamps.push({ pt: folded.pnt, layer: homeLayer, twist: folded.det < 0 ? -vortexTwist : vortexTwist });
+
+            // Also stamp immediate crown neighbor images near walls so strokes cross boundaries seamlessly
+            const revTrs = (typeof mGroup.getReverseITransforms === 'function')
+                ? mGroup.getReverseITransforms() : [];
+            for (let g = 0; g < revTrs.length && g < cs.sidePerms.length; g++) {
+                const nb = transformWithFrame(revTrs[g], folded.pnt);
+                if (Math.abs(nb.pnt[0]) <= 1.25 && Math.abs(nb.pnt[1]) <= 1.25) {
+                    const nbLayer = cs.sidePerms[g][homeLayer];
+                    stamps.push({ pt: nb.pnt, layer: nbLayer, twist: (folded.det * nb.det) < 0 ? -vortexTwist : vortexTwist });
+                }
+            }
+        } else {
+            stamps.push({ pt: rawPt, layer: unswapped, twist: vortexTwist });
+        }
+
+        gl.disable(gl.BLEND);
+        gl.viewport(0, 0, mLayers.width, mLayers.height);
+        prog.bind();
+        prog.setUniforms(UV_QUAD_UNI);
+
+        for (const st of stamps) {
+            for (let s = 0; s < mLayers.sliceCount; s++) {
+                prog.setUniforms({
+                    uGLLayers:    mLayers.readTex,
+                    uSliceIndex:  s,
+                    uLayerCount:  mLayers.layerCount,
+                    uTargetLayer: st.layer,
+                    uPoint:       st.pt,
+                    uRadius:      radius,
+                    uStrength:    strength,
+                    uBrushValue:  brushValue,
+                    uVortexMode:  vortexMode,
+                    uVortexTwist: st.twist,
+                    uVortexWave:  vortexWave,
+                    uExclusive:   exclusive,
+                });
+                prog.blit(mLayers.writeFBOs[s]);
+            }
+            mLayers.swap();
+        }
+
+        applySymmetry('layers', { silent: true });
+        syncPreviewBuffer();
+        return true;
+    }
+
+    // ── Snapshots & Binary Save/Load ─────────────────────────────────────────
+
+    function readLayersFloat() {
+        if (!mGLCtx || !mGLCtx.gl || !mLayers) return null;
+        const gl = mGLCtx.gl;
+        const { width, height, sliceCount } = mLayers;
+        const sliceLen = 4 * width * height;
+        const out = new Float32Array(sliceLen * sliceCount);
+        const tmp = new Float32Array(sliceLen);
+        for (let s = 0; s < sliceCount; s++) {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, mLayers.readFBOs[s].fbo);
+            gl.readPixels(0, 0, width, height, gl.RGBA, gl.FLOAT, tmp);
+            out.set(tmp, s * sliceLen);
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        return out;
+    }
+
+    function writeLayersFloat(fa, width, height, layerCount) {
+        if (!mGLCtx || !mGLCtx.gl || !fa) return;
+        const gl = mGLCtx.gl;
+        const layers = allocateLayers(width, height, layerCount);
+        if (!layers) return;
+        const sliceLen = 4 * width * height;
+        if (fa.length < sliceLen * layers.sliceCount) return;
+
+        // Upload RGBA float into both read and write texture arrays
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        const upload = (tex) => {
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+            if (layers.type === gl.FLOAT) {
+                gl.texSubImage3D(
+                    gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0,
+                    width, height, layers.sliceCount,
+                    gl.RGBA, gl.FLOAT, fa,
+                );
+            } else {
+                // Convert Float32 -> Uint16 half-float fallback if needed
+                const halfData = float32ToFloat16Array(fa.subarray(0, sliceLen * layers.sliceCount));
+                gl.texSubImage3D(
+                    gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0,
+                    width, height, layers.sliceCount,
+                    gl.RGBA, gl.HALF_FLOAT, halfData,
+                );
+            }
+            gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+        };
+        upload(layers.readTex);
+        upload(layers.writeTex);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+        syncPreviewBuffer();
+    }
+
+    function captureAuxSnapshot() {
+        if (!isColorSymActive() || !mLayers) return null;
+        const data = readLayersFloat();
+        if (!data) return null;
+        return {
+            width:      mLayers.width,
+            height:     mLayers.height,
+            layerCount: mLayers.layerCount,
+            data,
+        };
+    }
+
+    function restoreAuxSnapshot(snap) {
+        if (!snap || !snap.data) return;
+        writeLayersFloat(snap.data, snap.width, snap.height, snap.layerCount);
+    }
+
+    function getAuxBufferData() {
+        if (!isColorSymActive() || !mLayers) return null;
+        const { width, height, sliceCount, layerCount } = mLayers;
+        return {
+            glLayers: {
+                layerCount,
+                sliceCount,
+                data: saveBufferData({
+                    name:          'GinzburgLandau.glLayers',
+                    width,
+                    height:        height * sliceCount,
+                    components:    4,
+                    useBinary:     true,
+                    readData:      readLayersFloat,
+                    getLegacyData: () => fa2str(readLayersFloat()),
+                }),
+            },
+        };
+    }
+
+    function setAuxBufferData(aux) {
+        if (!aux || !aux.glLayers || !aux.glLayers.data) return;
+        const info = aux.glLayers;
+        const layerCount = info.layerCount | 0;
+        const sliceCount = Math.max(1, info.sliceCount | 0);
+        if (layerCount < 2) return;
+        loadBufferData({
+            data:          info.data,
+            setLegacyData: (d) => {
+                const fa = str2fa(d.buffer);
+                writeLayersFloat(fa, d.width, Math.floor(d.height / sliceCount), layerCount);
+            },
+            onLoaded: ({ data, width, height }) => {
+                writeLayersFloat(data, width, Math.floor(height / sliceCount), layerCount);
+            },
+        });
+    }
+
+    // ── PatternData & ComplexColorLayers descriptor ──────────────────────────
+
+    function getComplexColorLayers() {
+        if (!isColorSymActive() || !mLayers) return null;
+        const cs = mColorSym;
+        return {
+            texture:        mLayers.readTex,
+            n:              cs.n,
+            generatorPerms: cs.generatorPerms,
+            sidePerms:      cs.sidePerms,
+            placement:      cs.placement,
+            inks:           cs.inks,
+            waveMode:       cs.waveMode,
+            phaseOffset:    cs.phaseOffset,
+            waveFreq:       cs.waveFreq,
+            waveGain:       cs.waveGain,
+            colors:         cs.colors,
+            alphas:         cs.alphas,
+            mask:           cs.mask,
+            paper:          cs.paper,
+        };
+    }
+
+    function getPatternData(mainBuffer) {
+        const primary = mainBuffer || mMainBuffer;
+        return makeMultiComponentPatternData({
+            components: [
+                { name: 'gl', buffer: primary },
+            ],
+            getComplexColorLayers,
+        });
+    }
+
+    function getComponentTree() {
+        return [{ id: 'gl', name: 'Ginzburg-Landau' }];
+    }
+
+    function applySymmetry(which = 'all', opt = {}) {
+        if (api && typeof api.applySymmetry === 'function') {
+            api.applySymmetry(which, opt);
+        }
+    }
+
+    function hasActiveSymmetrization() {
+        if (!api || typeof api.getWorkers !== 'function') return false;
+        const workers = api.getWorkers() || [];
+        return workers.some(w => {
+            if (!w || !w.enabled) return false;
+            const cls = typeof w.getClassName === 'function' ? w.getClassName() : '';
+            return /Symmetrization/i.test(String(cls));
+        });
+    }
+
+    function clearColorLayers() {
+        if (!mGLCtx || !mGLCtx.gl || !mLayers || !isColorSymActive()) return false;
+        const gl = mGLCtx.gl;
+        gl.clearColor(0, 0, 0, 0);
+        for (let s = 0; s < mLayers.sliceCount; s++) {
+            gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, mLayers.readFBOs[s].fbo);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, mLayers.writeFBOs[s].fbo);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+        }
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+        syncPreviewBuffer();
+        return true;
+    }
+
+    function dispose(gl) {
+        const g = gl || mGLCtx?.gl;
+        if (!g) return;
+        disposeLayers(g);
+        disposeFoldLut(g);
+        if (mDummyUintTex) {
+            try { g.deleteTexture(mDummyUintTex); } catch (_) { /* ignore */ }
+            mDummyUintTex = null;
+        }
+    }
+
+    return {
+        init,
+        onResize,
+        setGroup,
+        setGroupTables,
+        getGroup:                () => mGroup,
+        getGroupTables:          () => mGroupTables,
+        getDomainBounds:         () => mDomainBounds,
+        setMetricParams,
+        getMetricParams:         () => mMetricParams,
+        usesManualFilter:        () => mManualFilter,
+        isColorSymActive,
+        getColorSymState,
+        setColorSymState,
+        getLayerCount,
+        getLayersBuffer,
+        ensureFoldLut,
+        invalidateFoldLut,
+        getDummyUintTex,
+        syncPreviewBuffer,
+        splatColorLayer,
+        clearColorLayers,
+        applySymmetry,
+        requestReinit:           () => api?.requestReinit?.(),
+        isLoading:               () => !!(api && typeof api.isLoading === 'function' && api.isLoading()),
+        notifyImageChanged:      () => api?.notifyImageChanged?.(),
+        beginBufferEdit:         (label) => api?.beginBufferEdit?.(label),
+        markBufferDirty:         () => api?.markBufferDirty?.(),
+        endBufferEdit:           () => api?.endBufferEdit?.(),
+        hasActiveSymmetrization,
+        getActiveClass:          () => mActiveClass,
+        setActiveClass:          (k) => {
+            const n = getLayerCount();
+            mActiveClass = ((k | 0) % n + n) % n;
+            if (mOnClassChange) mOnClassChange(mActiveClass);
+        },
+        setOnClassChange:        (fn) => { mOnClassChange = fn; },
+        captureAuxSnapshot,
+        restoreAuxSnapshot,
+        getAuxBufferData,
+        setAuxBufferData,
+        getComplexColorLayers,
+        getPatternData,
+        getComponentTree,
+        dispose,
+    };
+}
+
+// Minimal IEEE-754 float32 -> float16 encoder for RGBA16F upload fallback
+function float32ToFloat16Array(src) {
+    const out = new Uint16Array(src.length);
+    const f32 = new Float32Array(1);
+    const u32 = new Uint32Array(f32.buffer);
+    for (let i = 0; i < src.length; i++) {
+        f32[0] = src[i];
+        const x = u32[0];
+        const sign = (x >> 16) & 0x8000;
+        const exp  = ((x >> 23) & 0xff) - 112;
+        const mant = x & 0x7fffff;
+        if (exp <= 0) {
+            out[i] = sign;
+        } else if (exp >= 31) {
+            out[i] = sign | 0x7c00;
+        } else {
+            out[i] = sign | (exp << 10) | (mant >> 13);
+        }
+    }
+    return out;
+}

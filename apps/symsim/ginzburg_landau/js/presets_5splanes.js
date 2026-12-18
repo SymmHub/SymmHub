@@ -1,4 +1,7 @@
 export const presets=`
+5sp_3333_uhp_2color.json
+5sp_3333_uhp_3color_bands.json
+5sp_3322_s5_uhp_3color_print.json
 par-25-06-15-11-13-01-546.json
 par-25-06-15-14-29-16-361.json
 par-25-06-15-14-33-23-376.json

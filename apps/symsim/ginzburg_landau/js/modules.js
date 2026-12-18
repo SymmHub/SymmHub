@@ -18,6 +18,16 @@ export {
     gsFragments,
 } from './ginzburg_landau_programs.js';
 
+export {
+    createGinzburgLandauContext,
+    isCyclicShiftGroup,
+    estimateDomainBounds,
+} from './GinzburgLandauContext.js';
+
+export {
+    GLSymmetrizationWorker,
+    GL_COLOR_MODES,
+} from './GLSymmetrizationWorker.js';
 
 export {
     GinzburgLandauWorker,
@@ -25,6 +35,11 @@ export {
 
 export {
     GinzburgLandauInitializer,
+    COLOR_INIT_PATCHES,
+    COLOR_INIT_NOISE,
+    COLOR_INIT_VORTICES,
+    COLOR_INIT_CLEAR,
+    COLOR_INIT_TYPES,
 } from './GinzburgLandauInitializer.js';
 
 export {
@@ -32,11 +47,18 @@ export {
 } from './GinzburgLandauUpgradeData.js';
 
 export {
+    createGLBrushTool,
+} from './GLBrushTool.js';
+
+export {
     startSymSim,
+    createSymSimVisualizationManager,
 } from '../../js/modules.js';
 
 export {
     runGinzburgLandau,
+    makeGLWorkerFactory,
+    makeGLVisualizationManager,
 } from './ginzburg_landau_app.js';
 
 export {
@@ -44,8 +66,13 @@ export {
     makePipelineManagerCreator,
     SymmetrizationWorker,
     MaskWorker,
+    VisualizationImage,
+    VisualizationColormap,
+    VisualizationColorTiles,
+    VisualizationTexmap,
+    VisualizationBumpmap,
+    VisualizationOverlay,
 } from '../../../../lib/symhublib/symhublib.js';
-
 
 export {
     DatGUI,
@@ -71,23 +98,54 @@ export {
     programBuilder,
     initFragments,
     appendThumbnails,
-    makeSamplesArray,    
+    makeSamplesArray,
     InversiveNavigator,
     makePatternData,
-
+    makeMultiComponentPatternData,
+    METRIC_MODES,
+    METRIC_KIND_EUCLIDEAN,
+    METRIC_KIND_HYPERBOLIC,
+    METRIC_KIND_SPHERICAL,
+    METRIC_KIND_HALFPLANE,
+    detectHalfPlaneModel,
+    resolveMetricParams,
+    evalConformalMetric,
+    foldPointWithFrameAndPerm,
+    transformWithFrame,
+    isFoldBufferSupported,
+    createPerm24FoldState,
+    makeSubgroupChooser,
+    ColorTiles,
+    FLUID_INK_MODES,
+    FLUID_INK_LIGHT,
+    FLUID_INK_MIX,
+    FLUID_INK_PRINT,
+    COMPLEX_WAVE_MODES,
+    COMPLEX_WAVE_CREST,
+    COMPLEX_WAVE_BANDS,
+    COMPLEX_WAVE_AMPLITUDE,
+    COMPLEX_WAVE_PHASE_SHADED,
+    MAX_COLORS_COUNT,
+    packFastFoldFloatData,
 }
 from '../../../../lib/symhublib/symhublib.js';
-
 
 export {
     DataPacking,
     GroupUtils,
+    SPLANE_PLANE,
+    SPLANE_SPHERE,
     isDefined,
     sqrt,
 } from '../../../../lib/invlib/invlib.js';
 
 export {
     GroupMakerFactory,
+    buildFastFoldPlan,
+    cosetsToFoldPerms,
+    sidePermutations,
+    cosetTableProblems,
+    normalizeCosets,
 }
 from '../../../../lib/grouplib/grouplib.js';
 
@@ -111,8 +169,9 @@ export {
     createInternalWindow,
     createImageSelector,
     createPresetsFilesFilter,
-    createDefaultImageFilesFilter,    
+    createDefaultImageFilesFilter,
     writeFile,
+    hexToColor,
     str2fa,
     clamp01,
     getParam,

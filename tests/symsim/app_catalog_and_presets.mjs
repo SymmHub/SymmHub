@@ -253,7 +253,21 @@ const { GinzburgLandauUpgradeData } = await import('../../apps/symsim/ginzburg_l
     assert.deepEqual(gsShaders, ['grayScottShader.glsl.mjs', 'gsNoise1Shader.glsl.mjs', 'modules.js']);
 
     const glShaders = readdirSync(join(ROOT, 'apps/symsim/ginzburg_landau/js/shaders')).sort();
-    assert.deepEqual(glShaders, ['gl_reset.glsl.mjs', 'gl_step.glsl.mjs', 'gl_utils.glsl.mjs', 'modules.js']);
+    assert.deepEqual(glShaders, [
+        'gl_common.glsl.mjs',
+        'gl_fold_lut.glsl.mjs',
+        'gl_init_layers.glsl.mjs',
+        'gl_preview_composite.glsl.mjs',
+        'gl_reset.glsl.mjs',
+        'gl_splat_layer.glsl.mjs',
+        'gl_step.glsl.mjs',
+        'gl_step_layers.glsl.mjs',
+        'gl_sym_layers.glsl.mjs',
+        'gl_sym_layers_direct.glsl.mjs',
+        'gl_sym_scalar.glsl.mjs',
+        'gl_utils.glsl.mjs',
+        'modules.js',
+    ]);
 
     assert.equal(existsSync(join(ROOT, 'apps/symsim/gray_scott/js/presets_wp_inc.js')), false);
 

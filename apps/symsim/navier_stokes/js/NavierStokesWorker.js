@@ -373,6 +373,8 @@ function NavierStokesWorker(options = {}) {
         const metricUni = {
             uMetricKind:   mp.kind,
             uMetricCenter: mp.center,
+            uMetricNormal: mp.normal || [0, 1],
+            uMetricOffset: mp.offset || 0,
             uMetricRadius: mp.radius,
             uMetricMinMu:  mp.minMu,
             uManualFilter: manualFilter,

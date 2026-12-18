@@ -1701,6 +1701,8 @@ export function createFluidContext(api = {}, options = {}) {
             uVelocity:     mVelocity.read,
             uMetricKind:   mp.kind,
             uMetricCenter: mp.center,
+            uMetricNormal: mp.normal || [0, 1],
+            uMetricOffset: mp.offset || 0,
             uMetricRadius: mp.radius,
             uMetricMinMu:  mp.minMu,
             uManualFilter: mManualFilter,
