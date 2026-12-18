@@ -1,0 +1,162 @@
+{
+  "name": "wp_2222_2color_territories",
+  "appInfo": {
+    "appName": "SymRenderer.Group_WP.PipelineManager.InversiveNavigator_v1",
+    "fileFormatRelease": 1
+  },
+  "params": {
+    "display": {
+      "backgroundColor": "#0B0F18FF"
+    },
+    "pattern": {
+      "patternParams": {
+        "className": "PipelineManager",
+        "params": {
+          "enabled": true,
+          "stepsPerFrame": 1,
+          "gridSize": "512",
+          "workers": {
+            "className": "ObjArray",
+            "params": {
+              "id": "workers",
+              "children": [
+                {
+                  "className": "GinzburgLandauInitializer",
+                  "params": {
+                    "id": "GL initialization",
+                    "enabled": true,
+                    "initType": "noise",
+                    "colorInitType": "color patches",
+                    "seed": 17,
+                    "noiseForce": 0.65,
+                    "noiseOffset": -0.5,
+                    "noiseCell": 3.5,
+                    "clearValue": { "value0": 0, "value1": 0 }
+                  }
+                },
+                {
+                  "className": "GinzburgLandauWorker",
+                  "params": {
+                    "id": "GL simulation",
+                    "enabled": true,
+                    "alpha": 0.84,
+                    "beta": 0.84,
+                    "alphaGradient": 0,
+                    "betaGradient": 0,
+                    "stepsCount": 4,
+                    "timestep": 0.05,
+                    "Da": 2.0,
+                    "Db": 2.0,
+                    "useHMetric": false,
+                    "metric": "auto",
+                    "metricScale": 1.0,
+                    "cflClamp": true,
+                    "splitStep": true,
+                    "symInterval": 1,
+                    "crossCoupling": 1.65,
+                    "crossDispersion": 0.84,
+                    "meanCoupling": 0.0,
+                    "meanDispersion": 0.0,
+                    "cyclicAsym": 0.0
+                  }
+                },
+                {
+                  "className": "GLSymmetrizationWorker",
+                  "params": {
+                    "id": "GL symmetrization",
+                    "enabled": true,
+                    "symIterations": 8,
+                    "symMix": 1.0,
+                    "colorMode": "subgroup",
+                    "maxIndex": 12,
+                    "cosets": "ba ba ba ba",
+                    "placement": 0,
+                    "waveMode": "wave crest",
+                    "inks": "light",
+                    "waveFreq": 1.0,
+                    "phaseOffset": 0.0,
+                    "waveGain": 1.25,
+                    "paperColor": "#0b0f18",
+                    "colorMask": "",
+                    "palette": {
+                      "className": "ColorTiles",
+                      "params": {
+                        "palette": "custom",
+                        "edited": {
+                          "0": "#ff4b6e",
+                          "1": "#00d4ff"
+                        },
+                        "alphas": {}
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "patternTransform": {
+        "centerX": 0,
+        "centerY": 0,
+        "scale": 1,
+        "angle": 0
+      }
+    },
+    "visualization": {
+      "className": "VisualizationManager",
+      "params": {
+        "layers": {
+          "className": "ObjArray",
+          "params": {
+            "id": "layers",
+            "children": [
+              {
+                "className": "VisualizationImage",
+                "params": {
+                  "id": "image",
+                  "enabled": true,
+                  "useSymmetry": true,
+                  "opacity": 1,
+                  "frame": "fit",
+                  "interpolation": "linear",
+                  "dataSource": "rgba",
+                  "useMipmap": false,
+                  "imageId": "gl"
+                }
+              },
+              {
+                "className": "VisualizationColormap",
+                "params": {
+                  "id": "colormap",
+                  "enabled": false,
+                  "useSymmetry": true,
+                  "opacity": 1,
+                  "bufferSource": "gl",
+                  "dataSource": "u"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "symmetry": {
+      "groupType": "Wallpaper",
+      "group": {
+        "className": "Group_WP",
+        "params": {
+          "type": "2222",
+          "a": 0.5,
+          "b": 0.5,
+          "c": 0,
+          "angle_a": 0,
+          "angle_b": 90
+        }
+      },
+      "options": {
+        "iterations": 24
+      }
+    }
+  }
+}

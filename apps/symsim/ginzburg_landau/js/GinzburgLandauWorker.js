@@ -1,19 +1,15 @@
 /**
  * GinzburgLandauWorker.js
  *
- * ProcessingWorker: runs the Ginzburg-Landau PDE step shader on a shared DoubleFBO.
+ * ProcessingWorker: runs the Complex Ginzburg-Landau PDE step shader on either:
+ *   - Plain scalar mode (`RG32F` DoubleFBO) via `glStep`, OR
+ *   - Coupled Multi-Component S_N color-symmetry mode (`RGBA` TEXTURE_2D_ARRAY,
+ *     2 complex fields per slice) via `glStepLayers`.
  *
- * The PDE step is spatially local — it does NOT use symmetry group data.
- * No setGroup() method.  All group-related initialisation lives in
- * GinzburgLandauInitializer.
- *
- * Interface:
- *   init(glCtx)
- *   getRequiredPrograms()   — async shader compilation specs
- *   process(buffer, time)   — runs glStep shader N times (stepsCount) on the shared buffer
- *   getParams() / getPanelParams()
- *   getId() / setId() / setOnIdChange() / setOnChange()
- *   getName() / getClassName()
+ * Supports exact 2D conformal Laplace-Beltrami metrics (Euclidean, Poincaré disk,
+ * Poincaré Upper Half Plane / halfplane, and stereographic sphere) auto-detected
+ * from the active group via `resolveMetricParams`, CFL diffusion safety clamping,
+ * exponential split-step nonlinear reaction, and in-loop Fold-LUT symmetrization.
  */
 
 import {
@@ -30,6 +26,9 @@ import {
     GL_programs,
     gsFragments,
     GinzburgLandauPresets,
+    METRIC_MODES,
+    METRIC_KIND_EUCLIDEAN,
+    resolveMetricParams,
 } from './modules.js';
 
 const MYNAME  = 'GinzburgLandauWorker';
@@ -41,6 +40,8 @@ const Presets = GinzburgLandauPresets;
 function GinzburgLandauWorker(options = {}) {
 
     let mGLCtx      = null;
+    let mSimCtx     = options.simCtx || null;
+    let mGroup      = null;
     let mParams     = null;
     let mOnChange   = options.onChange || null;
     let mOnIdChange = null;
@@ -50,20 +51,44 @@ function GinzburgLandauWorker(options = {}) {
         enabled: options.enabled ?? true,
         preset:  options.preset  ?? Presets.names[4] ?? Presets.names[0],
         simParams: {
-            stepsCount:    options.stepsCount    ?? 4,
-            alpha:         options.alpha         ?? 0.84,
-            beta:          options.beta          ?? 0.84,
-            alphaGradient: options.alphaGradient ?? 0,
-            betaGradient:  options.betaGradient  ?? 0,
-            Da:            options.Da            ?? 2.0,
-            Db:            options.Db            ?? 2.0,
-            timestep:      options.timestep      ?? 0.06,
-            useHMetric:    options.useHMetric    ?? false,
+            stepsCount:      options.stepsCount      ?? 4,
+            alpha:           options.alpha           ?? 0.84,
+            beta:            options.beta            ?? 0.84,
+            alphaGradient:   options.alphaGradient   ?? 0,
+            betaGradient:    options.betaGradient    ?? 0,
+            Da:              options.Da              ?? 2.0,
+            Db:              options.Db              ?? 2.0,
+            timestep:        options.timestep        ?? 0.06,
+            useHMetric:      options.useHMetric      ?? false,
+            // Orbifold metric & numerical stability
+            metric:          options.metric          ?? 'auto',
+            metricScale:     options.metricScale     ?? 1.0,
+            cflClamp:        options.cflClamp        ?? true,
+            splitStep:       options.splitStep       ?? true,
+            symInterval:     options.symInterval     ?? 1,
+            // Coupled Multi-Component S_N color-symmetry couplings
+            crossCoupling:   options.crossCoupling   ?? 1.5,
+            crossDispersion: options.crossDispersion ?? 0.84,
+            meanCoupling:    options.meanCoupling    ?? 0.0,
+            meanDispersion:  options.meanDispersion  ?? 0.0,
+            cyclicAsym:      options.cyclicAsym      ?? 0.0,
         },
     };
 
     function notifyChange() {
         if (mOnChange) mOnChange();
+    }
+
+    function getMetricParams() {
+        const sp = mConfig.simParams;
+        if (sp.metric === 'auto' && sp.useHMetric) {
+            const autoMp = resolveMetricParams(mGroup, 'auto', sp.metricScale);
+            if (autoMp.kind === METRIC_KIND_EUCLIDEAN) {
+                return resolveMetricParams(mGroup, 'hyperbolic', sp.metricScale);
+            }
+            return autoMp;
+        }
+        return resolveMetricParams(mGroup, sp.metric, sp.metricScale);
     }
 
     // ── presets plot (created at construction; not serialised) ─────────────────
@@ -137,9 +162,10 @@ function GinzburgLandauWorker(options = {}) {
 
     // ── lifecycle ─────────────────────────────────────────────────────────────
 
-    function init(glCtx) {
+    function init(glCtx, simCtx) {
         if (DEBUG) console.log(`${MYNAME}.init()`);
         mGLCtx = glCtx;
+        if (simCtx) mSimCtx = simCtx;
         initFragments(gsFragments);
 
         if (mPresetsPlot) {
@@ -148,78 +174,205 @@ function GinzburgLandauWorker(options = {}) {
         }
     }
 
+    function setGroup(group) {
+        mGroup = group;
+        if (mSimCtx && typeof mSimCtx.setMetricParams === 'function') {
+            mSimCtx.setMetricParams(getMetricParams());
+        }
+    }
+
     function getRequiredPrograms() {
         if (!mConfig.enabled) return [];
-        return [{
+        const list = [{
             builder:    GL_programs,
             name:       'glStep',
             label:      'Ginzburg-Landau PDE',
             weight:     1,
             expectedMs: 180,
         }];
+        if (mSimCtx && typeof mSimCtx.isColorSymActive === 'function' && mSimCtx.isColorSymActive()) {
+            list.push({
+                builder:    GL_programs,
+                name:       'glStepLayers',
+                label:      'Coupled Color Ginzburg-Landau PDE',
+                weight:     1,
+                expectedMs: 220,
+            });
+        }
+        return list;
     }
 
     // ── processing ────────────────────────────────────────────────────────────
 
-    /**
-     * Run `stepsCount` PDE steps on the shared buffer.
-     * @param {DoubleFBO} buffer
-     * @param {number}    time   — unused (kept for interface conformance)
-     */
-    function process(buffer, time) {
-        if (!mConfig.enabled || !mGLCtx) return;
-        const gl      = mGLCtx.gl;
-        const program = GL_programs.getProgram(gl, 'glStep');
+    function processLayers(ctx, mp) {
+        const layers = ctx.getLayersBuffer ? ctx.getLayersBuffer() : null;
+        const cs = ctx.getColorSymState ? ctx.getColorSymState() : null;
+        if (!layers || !cs || !cs.active) return;
 
-        gl.disable(gl.BLEND);
-        gl.viewport(0, 0, buffer.width, buffer.height);
-        program.bind();
-
-        // Map [-1,1] quad range into [0,1] sampler input
-        program.setUniforms({
-            u_aspect: buffer.height / buffer.width,
-            u_scale:  0.5,
-            u_rotation: 0, u_center: [0.5, 0.5],
-        });
+        const gl = mGLCtx.gl;
+        const program = GL_programs.getProgram(gl, 'glStepLayers');
+        if (!program) return;
 
         const par = mConfig.simParams;
-        program.setUniforms({
-            alpha:         par.alpha,
-            beta:          par.beta,
-            alphaGradient: par.alphaGradient,
-            betaGradient:  par.betaGradient,
-            useHMetric:    par.useHMetric,
-            Da:            par.Da,
-            Db:            par.Db,
-            timestep:      par.timestep,
-        });
+        const stepsCount = Math.max(1, Math.round(par.stepsCount));
+        const symEvery = Math.max(0, Math.round(par.symInterval));
+        const activeSym = !!(ctx.hasActiveSymmetrization && ctx.hasActiveSymmetrization());
+        const manualFilter = !!(ctx.usesManualFilter && ctx.usesManualFilter());
+        // Cyclic RPS asymmetry is strictly gated on cyclic shift groups (pi(G) <= Z_N)
+        const effAsym = (cs.isCyclic && layers.layerCount >= 3) ? par.cyclicAsym : 0.0;
 
-        const stepsCount = par.stepsCount;
+        const stepUni = {
+            u_aspect:         layers.height / layers.width,
+            u_scale:          0.5,
+            u_rotation:       0,
+            u_center:         [0.5, 0.5],
+            uLayerCount:      layers.layerCount,
+            uSliceCount:      layers.sliceCount,
+            alpha:            par.alpha,
+            beta:             par.beta,
+            Da:               par.Da,
+            Db:               par.Db,
+            timestep:         par.timestep,
+            uCrossCoupling:   par.crossCoupling,
+            uCrossDispersion: par.crossDispersion,
+            uMeanCoupling:    par.meanCoupling,
+            uMeanDispersion:  par.meanDispersion,
+            uCyclicAsym:      effAsym,
+            uCflClamp:        !!par.cflClamp,
+            uSplitStep:       !!par.splitStep,
+            uMetricKind:      mp.kind,
+            uMetricCenter:    mp.center,
+            uMetricNormal:    mp.normal || [0, 1],
+            uMetricOffset:    mp.offset || 0,
+            uMetricRadius:    mp.radius,
+            uMetricMinMu:     mp.minMu,
+            uManualFilter:    manualFilter,
+        };
+
         for (let i = 0; i < stepsCount; i++) {
+            gl.disable(gl.BLEND);
+            gl.viewport(0, 0, layers.width, layers.height);
+            program.bind();
+            program.setUniforms(stepUni);
+            for (let s = 0; s < layers.sliceCount; s++) {
+                program.setUniforms({ uGLLayers: layers.readTex, uSliceIndex: s });
+                program.blit(layers.writeFBOs[s]);
+            }
+            layers.swap();
+
+            // Re-symmetrize ghost halo inside the substep loop (skip last step since
+            // GLSymmetrizationWorker runs right after GinzburgLandauWorker in the pipeline)
+            if (activeSym && symEvery > 0 && ((i + 1) % symEvery === 0) && (i + 1) < stepsCount) {
+                ctx.applySymmetry('substep', { silent: true });
+            }
+        }
+
+        ctx.syncPreviewBuffer?.();
+    }
+
+    /**
+     * Run `stepsCount` PDE steps on either the coupled color layers or the scalar buffer.
+     */
+    function process(buffer, time, simCtx) {
+        if (!mConfig.enabled || !mGLCtx) return;
+        const ctx = simCtx || mSimCtx;
+        const mp = getMetricParams();
+        if (ctx && typeof ctx.setMetricParams === 'function') {
+            ctx.setMetricParams(mp);
+        }
+
+        if (ctx && typeof ctx.isColorSymActive === 'function' && ctx.isColorSymActive()) {
+            processLayers(ctx, mp);
+            return;
+        }
+
+        const gl      = mGLCtx.gl;
+        const program = GL_programs.getProgram(gl, 'glStep');
+        if (!program) return;
+
+        const par = mConfig.simParams;
+        const stepsCount = Math.max(1, Math.round(par.stepsCount));
+        const symEvery = Math.max(0, Math.round(par.symInterval));
+        const activeSym = !!(ctx && ctx.hasActiveSymmetrization && ctx.hasActiveSymmetrization());
+        const useOrbMetric = (mp.kind !== METRIC_KIND_EUCLIDEAN) || (par.metric !== 'auto');
+        const manualFilter = !!(ctx && ctx.usesManualFilter && ctx.usesManualFilter());
+
+        const stepUni = {
+            u_aspect:           buffer.height / buffer.width,
+            u_scale:            0.5,
+            u_rotation:         0,
+            u_center:           [0.5, 0.5],
+            alpha:              par.alpha,
+            beta:               par.beta,
+            alphaGradient:      par.alphaGradient,
+            betaGradient:       par.betaGradient,
+            useHMetric:         !!par.useHMetric,
+            uUseOrbifoldMetric: useOrbMetric,
+            uCflClamp:          !!par.cflClamp,
+            uSplitStep:         !!par.splitStep,
+            uMetricKind:        mp.kind,
+            uMetricCenter:      mp.center,
+            uMetricNormal:      mp.normal || [0, 1],
+            uMetricOffset:      mp.offset || 0,
+            uMetricRadius:      mp.radius,
+            uMetricMinMu:       mp.minMu,
+            uManualFilter:      manualFilter,
+            Da:                 par.Da,
+            Db:                 par.Db,
+            timestep:           par.timestep,
+        };
+
+        for (let i = 0; i < stepsCount; i++) {
+            gl.disable(gl.BLEND);
+            gl.viewport(0, 0, buffer.width, buffer.height);
+            program.bind();
+            program.setUniforms(stepUni);
             program.setUniforms({ tSource: buffer.read });
             program.blit(buffer.write);
             buffer.swap();
+
+            if (activeSym && symEvery > 0 && ((i + 1) % symEvery === 0) && (i + 1) < stepsCount) {
+                ctx.applySymmetry('substep', { silent: true });
+            }
         }
     }
 
     // ── params ────────────────────────────────────────────────────────────────
 
+    function onMetricChanged() {
+        if (mSimCtx && typeof mSimCtx.setMetricParams === 'function') {
+            mSimCtx.setMetricParams(getMetricParams());
+        }
+        notifyChange();
+    }
+
     function makeParams() {
         const cfg = mConfig.simParams;
         const oc = notifyChange;
         const params = {
-            id:            ParamString({ obj: mIdRef,  key: 'id',            name: 'id', tooltip: 'Worker identifier name', onChange: () => { if (mOnIdChange) mOnIdChange(); oc(); } }),
-            enabled:       ParamBool({   obj: mConfig, key: 'enabled',       name: 'enabled', tooltip: 'Toggle PDE step', onChange: oc }),
-            preset:        ParamChoice({ obj: mConfig, key: 'preset',        choice: Presets.names, name: 'preset', tooltip: 'Ginzburg-Landau α/β preset', onChange: onPresetChanged }),
-            alpha:         ParamFloat({  obj: cfg,     key: 'alpha',         min: -0.5, max: 3.0, step: 0.0000001, name: 'alpha (\u03B1)', tooltip: 'Linear dispersion parameter', onChange: onAlphaBetaChanged }),
-            beta:          ParamFloat({  obj: cfg,     key: 'beta',          min: -0.5, max: 3.0, step: 0.0000001, name: 'beta (\u03B2)',  tooltip: 'Nonlinear dispersion parameter', onChange: onAlphaBetaChanged }),
-            alphaGradient: ParamFloat({  obj: cfg,     key: 'alphaGradient', step: 0.0000001, name: 'a-grad', tooltip: 'Horizontal α gradient', onChange: oc }),
-            betaGradient:  ParamFloat({  obj: cfg,     key: 'betaGradient',  step: 0.0000001, name: 'b-grad', tooltip: 'Vertical β gradient', onChange: oc }),
-            stepsCount:    ParamInt({    obj: cfg,     key: 'stepsCount',    min: 1, max: 10000, name: 'steps/pass', tooltip: 'PDE substeps per pass', onChange: oc }),
-            timestep:      ParamFloat({  obj: cfg,     key: 'timestep',      min: 0.0001, max: 1.0, step: 0.001, name: 'time step', tooltip: 'Integration time step', onChange: oc }),
-            Da:            ParamFloat({  obj: cfg,     key: 'Da',            min: 0, max: 20, step: 0.1, name: 'Da', tooltip: 'Real part diffusion', onChange: oc }),
-            Db:            ParamFloat({  obj: cfg,     key: 'Db',            min: 0, max: 20, step: 0.1, name: 'Db', tooltip: 'Imaginary part diffusion', onChange: oc }),
-            useHMetric:    ParamBool({   obj: cfg,     key: 'useHMetric',    name: 'H-metric', tooltip: 'Hyperbolic disk diffusion metric', onChange: oc }),
+            id:              ParamString({ obj: mIdRef,  key: 'id',              name: 'id', tooltip: 'Worker identifier name', onChange: () => { if (mOnIdChange) mOnIdChange(); oc(); } }),
+            enabled:         ParamBool({   obj: mConfig, key: 'enabled',         name: 'enabled', tooltip: 'Toggle PDE step', onChange: oc }),
+            preset:          ParamChoice({ obj: mConfig, key: 'preset',          choice: Presets.names, name: 'preset', tooltip: 'Ginzburg-Landau \u03B1/\u03B2 preset', onChange: onPresetChanged }),
+            alpha:           ParamFloat({  obj: cfg,     key: 'alpha',           min: -0.5, max: 3.0, step: 0.0000001, name: 'alpha (\u03B1)', tooltip: 'Linear dispersion parameter', onChange: onAlphaBetaChanged }),
+            beta:            ParamFloat({  obj: cfg,     key: 'beta',            min: -0.5, max: 3.0, step: 0.0000001, name: 'beta (\u03B2)',  tooltip: 'Nonlinear dispersion parameter', onChange: onAlphaBetaChanged }),
+            alphaGradient:   ParamFloat({  obj: cfg,     key: 'alphaGradient',   step: 0.0000001, name: 'a-grad', tooltip: 'Horizontal \u03B1 gradient', onChange: oc }),
+            betaGradient:    ParamFloat({  obj: cfg,     key: 'betaGradient',    step: 0.0000001, name: 'b-grad', tooltip: 'Vertical \u03B2 gradient', onChange: oc }),
+            stepsCount:      ParamInt({    obj: cfg,     key: 'stepsCount',      min: 1, max: 10000, name: 'steps/pass', tooltip: 'PDE substeps per pass', onChange: oc }),
+            timestep:        ParamFloat({  obj: cfg,     key: 'timestep',        min: 0.0001, max: 1.0, step: 0.001, name: 'time step', tooltip: 'Integration time step', onChange: oc }),
+            Da:              ParamFloat({  obj: cfg,     key: 'Da',              min: 0, max: 20, step: 0.1, name: 'Da', tooltip: 'Real part diffusion', onChange: oc }),
+            Db:              ParamFloat({  obj: cfg,     key: 'Db',              min: 0, max: 20, step: 0.1, name: 'Db', tooltip: 'Imaginary part diffusion', onChange: oc }),
+            useHMetric:      ParamBool({   obj: cfg,     key: 'useHMetric',      name: 'H-metric', tooltip: 'Legacy unit-disk hyperbolic metric override', onChange: onMetricChanged }),
+            metric:          ParamChoice({ obj: cfg,     key: 'metric',          choice: METRIC_MODES, name: 'metric', tooltip: 'Conformal orbifold metric (auto detects E\u00B2, H\u00B2 disk, H\u00B2 UHP, S\u00B2)', onChange: onMetricChanged }),
+            metricScale:     ParamFloat({  obj: cfg,     key: 'metricScale',     min: 0.1, max: 4.0, step: 0.05, name: 'metric scale', tooltip: 'Conformal metric radius/height scale', onChange: onMetricChanged }),
+            cflClamp:        ParamBool({   obj: cfg,     key: 'cflClamp',        name: 'CFL clamp', tooltip: 'Clamp diffusion for S\u00B2/UHP numerical stability', onChange: oc }),
+            splitStep:       ParamBool({   obj: cfg,     key: 'splitStep',       name: 'exp split-step', tooltip: 'Exact exponential local reaction step', onChange: oc }),
+            symInterval:     ParamInt({    obj: cfg,     key: 'symInterval',     min: 0, max: 32, step: 1, name: 'sym interval', tooltip: 'Substeps between ghost-halo symmetrization (0 = end only)', onChange: oc }),
+            // Coupled Multi-Component S_N color-symmetry coupling parameters
+            crossCoupling:   ParamFloat({  obj: cfg,     key: 'crossCoupling',   min: 0.0, max: 4.0, step: 0.05, name: 'cross (\u03BA)', tooltip: 'Inter-color amplitude competition (0=overlap, 1=Manakov, >1=territories)', onChange: oc }),
+            crossDispersion: ParamFloat({  obj: cfg,     key: 'crossDispersion', min: -3.0, max: 3.0, step: 0.05, name: 'cross \u03B2c', tooltip: 'Cross-phase dispersion between colors', onChange: oc }),
+            meanCoupling:    ParamFloat({  obj: cfg,     key: 'meanCoupling',    min: -1.0, max: 2.0, step: 0.02, name: 'mean (\u03B7)', tooltip: 'Linear mean-field coupling (>0 sync, <0 anti-phase)', onChange: oc }),
+            meanDispersion:  ParamFloat({  obj: cfg,     key: 'meanDispersion',  min: -2.0, max: 2.0, step: 0.05, name: 'mean \u03B1c', tooltip: 'Dispersive part of mean-field coupling', onChange: oc }),
+            cyclicAsym:      ParamFloat({  obj: cfg,     key: 'cyclicAsym',      min: -1.5, max: 1.5, step: 0.05, name: 'RPS asym', tooltip: 'Rock-Paper-Scissors chasing asymmetry (cyclic Z_N subgroups only)', onChange: oc }),
         };
         if (mPresetsPlot) {
             params.presetsPlot = ParamObj({ name: 'presets', obj: mPresetsPlot, serializable: false });
@@ -234,23 +387,36 @@ function GinzburgLandauWorker(options = {}) {
 
     function getPanelParams() {
         const p = getParams();
-        const advFolder = ParamUiFolder({ name: 'diffusion & metric', open: false });
-        const diffRow   = ParamUiRow({ name: 'diff', tooltip: 'Diffusion coefficients (Da, Db)' });
-        const gradRow   = ParamUiRow({ name: 'grad', tooltip: 'Spatial alpha / beta gradient' });
+        const colorActive = !!(mSimCtx && typeof mSimCtx.isColorSymActive === 'function' && mSimCtx.isColorSymActive());
+        const coupleFolder = ParamUiFolder({ name: 'color coupling', open: colorActive });
+        const advFolder    = ParamUiFolder({ name: 'diffusion & metric', open: false });
+        const diffRow      = ParamUiRow({ name: 'diff', tooltip: 'Diffusion coefficients (Da, Db)' });
+        const gradRow      = ParamUiRow({ name: 'grad', tooltip: 'Spatial alpha / beta gradient' });
         return {
-            preset:     p.preset,
-            alpha:      p.alpha,
-            beta:       p.beta,
-            stepsCount: p.stepsCount,
-            _advFolder: advFolder,
-            timestep:   advFolder.contain(p.timestep),
-            _diffRow:   advFolder.contain(diffRow),
-            Da:         advFolder.contain(diffRow.contain(p.Da, { tooltip: 'Diffusion Da' })),
-            Db:         advFolder.contain(diffRow.contain(p.Db, { tooltip: 'Diffusion Db' })),
-            _gradRow:   advFolder.contain(gradRow),
-            alphaGradient: advFolder.contain(gradRow.contain(p.alphaGradient, { tooltip: 'Alpha gradient' })),
-            betaGradient:  advFolder.contain(gradRow.contain(p.betaGradient,  { tooltip: 'Beta gradient'  })),
-            useHMetric: advFolder.contain(p.useHMetric),
+            preset:          p.preset,
+            alpha:           p.alpha,
+            beta:            p.beta,
+            stepsCount:      p.stepsCount,
+            _coupleFolder:   coupleFolder,
+            crossCoupling:   coupleFolder.contain(p.crossCoupling),
+            crossDispersion: coupleFolder.contain(p.crossDispersion),
+            meanCoupling:    coupleFolder.contain(p.meanCoupling),
+            meanDispersion:  coupleFolder.contain(p.meanDispersion),
+            cyclicAsym:      coupleFolder.contain(p.cyclicAsym),
+            _advFolder:      advFolder,
+            timestep:        advFolder.contain(p.timestep),
+            symInterval:     advFolder.contain(p.symInterval),
+            metric:          advFolder.contain(p.metric),
+            metricScale:     advFolder.contain(p.metricScale),
+            cflClamp:        advFolder.contain(p.cflClamp),
+            splitStep:       advFolder.contain(p.splitStep),
+            _diffRow:        advFolder.contain(diffRow),
+            Da:              advFolder.contain(diffRow.contain(p.Da, { tooltip: 'Diffusion Da' })),
+            Db:              advFolder.contain(diffRow.contain(p.Db, { tooltip: 'Diffusion Db' })),
+            _gradRow:        advFolder.contain(gradRow),
+            alphaGradient:   advFolder.contain(gradRow.contain(p.alphaGradient, { tooltip: 'Alpha gradient' })),
+            betaGradient:    advFolder.contain(gradRow.contain(p.betaGradient,  { tooltip: 'Beta gradient'  })),
+            useHMetric:      advFolder.contain(p.useHMetric),
         };
     }
 
@@ -260,9 +426,9 @@ function GinzburgLandauWorker(options = {}) {
             labels:   ['Re', 'Im'],
             strengthLabel: 'Strength',
             presets: [
-                { label: 'Zero (0, 0)',    values: [0.0,  0.0, 0, 1] },
-                { label: 'Unit +1 (1, 0)', values: [1.0,  0.0, 0, 1] },
-                { label: 'Unit +i (0, 1)', values: [0.0,  1.0, 0, 1] },
+                { label: 'Zero (0, 0)',          values: [0.0,  0.0, 0, 1] },
+                { label: 'Unit +1 (1, 0)',       values: [1.0,  0.0, 0, 1] },
+                { label: 'Unit +i (0, 1)',       values: [0.0,  1.0, 0, 1] },
                 { label: 'Unit \u22121 (\u22121, 0)', values: [-1.0, 0.0, 0, 1] },
             ],
         };
@@ -273,6 +439,8 @@ function GinzburgLandauWorker(options = {}) {
     return {
         init,
         getRequiredPrograms,
+        setGroup,
+        getMetricParams,
         getId:          () => mIdRef.id,
         setId:          (id) => { mIdRef.id = id; },
         setOnIdChange:  (fn) => { mOnIdChange = fn; },

@@ -103,7 +103,7 @@ function upgrade(data) {
                     children: [
                         { className: 'GinzburgLandauInitializer', params: initParams },
                         { className: 'GinzburgLandauWorker',      params: workerParams },
-                        { className: 'SymmetrizationWorker', params: {
+                        { className: 'GLSymmetrizationWorker', params: {
                             enabled:       oldSym.useSym ?? oldSym.symSim ?? true,
                             symMix:        oldSym.symMix        ?? 1.0,
                             symIterations: oldSym.symIterations ?? 2,

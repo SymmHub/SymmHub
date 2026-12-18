@@ -21,9 +21,12 @@ export const nsCommon =
 #define NS_METRIC_EUCLIDEAN  0
 #define NS_METRIC_HYPERBOLIC 1
 #define NS_METRIC_SPHERICAL  2
+#define NS_METRIC_HALFPLANE  3
 
 uniform int   uMetricKind;
 uniform vec2  uMetricCenter;
+uniform vec2  uMetricNormal;
+uniform float uMetricOffset;
 uniform float uMetricRadius;
 uniform float uMetricMinMu;
 uniform bool  uManualFilter;
@@ -32,6 +35,11 @@ float nsEvalMu(vec2 uv) {
     if (uMetricKind == NS_METRIC_EUCLIDEAN) return 1.0;
     vec2 pnt = uv * 2.0 - vec2(1.0);
     float invR = 1.0 / max(uMetricRadius, 1e-5);
+    if (uMetricKind == NS_METRIC_HALFPLANE) {
+        vec2 n = (dot(uMetricNormal, uMetricNormal) > 1e-6) ? normalize(uMetricNormal) : vec2(0.0, 1.0);
+        float raw = abs(dot(n, pnt) - uMetricOffset) * invR;
+        return max(uMetricMinMu, raw);
+    }
     vec2 d = (pnt - uMetricCenter) * invR;
     float r2 = dot(d, d);
     if (uMetricKind == NS_METRIC_HYPERBOLIC) {
@@ -44,6 +52,13 @@ vec2 nsEvalGradMu(vec2 uv) {
     if (uMetricKind == NS_METRIC_EUCLIDEAN) return vec2(0.0);
     vec2 pnt = uv * 2.0 - vec2(1.0);
     float invR = 1.0 / max(uMetricRadius, 1e-5);
+    if (uMetricKind == NS_METRIC_HALFPLANE) {
+        vec2 n = (dot(uMetricNormal, uMetricNormal) > 1e-6) ? normalize(uMetricNormal) : vec2(0.0, 1.0);
+        float signedD = dot(n, pnt) - uMetricOffset;
+        float raw = abs(signedD) * invR;
+        float sgn = (signedD >= 0.0) ? 1.0 : -1.0;
+        return (raw > uMetricMinMu) ? (sgn * n * invR) : vec2(0.0);
+    }
     vec2 d = (pnt - uMetricCenter) * invR;
     if (uMetricKind == NS_METRIC_HYPERBOLIC) {
         float raw = 1.0 - dot(d, d);

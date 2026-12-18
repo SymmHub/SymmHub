@@ -1,0 +1,133 @@
+{
+  "name": "klmn_uhp_3color_print",
+  "appInfo": {
+    "appName": "SymRenderer.Group_KLMN.PipelineManager.InversiveNavigator_v1",
+    "fileFormatRelease": 1
+  },
+  "params": {
+    "display": { "backgroundColor": "#FAF6EEFF" },
+    "pattern": {
+      "patternParams": {
+        "className": "PipelineManager",
+        "params": {
+          "enabled": true,
+          "stepsPerFrame": 1,
+          "gridSize": "512",
+          "workers": {
+            "className": "ObjArray",
+            "params": {
+              "id": "workers",
+              "children": [
+                {
+                  "className": "GinzburgLandauInitializer",
+                  "params": {
+                    "id": "GL initialization",
+                    "enabled": true,
+                    "initType": "noise",
+                    "colorInitType": "color patches",
+                    "seed": 43,
+                    "noiseForce": 0.72,
+                    "noiseOffset": -0.5,
+                    "noiseCell": 3.0,
+                    "clearValue": { "value0": 0, "value1": 0 }
+                  }
+                },
+                {
+                  "className": "GinzburgLandauWorker",
+                  "params": {
+                    "id": "GL simulation",
+                    "enabled": true,
+                    "alpha": 0.62,
+                    "beta": 0.96,
+                    "alphaGradient": 0,
+                    "betaGradient": 0,
+                    "stepsCount": 4,
+                    "timestep": 0.05,
+                    "Da": 2.4,
+                    "Db": 2.4,
+                    "useHMetric": false,
+                    "metric": "auto",
+                    "metricScale": 1.5,
+                    "cflClamp": true,
+                    "splitStep": true,
+                    "symInterval": 1,
+                    "crossCoupling": 1.5,
+                    "crossDispersion": 0.8,
+                    "meanCoupling": 0.0,
+                    "meanDispersion": 0.0,
+                    "cyclicAsym": 0.0
+                  }
+                },
+                {
+                  "className": "GLSymmetrizationWorker",
+                  "params": {
+                    "id": "GL symmetrization",
+                    "enabled": true,
+                    "symIterations": 24,
+                    "symMix": 1.0,
+                    "colorMode": "subgroup",
+                    "maxIndex": 12,
+                    "cosets": "acb bac bac acb acb acb",
+                    "placement": 0,
+                    "waveMode": "phase-shaded",
+                    "inks": "print",
+                    "waveFreq": 1.0,
+                    "phaseOffset": 0.0,
+                    "waveGain": 1.15,
+                    "paperColor": "#faf6ee",
+                    "colorMask": "",
+                    "palette": {
+                      "className": "ColorTiles",
+                      "params": {
+                        "palette": "custom",
+                        "edited": { "0": "#d6324b", "1": "#1976a6", "2": "#e09f24" },
+                        "alphas": {}
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "patternTransform": { "centerX": 0, "centerY": 0, "scale": 1.5, "angle": 0 }
+    },
+    "visualization": {
+      "className": "VisualizationManager",
+      "params": {
+        "layers": {
+          "className": "ObjArray",
+          "params": {
+            "id": "layers",
+            "children": [
+              {
+                "className": "VisualizationImage",
+                "params": {
+                  "id": "image", "enabled": true, "useSymmetry": true, "opacity": 1,
+                  "frame": "fit", "interpolation": "linear", "dataSource": "rgba",
+                  "useMipmap": false, "imageId": "gl"
+                }
+              },
+              {
+                "className": "VisualizationColormap",
+                "params": {
+                  "id": "colormap", "enabled": false, "useSymmetry": true, "opacity": 1,
+                  "bufferSource": "gl", "dataSource": "u"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "symmetry": {
+      "groupType": "KLMN",
+      "group": {
+        "className": "Group_KLMN",
+        "params": { "s": false, "K": 2, "L": 3, "M": 2, "N": 2, "twist": 0, "aspect": 0.5, "bend": 0, "uhp": true }
+      },
+      "options": { "iterations": 48 }
+    }
+  }
+}

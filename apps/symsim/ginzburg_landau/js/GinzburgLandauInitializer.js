@@ -1,12 +1,19 @@
 /**
  * GinzburgLandauInitializer.js
  *
- * ProcessingWorker: fills the shared DoubleFBO with initial Ginzburg-Landau data.
+ * ProcessingWorker: fills the shared simulation state with initial
+ * Ginzburg-Landau data.
  *
- * Supports three init types:
+ * Plain scalar mode (`colorMode === 'off'`):
  *   'clear'     — clears both FBO sides to a constant (value0, value1)
- *   'noise'     — fills with simplex noise via the glReset shader
- *   'sym noise' — fills with symmetrised noise via the symNoise shader (requires setGroup())
+ *   'noise'     — fills with hash noise via the glReset shader
+ *   'sym noise' — fills with symmetrised noise via the symNoise shader
+ *
+ * Coupled color-symmetry mode (`colorMode === 'subgroup'`):
+ *   'color patches'   — smooth Voronoi/simplex color territories w/ swirling phase
+ *   'per-class noise' — independent hash noise per class (avoids gray collapse)
+ *   'color vortices'  — N quantized spiral vortex seeds (one per color class) in F
+ *   'clear'           — constant complex value across all layers
  */
 
 import {
@@ -16,6 +23,7 @@ import {
     ParamChoice,
     ParamFloat,
     ParamGroup,
+    ParamInt,
     ParamString,
     ParamUiFolder,
     ParamUiRow,
@@ -31,11 +39,25 @@ const INIT_TYPE_NOISE     = 'noise';
 const INIT_TYPE_SYM_NOISE = 'sym noise';
 const initTypeNames       = [INIT_TYPE_CLEAR, INIT_TYPE_NOISE, INIT_TYPE_SYM_NOISE];
 
+export const COLOR_INIT_PATCHES  = 'color patches';
+export const COLOR_INIT_NOISE    = 'per-class noise';
+export const COLOR_INIT_VORTICES = 'color vortices';
+export const COLOR_INIT_CLEAR    = 'clear';
+export const COLOR_INIT_TYPES    = [COLOR_INIT_PATCHES, COLOR_INIT_NOISE, COLOR_INIT_VORTICES, COLOR_INIT_CLEAR];
+
+const COLOR_INIT_ID = {
+    [COLOR_INIT_PATCHES]:  0,
+    [COLOR_INIT_NOISE]:    1,
+    [COLOR_INIT_VORTICES]: 2,
+    [COLOR_INIT_CLEAR]:    3,
+};
+
 // ── Worker ───────────────────────────────────────────────────────────────────
 
 function GinzburgLandauInitializer(options = {}) {
 
     let mGLCtx            = null;
+    let mSimCtx           = options.simCtx || null;
     let mGroup            = null;
     let mGroupDataSampler = null;
     let mParams           = null;
@@ -44,8 +66,10 @@ function GinzburgLandauInitializer(options = {}) {
     const mIdRef          = { id: options.id ?? 'GL initialization' };
 
     const mConfig = {
-        enabled:  options.enabled  ?? true,
-        initType: options.initType ?? INIT_TYPE_NOISE,
+        enabled:       options.enabled       ?? true,
+        initType:      options.initType      ?? INIT_TYPE_NOISE,
+        colorInitType: options.colorInitType ?? COLOR_INIT_PATCHES,
+        seed:          options.seed          ?? 1,
         clearValue: {
             value0: options.clearValue0 ?? 0,
             value1: options.clearValue1 ?? 0,
@@ -63,14 +87,20 @@ function GinzburgLandauInitializer(options = {}) {
 
     // ── lifecycle ─────────────────────────────────────────────────────────────
 
-    function init(glCtx) {
+    function init(glCtx, simCtx) {
         mGLCtx = glCtx;
+        if (simCtx) mSimCtx = simCtx;
         initFragments(gsFragments);
         mGroupDataSampler = DataPacking.createGroupDataSampler(glCtx.gl);
     }
 
     function getRequiredPrograms(ctx = {}) {
         if (!mConfig.enabled || !ctx.needsInit) return [];
+        const list = [];
+        if (mSimCtx && typeof mSimCtx.isColorSymActive === 'function' && mSimCtx.isColorSymActive()) {
+            list.push({ builder: GL_programs, name: 'glInitLayers', label: 'Color GL Initializer', weight: 1, expectedMs: 140 });
+            return list;
+        }
         if (mConfig.initType === INIT_TYPE_SYM_NOISE && mGroup) {
             return [{ builder: GL_programs, name: 'symNoise', label: 'Symmetrized Noise', weight: 1, expectedMs: 140 }];
         }
@@ -91,8 +121,55 @@ function GinzburgLandauInitializer(options = {}) {
 
     // ── initialisation ────────────────────────────────────────────────────────
 
-    function initialize(buffer) {
+    function _initColorLayers(ctx) {
+        const layers = ctx.getLayersBuffer ? ctx.getLayersBuffer() : null;
+        if (!layers) return;
+
+        const gl = mGLCtx.gl;
+        const prog = GL_programs.getProgram(gl, 'glInitLayers');
+        if (!prog) return;
+
+        const par = mConfig.noiseParams;
+        const cv  = mConfig.clearValue;
+        const bounds = ctx.getDomainBounds ? ctx.getDomainBounds() : { center: [0, 0], radius: 0.45 };
+        const modeId = COLOR_INIT_ID[mConfig.colorInitType] ?? 0;
+
+        gl.disable(gl.BLEND);
+        gl.viewport(0, 0, layers.width, layers.height);
+        prog.bind();
+        prog.setUniforms({
+            u_aspect:      layers.height / layers.width,
+            u_scale:       0.5,
+            u_rotation:    0,
+            u_center:      [0.5, 0.5],
+            uInitMode:     modeId,
+            uLayerCount:   layers.layerCount,
+            uNoiseForce:   par.noiseForce,
+            uNoiseOffset:  par.noiseOffset,
+            uNoiseCell:    par.noiseCell,
+            uClearValue:   [cv.value0, cv.value1],
+            uDomainCenter: bounds.center,
+            uDomainRadius: bounds.radius,
+            uSeed:         mConfig.seed | 0,
+        });
+
+        for (let s = 0; s < layers.sliceCount; s++) {
+            prog.setUniforms({ uSliceIndex: s });
+            prog.blit(layers.writeFBOs[s]);
+        }
+        layers.swap();
+
+        ctx.applySymmetry?.('layers', { silent: true });
+        ctx.syncPreviewBuffer?.();
+    }
+
+    function initialize(buffer, simCtx) {
         if (!mConfig.enabled || !mGLCtx) return;
+        const ctx = simCtx || mSimCtx;
+        if (ctx && typeof ctx.isColorSymActive === 'function' && ctx.isColorSymActive()) {
+            _initColorLayers(ctx);
+            return;
+        }
         switch (mConfig.initType) {
             case INIT_TYPE_CLEAR:
                 _clear(buffer);
@@ -189,13 +266,15 @@ function GinzburgLandauInitializer(options = {}) {
         const cfg = mConfig;
         const oc = notifyChange;
         return {
-            id:          ParamString({ obj: mIdRef, key: 'id', name: 'id', tooltip: 'Worker identifier name', onChange: () => { if (mOnIdChange) mOnIdChange(); oc(); } }),
-            enabled:     ParamBool({   obj: cfg, key: 'enabled', name: 'enabled', tooltip: 'Toggle initialization pass', onChange: oc }),
-            initType:    ParamChoice({ obj: cfg, key: 'initType', choice: initTypeNames, name: 'init type', tooltip: 'Initial state generator', onChange: oc }),
-            noiseForce:  ParamFloat({  obj: cfg.noiseParams, key: 'noiseForce',  min: 0, max: 4, step: 0.01, name: 'force',  tooltip: 'Noise perturbation strength', onChange: oc }),
-            noiseOffset: ParamFloat({  obj: cfg.noiseParams, key: 'noiseOffset', min: -2, max: 2, step: 0.01, name: 'offset', tooltip: 'Noise baseline offset', onChange: oc }),
-            noiseCell:   ParamFloat({  obj: cfg.noiseParams, key: 'noiseCell',   min: 0.1, max: 32, step: 0.1, name: 'cell', tooltip: 'Noise frequency scale', onChange: oc }),
-            clearValue:  ParamGroup({
+            id:            ParamString({ obj: mIdRef, key: 'id', name: 'id', tooltip: 'Worker identifier name', onChange: () => { if (mOnIdChange) mOnIdChange(); oc(); } }),
+            enabled:       ParamBool({   obj: cfg, key: 'enabled', name: 'enabled', tooltip: 'Toggle initialization pass', onChange: oc }),
+            initType:      ParamChoice({ obj: cfg, key: 'initType', choice: initTypeNames, name: 'init type', tooltip: 'Initial state generator (scalar mode)', onChange: oc }),
+            colorInitType: ParamChoice({ obj: cfg, key: 'colorInitType', choice: COLOR_INIT_TYPES, name: 'color init', tooltip: 'Symmetry-breaking multi-class initializer (color sym mode)', onChange: oc }),
+            seed:          ParamInt({    obj: cfg, key: 'seed', min: 0, max: 9999, step: 1, name: 'seed', tooltip: 'Random seed for color patches/vortices', onChange: oc }),
+            noiseForce:    ParamFloat({  obj: cfg.noiseParams, key: 'noiseForce',  min: 0, max: 4, step: 0.01, name: 'force',  tooltip: 'Noise perturbation strength', onChange: oc }),
+            noiseOffset:   ParamFloat({  obj: cfg.noiseParams, key: 'noiseOffset', min: -2, max: 2, step: 0.01, name: 'offset', tooltip: 'Noise baseline offset', onChange: oc }),
+            noiseCell:     ParamFloat({  obj: cfg.noiseParams, key: 'noiseCell',   min: 0.1, max: 32, step: 0.1, name: 'cell', tooltip: 'Noise frequency scale', onChange: oc }),
+            clearValue:    ParamGroup({
                 name: 'clear value',
                 params: {
                     value0: ParamFloat({ obj: cfg.clearValue, key: 'value0', min: -2, max: 2, step: 0.01, name: 'Re (u)', tooltip: 'Constant real part', onChange: oc }),
@@ -216,15 +295,17 @@ function GinzburgLandauInitializer(options = {}) {
         const clearFolder = ParamUiFolder({ name: 'clear value', open: false });
         const clearRow    = ParamUiRow({ name: 'Re / Im', tooltip: 'Constant complex value for clear init' });
         return {
-            initType:     p.initType,
-            _noiseFolder: noiseFolder,
-            noiseForce:   noiseFolder.contain(p.noiseForce),
-            noiseOffset:  noiseFolder.contain(p.noiseOffset),
-            noiseCell:    noiseFolder.contain(p.noiseCell),
-            _clearFolder: clearFolder,
-            _clearRow:    clearFolder.contain(clearRow),
-            value0:       clearFolder.contain(clearRow.contain(p.clearValue.value0, { tooltip: 'Real part (u)' })),
-            value1:       clearFolder.contain(clearRow.contain(p.clearValue.value1, { tooltip: 'Imaginary part (v)' })),
+            initType:      p.initType,
+            colorInitType: p.colorInitType,
+            seed:          p.seed,
+            _noiseFolder:  noiseFolder,
+            noiseForce:    noiseFolder.contain(p.noiseForce),
+            noiseOffset:   noiseFolder.contain(p.noiseOffset),
+            noiseCell:     noiseFolder.contain(p.noiseCell),
+            _clearFolder:  clearFolder,
+            _clearRow:     clearFolder.contain(clearRow),
+            value0:        clearFolder.contain(clearRow.contain(p.clearValue.value0, { tooltip: 'Real part (u)' })),
+            value1:        clearFolder.contain(clearRow.contain(p.clearValue.value1, { tooltip: 'Imaginary part (v)' })),
         };
     }
 
