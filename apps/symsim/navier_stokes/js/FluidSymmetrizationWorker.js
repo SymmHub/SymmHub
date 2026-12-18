@@ -111,6 +111,8 @@ function FluidSymmetrizationWorker(options = {}) {
             get: () => mConfig.colorMask,
             set: (v) => {
                 mConfig.colorMask = String(v || '');
+                mParams?.colorMask?.updateDisplay?.();
+                mColorTiles.updateStrip();
                 syncColorContext(/* reinitIfChanged = */ false);
                 notifyChange();
             },
@@ -212,6 +214,7 @@ function FluidSymmetrizationWorker(options = {}) {
 
     function syncColorContext(reinitOnLayoutChange = false) {
         const state = resolveSubgroupState();
+        mColorTiles.updateStrip();
         if (mParams?.colorStatus?.updateDisplay) mParams.colorStatus.updateDisplay();
         if (mParams?.placement && state && state.n >= 2) {
             if (typeof mParams.placement.setMax === 'function') mParams.placement.setMax(state.n - 1);
