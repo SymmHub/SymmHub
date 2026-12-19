@@ -87,7 +87,9 @@ const {
     METRIC_KIND_HYPERBOLIC,
     METRIC_KIND_SPHERICAL,
     METRIC_KIND_HALFPLANE,
+    METRIC_KIND_KLEINIAN,
     detectHalfPlaneModel,
+    buildKulkarniPinkallMetricField,
     resolveMetricParams,
     evalConformalMetric,
     COMPLEX_WAVE_MODES,
@@ -96,6 +98,11 @@ const {
     complexColorCompositeCPU,
     PipelineManager,
 } = await import('../../lib/symhublib/symhublib.js');
+
+const {
+    BinaryLoader,
+    getDocumentHandler,
+} = await import('../../lib/uilib/uilib.js');
 
 const {
     createGinzburgLandauContext,
@@ -529,6 +536,227 @@ function approx(a, b, eps = 1e-9, msg = '') {
     assert.equal(calls.clears, 1);
 
     console.log('  PASS  GLBrushTool keys, swatches, undo brackets, splat, random seeds & clear');
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  8. saveSimData Binary (.json.bin) & Legacy Base64 Round-Trip
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    const W = 4, H = 4, N = 3, S = 2; // 2 slices of RGBA32F for N=3 complex layers
+    const sliceLen = W * H * 4;
+    const expected = new Float32Array(sliceLen * S);
+    for (let i = 0; i < expected.length; i++) expected[i] = Math.sin(i * 0.37) * 0.9;
+
+    const makeMockGL = () => {
+        const uploaded = [];
+        let flipY = false;
+        let texId = 1;
+        let fboId = 1;
+        let boundFbo = 0;
+        const gl = {
+            TEXTURE0: 0x84c0,
+            TEXTURE_2D: 0x0de1,
+            TEXTURE_2D_ARRAY: 0x8c1a,
+            TEXTURE_MIN_FILTER: 0x2801,
+            TEXTURE_MAG_FILTER: 0x2800,
+            TEXTURE_WRAP_S: 0x2802,
+            TEXTURE_WRAP_T: 0x2803,
+            CLAMP_TO_EDGE: 0x812f,
+            NEAREST: 0x2600,
+            LINEAR: 0x2601,
+            RGBA: 0x1908,
+            RGBA8: 0x8058,
+            RGBA16F: 0x881a,
+            RGBA32F: 0x8814,
+            RGBA32UI: 0x8d70,
+            RGBA_INTEGER: 0x8d94,
+            UNSIGNED_BYTE: 0x1401,
+            UNSIGNED_INT: 0x1405,
+            HALF_FLOAT: 0x140b,
+            FLOAT: 0x1406,
+            FRAMEBUFFER: 0x8d40,
+            COLOR_ATTACHMENT0: 0x8ce0,
+            COLOR_BUFFER_BIT: 0x4000,
+            UNPACK_FLIP_Y_WEBGL: 0x9240,
+            getExtension: () => ({}),
+            createTexture: () => ({ id: texId++ }),
+            deleteTexture() {},
+            createFramebuffer: () => ({ id: fboId++ }),
+            deleteFramebuffer() {},
+            activeTexture() {},
+            bindTexture() {},
+            texParameteri() {},
+            texImage2D() {},
+            texImage3D() {},
+            texSubImage3D(target, level, x, y, z, w, h, d, fmt, type, data) {
+                uploaded.push({ w, h, d, data: new Float32Array(data), flipYAtUpload: flipY });
+            },
+            bindFramebuffer(target, fbo) { boundFbo = fbo ? fbo.id : 0; },
+            framebufferTextureLayer() {},
+            viewport() {},
+            clearColor() {},
+            clear() {},
+            getParameter(pname) { return pname === gl.UNPACK_FLIP_Y_WEBGL ? flipY : null; },
+            pixelStorei(pname, val) { if (pname === gl.UNPACK_FLIP_Y_WEBGL) flipY = !!val; },
+            readPixels(x, y, w, h, fmt, type, out) {
+                // readFBOs are created as id 1 (slice 0) and id 2 (slice 1)
+                const s = Math.max(0, Math.min(S - 1, boundFbo - 1));
+                out.set(expected.subarray(s * sliceLen, (s + 1) * sliceLen));
+            },
+        };
+        return { gl, uploaded, getFlipY: () => flipY, setFlipY: (v) => { flipY = !!v; } };
+    };
+
+    const mock = makeMockGL();
+    const glCtx = { gl: mock.gl, ext: { supportLinearFiltering: true } };
+    const mainBuf = { width: W, height: H };
+    const ctx = createGinzburgLandauContext({});
+    ctx.init(glCtx, mainBuf);
+    ctx.setColorSymState({ active: true, n: N, cosets: 'acb acb bac', placement: 0 });
+
+    // Save through real Document + BinaryStore -> JSON + SYMM .json.bin
+    let savedAux = null;
+    const files = new Map();
+    const mockFolder = {
+        async getFileHandle(name) {
+            return {
+                async createWritable() {
+                    const chunks = [];
+                    return {
+                        async write(data) { chunks.push(data); },
+                        async close() { files.set(name, chunks[0]); },
+                    };
+                },
+            };
+        },
+    };
+    const handler = getDocumentHandler({});
+    const doc = handler.createDocument({
+        name: 'gl_rt_test',
+        params: {
+            getValue: () => {
+                savedAux = ctx.getAuxBufferData();
+                return { auxBuffers: savedAux };
+            },
+        },
+    });
+    await doc.writeParamsTo(mockFolder, 'gl_rt_test');
+    assert.ok(files.has('gl_rt_test.json'), 'must write JSON file');
+    assert.ok(files.has('gl_rt_test.json.bin'), 'must write SYMM .json.bin sidecar');
+    const jsonDoc = JSON.parse(files.get('gl_rt_test.json'));
+    const rawBin = files.get('gl_rt_test.json.bin');
+    const binBuf = typeof rawBin.arrayBuffer === 'function' ? await rawBin.arrayBuffer() : rawBin;
+    assert.ok(jsonDoc.params.auxBuffers.glLayers.data.binaryData, 'JSON must reference binary chunk');
+
+    // Reload through real BinaryLoader into a fresh context (before init AND after init!)
+    const { manifest, binData } = BinaryLoader.parseFileBuffer(binBuf);
+    const loader = new BinaryLoader(manifest, binData);
+
+    // (a) Pre-init queued load
+    const mockPre = makeMockGL();
+    mockPre.setFlipY(false);
+    const ctxPre = createGinzburgLandauContext({});
+    doc.beginLoad(loader);
+    try {
+        ctxPre.setAuxBufferData(jsonDoc.params.auxBuffers);
+    } finally {
+        doc.endLoad();
+    }
+    assert.equal(mockPre.uploaded.length, 0, 'must queue upload until init()');
+    ctxPre.init({ gl: mockPre.gl, ext: { supportLinearFiltering: true } }, mainBuf);
+    assert.equal(mockPre.uploaded.length, 2, 'must upload read & write texture arrays during init()');
+    assert.equal(mockPre.uploaded[0].flipYAtUpload, false, 'upload must disable UNPACK_FLIP_Y_WEBGL');
+    assert.equal(mockPre.getFlipY(), false, 'must restore prior UNPACK_FLIP_Y_WEBGL=false');
+    assert.deepEqual(Array.from(mockPre.uploaded[0].data), Array.from(expected), 'binary round-trip must be bit-exact');
+
+    // (b) Live load preserving UNPACK_FLIP_Y_WEBGL=true
+    const mockLive = makeMockGL();
+    mockLive.setFlipY(true);
+    const ctxLive = createGinzburgLandauContext({});
+    ctxLive.init({ gl: mockLive.gl, ext: { supportLinearFiltering: true } }, mainBuf);
+    doc.beginLoad(loader);
+    try {
+        ctxLive.setAuxBufferData(jsonDoc.params.auxBuffers);
+    } finally {
+        doc.endLoad();
+    }
+    assert.equal(mockLive.uploaded.length, 2, 'must upload read & write texture arrays on live load');
+    assert.equal(mockLive.uploaded[0].flipYAtUpload, false, 'upload must temporarily disable UNPACK_FLIP_Y_WEBGL');
+    assert.equal(mockLive.getFlipY(), true, 'must restore prior UNPACK_FLIP_Y_WEBGL=true');
+    assert.deepEqual(Array.from(mockLive.uploaded[0].data), Array.from(expected), 'live binary round-trip must be bit-exact');
+
+    // (c) Legacy base64 fallback round-trip (no BinaryStore)
+    const legacyAux = ctx.getAuxBufferData();
+    assert.ok(typeof legacyAux.glLayers.data.buffer === 'string', 'legacy fallback must emit base64 string');
+    const mockLeg = makeMockGL();
+    const ctxLeg = createGinzburgLandauContext({});
+    ctxLeg.init({ gl: mockLeg.gl, ext: { supportLinearFiltering: true } }, mainBuf);
+    ctxLeg.setAuxBufferData(legacyAux);
+    assert.equal(mockLeg.uploaded.length, 2);
+    for (let i = 0; i < expected.length; i++) {
+        assert.ok(Math.abs(mockLeg.uploaded[0].data[i] - expected[i]) < 1e-6, `legacy mismatch at ${i}`);
+    }
+
+    console.log('  PASS  saveSimData binary (.json.bin), pre-init queue, flipY restore & legacy base64 round-trip');
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  9. Optional Kulkarni-Pinkall Metric Texture for Bent Kleinian Groups
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    assert.equal(METRIC_MODES.includes('kleinian'), false, 'METRIC_MODES must remain unchanged for Navier-Stokes');
+
+    // Wallpaper group has no limit set -> safe null fallback
+    const gWP = quiet(() => { const m = new Group_WP(); m.params.type = '2222'; return m.getGroup(); });
+    assert.equal(buildKulkarniPinkallMetricField(gWP, { size: 32 }), null, 'Euclidean group must return null KP field');
+
+    const mpKl = resolveMetricParams(gWP, 'kleinian', 1.5);
+    assert.equal(mpKl.kind, METRIC_KIND_KLEINIAN);
+    assert.ok(Math.abs(mpKl.radius - 1 / 1.5) < 1e-9);
+
+    // Unbent Poincaré disk KLM 4,4,4: KP metric matches exact 1 - |p|^2 inside disk
+    const gKlm = quiet(() => { const m = new Group_KLM(); Object.assign(m.params, { K: 4, L: 4, M: 4, s: false }); return m.getGroup(); });
+    const fKlm = buildKulkarniPinkallMetricField(gKlm, { size: 48, metricScale: 1.0, minMu: 0.05 });
+    assert.ok(fKlm && fKlm.validCount > 0, 'KLM 4,4,4 must produce valid KP field');
+    const kpAtOrigin = evalConformalMetric({ kind: METRIC_KIND_KLEINIAN, kpField: fKlm, minMu: 0.05 }, [0, 0]);
+    assert.ok(Math.abs(kpAtOrigin.mu - 1.0) < 0.05, `KP at disk origin expected ~1.0, got ${kpAtOrigin.mu}`);
+    const kpAtHalf = evalConformalMetric({ kind: METRIC_KIND_KLEINIAN, kpField: fKlm, minMu: 0.05 }, [0.5, 0]);
+    assert.ok(Math.abs(kpAtHalf.mu - 0.75) < 0.05, `KP at (0.5,0) expected ~0.75, got ${kpAtHalf.mu}`);
+
+    // Bent Kleinian KLMN: finite, bounded [minMu, 4.0], smooth positive field
+    const gBent = quiet(() => {
+        const m = new Group_KLMN();
+        Object.assign(m.params, { K: 2, L: 3, M: 2, N: 2, aspect: 0.5, twist: 0.15, bend: 0.25, uhp: false });
+        return m.getGroup();
+    });
+    assert.equal(detectHalfPlaneModel(gBent), null, 'bent KLMN must not be misclassified as UHP');
+    const fBent = buildKulkarniPinkallMetricField(gBent, { size: 48, metricScale: 1.0, minMu: 0.05 });
+    assert.ok(fBent && fBent.validCount > 500, 'bent KLMN must produce populated KP field');
+    let mn = Infinity, mx = -Infinity;
+    for (let i = 0; i < fBent.width * fBent.height; i++) {
+        const mu = fBent.data[i * 4];
+        const mu2 = fBent.data[i * 4 + 1];
+        assert.ok(Number.isFinite(mu) && mu >= 0.05 - 1e-6 && mu <= 4.0 + 1e-6, `invalid KP mu ${mu}`);
+        assert.ok(Math.abs(mu2 - mu * mu) < 1e-4, 'G channel must store mu^2');
+        if (mu < mn) mn = mu;
+        if (mu > mx) mx = mu;
+    }
+    assert.ok(mx > 0.5 && mn <= 0.06, `bent KLMN KP range should span limit set to interior, got [${mn}, ${mx}]`);
+
+    // 5splanes s5 bent Kleinian preset group
+    const g5sp = quiet(() => {
+        const m = new Group_5splanes();
+        Object.assign(m.params, { n13: 3, n23: 3, n14: 2, n24: 2, a3: 14, n35: 3, use_n35: true, a4: 150, n45: 2, use_n45: false, r1: 0.57, r2: 1, uhp: true, s1: true, s2: true, s3: true, s4: true, s5: true });
+        return m.getGroup();
+    });
+    const f5sp = buildKulkarniPinkallMetricField(g5sp, { size: 48, metricScale: 1.0, minMu: 0.05 });
+    assert.ok(f5sp && f5sp.validCount > 1000, '5sp_3322_s5 must produce populated KP field');
+
+    // Verify GL_common declares SYMGL_METRIC_KLEINIAN and uMetricTex
+    const glCommon = readFileSync(join(ROOT, 'apps/symsim/ginzburg_landau/js/shaders/gl_common.glsl.mjs'), 'utf8');
+    assert.ok(glCommon.includes('SYMGL_METRIC_KLEINIAN') && glCommon.includes('uniform sampler2D uMetricTex'), 'gl_common must declare Kleinian metric texture');
+
+    console.log(`  PASS  Kulkarni-Pinkall Kleinian metric field (disk match, bent KLMN [${mn.toFixed(2)}, ${mx.toFixed(2)}], 5splanes s5 & WP fallback)`);
 }
 
 console.log('\ntests/symsim/ginzburg_landau_color_sym.mjs: ALL PASSED');
