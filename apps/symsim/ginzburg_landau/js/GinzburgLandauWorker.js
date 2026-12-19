@@ -249,13 +249,18 @@ function GinzburgLandauWorker(options = {}) {
             uManualFilter:    manualFilter,
         };
 
+        const metricTex = ctx.getMetricTexture ? ctx.getMetricTexture() : null;
         for (let i = 0; i < stepsCount; i++) {
             gl.disable(gl.BLEND);
             gl.viewport(0, 0, layers.width, layers.height);
             program.bind();
             program.setUniforms(stepUni);
             for (let s = 0; s < layers.sliceCount; s++) {
-                program.setUniforms({ uGLLayers: layers.readTex, uSliceIndex: s });
+                program.setUniforms({
+                    uGLLayers:   layers.readTex,
+                    uSliceIndex: s,
+                    ...(metricTex ? { uMetricTex: metricTex } : {}),
+                });
                 program.blit(layers.writeFBOs[s]);
             }
             layers.swap();
@@ -322,12 +327,16 @@ function GinzburgLandauWorker(options = {}) {
             timestep:           par.timestep,
         };
 
+        const metricTex = (ctx && ctx.getMetricTexture) ? ctx.getMetricTexture() : null;
         for (let i = 0; i < stepsCount; i++) {
             gl.disable(gl.BLEND);
             gl.viewport(0, 0, buffer.width, buffer.height);
             program.bind();
             program.setUniforms(stepUni);
-            program.setUniforms({ tSource: buffer.read });
+            program.setUniforms({
+                tSource: buffer.read,
+                ...(metricTex ? { uMetricTex: metricTex } : {}),
+            });
             program.blit(buffer.write);
             buffer.swap();
 
@@ -362,7 +371,7 @@ function GinzburgLandauWorker(options = {}) {
             Da:              ParamFloat({  obj: cfg,     key: 'Da',              min: 0, max: 20, step: 0.1, name: 'Da', tooltip: 'Real part diffusion', onChange: oc }),
             Db:              ParamFloat({  obj: cfg,     key: 'Db',              min: 0, max: 20, step: 0.1, name: 'Db', tooltip: 'Imaginary part diffusion', onChange: oc }),
             useHMetric:      ParamBool({   obj: cfg,     key: 'useHMetric',      name: 'H-metric', tooltip: 'Legacy unit-disk hyperbolic metric override', onChange: onMetricChanged }),
-            metric:          ParamChoice({ obj: cfg,     key: 'metric',          choice: METRIC_MODES, name: 'metric', tooltip: 'Conformal orbifold metric (auto detects E\u00B2, H\u00B2 disk, H\u00B2 UHP, S\u00B2)', onChange: onMetricChanged }),
+            metric:          ParamChoice({ obj: cfg,     key: 'metric',          choice: [...METRIC_MODES, 'kleinian'], name: 'metric', tooltip: 'Conformal orbifold metric (auto detects E\u00B2, H\u00B2 disk, H\u00B2 UHP, S\u00B2; kleinian uses Kulkarni-Pinkall texture)', onChange: onMetricChanged }),
             metricScale:     ParamFloat({  obj: cfg,     key: 'metricScale',     min: 0.1, max: 4.0, step: 0.05, name: 'metric scale', tooltip: 'Conformal metric radius/height scale', onChange: onMetricChanged }),
             cflClamp:        ParamBool({   obj: cfg,     key: 'cflClamp',        name: 'CFL clamp', tooltip: 'Clamp diffusion for S\u00B2/UHP numerical stability', onChange: oc }),
             splitStep:       ParamBool({   obj: cfg,     key: 'splitStep',       name: 'exp split-step', tooltip: 'Exact exponential local reaction step', onChange: oc }),

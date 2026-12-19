@@ -10,6 +10,7 @@
  *   1 = Hyperbolic : mu(p) = max(minMu, 1 - |p - c|^2 / R^2)   (Poincaré disk)
  *   2 = Spherical  : mu(p) = 1 + |p - c|^2 / R^2               (stereographic)
  *   3 = Half-Plane : mu(p) = max(minMu, |n . p - d| / R)       (Poincaré UHP)
+ *   4 = Kleinian   : mu(p) = sample(uMetricTex, uv).r          (Kulkarni-Pinkall)
  */
 
 export const GL_common =
@@ -21,17 +22,39 @@ export const GL_common =
 #define SYMGL_METRIC_HYPERBOLIC 1
 #define SYMGL_METRIC_SPHERICAL  2
 #define SYMGL_METRIC_HALFPLANE  3
+#define SYMGL_METRIC_KLEINIAN   4
 
-uniform int   uMetricKind;
-uniform vec2  uMetricCenter;
-uniform vec2  uMetricNormal;
-uniform float uMetricOffset;
-uniform float uMetricRadius;
-uniform float uMetricMinMu;
-uniform bool  uManualFilter;
+uniform int       uMetricKind;
+uniform vec2      uMetricCenter;
+uniform vec2      uMetricNormal;
+uniform float     uMetricOffset;
+uniform float     uMetricRadius;
+uniform float     uMetricMinMu;
+uniform sampler2D uMetricTex;
+uniform bool      uManualFilter;
+
+float glSampleMetricTex(vec2 uv) {
+    vec2 muv = clamp(uv, vec2(0.0), vec2(1.0));
+    if (uManualFilter) {
+        vec2 size = vec2(textureSize(uMetricTex, 0));
+        vec2 tsize = 1.0 / size;
+        vec2 st = muv * size - 0.5;
+        vec2 iuv = floor(st);
+        vec2 fuv = fract(st);
+        float a = texture(uMetricTex, clamp((iuv + vec2(0.5, 0.5)) * tsize, vec2(0.0), vec2(1.0))).r;
+        float b = texture(uMetricTex, clamp((iuv + vec2(1.5, 0.5)) * tsize, vec2(0.0), vec2(1.0))).r;
+        float c = texture(uMetricTex, clamp((iuv + vec2(0.5, 1.5)) * tsize, vec2(0.0), vec2(1.0))).r;
+        float d = texture(uMetricTex, clamp((iuv + vec2(1.5, 1.5)) * tsize, vec2(0.0), vec2(1.0))).r;
+        return mix(mix(a, b, fuv.x), mix(c, d, fuv.x), fuv.y);
+    }
+    return texture(uMetricTex, muv).r;
+}
 
 float glEvalMuFromPnt(vec2 pnt) {
     if (uMetricKind == SYMGL_METRIC_EUCLIDEAN) return 1.0;
+    if (uMetricKind == SYMGL_METRIC_KLEINIAN) {
+        return max(uMetricMinMu, glSampleMetricTex(pnt * 0.5 + vec2(0.5)));
+    }
     float invR = 1.0 / max(uMetricRadius, 1e-5);
     if (uMetricKind == SYMGL_METRIC_HALFPLANE) {
         vec2 n = (dot(uMetricNormal, uMetricNormal) > 1e-6) ? normalize(uMetricNormal) : vec2(0.0, 1.0);
