@@ -1670,4 +1670,77 @@ test('new variable-source presets (wp_s632_3color_sources, wp_632_3color_noise) 
     assert.equal('saveSimData' in savedOff, false, 'saveSimData itself is not serialized');
 });
 
+test('SymChaos-compatible placement conjugation in NS cosets mode (632/632[3]) and untouched orbit mode', () => {
+    const maker = new Group_WP({ type: '632', domainShape: '6-2-3-2 kite', a: 0.55, b: 0.55, c: 0, angle_a: 0, angle_b: 60 });
+    const group = maker.getGroup();
+    const rawCosets = 'acb bca cab acb';
+    const rawSp = sidePermutations(group, cosetsToFoldPerms(rawCosets, false), false);
+
+    let reinitCalls = 0;
+    const symCalls = [];
+    let lastState = null;
+    const fakeSimCtx = {
+        setColorSymState: (st) => {
+            const prev = lastState;
+            lastState = st;
+            const prevKey = prev?.placedCosets || prev?.cosets || '';
+            const nextKey = st?.placedCosets || st?.cosets || '';
+            return {
+                activeChanged: Boolean(prev?.active) !== Boolean(st?.active),
+                layerCountChanged: (prev?.n || 1) !== (st?.n || 1),
+                cosetsChanged: prevKey !== nextKey || Boolean(prev?.useOrbit) !== Boolean(st?.useOrbit),
+                orbitGridChanged: Boolean(prev?.orbitGrid) !== Boolean(st?.orbitGrid),
+                velModeChanged: Boolean(prev?.velLayersActive) !== Boolean(st?.velLayersActive),
+            };
+        },
+        requestReinit: () => { reinitCalls++; },
+        applySymmetry: (which) => { symCalls.push(which); },
+    };
+
+    const symW = FluidSymmetrizationWorker({});
+    symW.init(sharedMock, fakeSimCtx);
+    symW.setGroup(group);
+    const p = symW.getParams();
+    p.cosets.setValue(rawCosets);
+    p.colorMode.setValue('subgroup');
+
+    const expectedPlaced = ['acb bca cab acb', 'cba cab bca cba', 'bac cab bca bac'];
+    const expectedColor0 = [[0, 1, 2, 0], [2, 2, 0, 2], [1, 0, 1, 1]];
+    const colors = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+
+    for (let s = 0; s < 3; s++) {
+        symCalls.length = 0;
+        p.placement.setValue(s);
+        assert.equal(p.cosets.getValue(), rawCosets, 'raw cosets param must remain unchanged');
+        assert.equal(lastState.placedCosets, expectedPlaced[s], `cosets placement ${s} must conjugate p' = τ p τ`);
+        for (let gi = 0; gi < rawSp.length; gi++) {
+            const out = fluidColorCompositeCPU([1, 0, 0], lastState.sidePerms[gi], {
+                n: 3, placement: s, inks: FLUID_INK_LIGHT, colors,
+            });
+            const domColor = out.slice(0, 3).indexOf(Math.max(out[0], out[1], out[2]));
+            assert.equal(domColor, expectedColor0[s][gi], `cosets placement ${s} gen ${gi} must match ColorTiles π(g)[s]`);
+        }
+        if (s > 0) {
+            assert.deepEqual(symCalls, ['dye'], `cosets placement ${s} must re-fold dye live`);
+            assert.ok(p.colorStatus.getValue().includes(`p${s}`), `status must include p${s}`);
+        }
+    }
+
+    // With per-class H-velocity enabled, changing placement in cosets mode must re-fold 'all'
+    p.velocityMode.setValue(FLUID_VELOCITY_MODES[1]);
+    symCalls.length = 0;
+    p.placement.setValue(1);
+    assert.deepEqual(symCalls, ['all'], 'H-vel placement switch must re-fold dye + velocity + pressure');
+
+    // Orbit mode (useOrbit=true) must NOT conjugate genPerms (already indexes d = perm[placement])
+    p.useOrbit.setValue(true);
+    p.placement.setValue(2);
+    assert.equal(lastState.orbitGrid, true);
+    assert.equal(lastState.placedCosets, rawCosets, 'orbit mode must keep raw unconjugated cosets');
+    assert.deepEqual(lastState.generatorPerms, cosetsToFoldPerms(rawCosets, true));
+    assert.equal(p.colorStatus.getValue().includes('p2'), false, 'orbit status must not emit coset conjugation tag');
+
+    assert.equal(reinitCalls, 0, 'placement switch must never call requestReinit()');
+});
+
 console.log(`\nAll ${passed} Phase 6A + 6B + Option A + Variable Emitter tests passed!\n`);

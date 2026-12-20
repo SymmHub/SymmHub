@@ -4,6 +4,11 @@ wp_s632_3color_kaleidoscope.json
 wp_632_3color_rps_print.json
 wp_s442_4color_overlap.json
 wp_333_3color_manakov.json
+wp_632_2color_01.json
+wp_632_3color_01.json
+wp_632_3color_02.json
+wp_632_3color_03.json
+wp_632_3color_04.json
 par-24-07-16-14-42-11-186.json
 par-24-07-16-14-42-54-991.json
 par-24-07-16-14-44-36-539.json

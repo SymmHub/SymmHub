@@ -669,11 +669,12 @@ function approx(a, b, eps = 1e-9, msg = '') {
     assert.equal(mockPre.getFlipY(), false, 'must restore prior UNPACK_FLIP_Y_WEBGL=false');
     assert.deepEqual(Array.from(mockPre.uploaded[0].data), Array.from(expected), 'binary round-trip must be bit-exact');
 
-    // (b) Live load preserving UNPACK_FLIP_Y_WEBGL=true
+    // (b) Live load preserving UNPACK_FLIP_Y_WEBGL=true (matching color symmetry active)
     const mockLive = makeMockGL();
     mockLive.setFlipY(true);
     const ctxLive = createGinzburgLandauContext({});
     ctxLive.init({ gl: mockLive.gl, ext: { supportLinearFiltering: true } }, mainBuf);
+    ctxLive.setColorSymState({ active: true, n: N, cosets: 'acb acb bac', placement: 0 });
     doc.beginLoad(loader);
     try {
         ctxLive.setAuxBufferData(jsonDoc.params.auxBuffers);
@@ -691,6 +692,7 @@ function approx(a, b, eps = 1e-9, msg = '') {
     const mockLeg = makeMockGL();
     const ctxLeg = createGinzburgLandauContext({});
     ctxLeg.init({ gl: mockLeg.gl, ext: { supportLinearFiltering: true } }, mainBuf);
+    ctxLeg.setColorSymState({ active: true, n: N, cosets: 'acb acb bac', placement: 0 });
     ctxLeg.setAuxBufferData(legacyAux);
     assert.equal(mockLeg.uploaded.length, 2);
     for (let i = 0; i < expected.length; i++) {
@@ -757,6 +759,465 @@ function approx(a, b, eps = 1e-9, msg = '') {
     assert.ok(glCommon.includes('SYMGL_METRIC_KLEINIAN') && glCommon.includes('uniform sampler2D uMetricTex'), 'gl_common must declare Kleinian metric texture');
 
     console.log(`  PASS  Kulkarni-Pinkall Kleinian metric field (disk match, bent KLMN [${mn.toFixed(2)}, ${mx.toFixed(2)}], 5splanes s5 & WP fallback)`);
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 10. Preserve Simulation Data Across Color-Symmetry Switches
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    const W = 2, H = 2; // 4 pixels
+    const pxCount = W * H;
+    const sliceLen = pxCount * 4;
+
+    // Backing store simulating WebGL2 TEXTURE_2D_ARRAY + main RG32F DoubleFBO
+    const makeBackingGL = () => {
+        let flipY = false;
+        let boundFbo = null;
+        let boundTex2D = null;
+        let texSeq = 1;
+        let fboSeq = 1;
+        const fboMap = new Map();
+        let activeTexArraySlices = null; // Float32Array[]
+        let mainData = new Float32Array(pxCount * 2); // RG32F
+        let mainTexRead = { id: 'mainR' };
+        let mainTexWrite = { id: 'mainW' };
+        let arrayUploads = [];
+        let mainUploads = 0;
+
+        const gl = {
+            TEXTURE0: 0x84c0,
+            TEXTURE_2D: 0x0de1,
+            TEXTURE_2D_ARRAY: 0x8c1a,
+            TEXTURE_MIN_FILTER: 0x2801,
+            TEXTURE_MAG_FILTER: 0x2800,
+            TEXTURE_WRAP_S: 0x2802,
+            TEXTURE_WRAP_T: 0x2803,
+            CLAMP_TO_EDGE: 0x812f,
+            NEAREST: 0x2600,
+            LINEAR: 0x2601,
+            RG: 0x8227,
+            RGBA: 0x1908,
+            RG16F: 0x822f,
+            RG32F: 0x8230,
+            RGBA16F: 0x881a,
+            RGBA32F: 0x8814,
+            RGBA32UI: 0x8d70,
+            RGBA_INTEGER: 0x8d94,
+            UNSIGNED_INT: 0x1405,
+            HALF_FLOAT: 0x140b,
+            FLOAT: 0x1406,
+            FRAMEBUFFER: 0x8d40,
+            COLOR_ATTACHMENT0: 0x8ce0,
+            COLOR_BUFFER_BIT: 0x4000,
+            UNPACK_FLIP_Y_WEBGL: 0x9240,
+            getExtension: () => ({}),
+            createTexture: () => ({ id: texSeq++ }),
+            deleteTexture() {},
+            createFramebuffer: () => ({ id: fboSeq++ }),
+            deleteFramebuffer(f) { fboMap.delete(f.id); },
+            activeTexture() {},
+            bindTexture(target, t) { if (target === gl.TEXTURE_2D) boundTex2D = t; },
+            texParameteri() {},
+            texImage2D(target, level, intFmt, w, h, border, fmt, type, data) {
+                if (boundTex2D === mainTexRead && data) {
+                    mainData = new Float32Array(data);
+                    mainUploads++;
+                }
+            },
+            texImage3D(target, level, intFmt, w, h, depth) {
+                activeTexArraySlices = Array.from({ length: depth }, () => new Float32Array(sliceLen));
+            },
+            texSubImage3D(target, level, x, y, zoffset, w, h, depth, fmt, type, data) {
+                arrayUploads.push({ zoffset, depth, flipY });
+                for (let s = 0; s < depth; s++) {
+                    if (activeTexArraySlices && activeTexArraySlices[zoffset + s]) {
+                        activeTexArraySlices[zoffset + s].set(data.subarray(s * sliceLen, (s + 1) * sliceLen));
+                    }
+                }
+            },
+            bindFramebuffer(target, fbo) { boundFbo = fbo; },
+            framebufferTextureLayer(target, att, tex, level, layer) {
+                if (boundFbo) fboMap.set(boundFbo.id, { kind: 'layer', layer });
+            },
+            viewport() {},
+            clearColor() {},
+            clear() {},
+            getParameter: (pname) => pname === gl.UNPACK_FLIP_Y_WEBGL ? flipY : null,
+            pixelStorei: (pname, v) => { if (pname === gl.UNPACK_FLIP_Y_WEBGL) flipY = !!v; },
+            readPixels(x, y, w, h, fmt, type, out) {
+                if (boundFbo && boundFbo.id === 'mainFbo') {
+                    for (let i = 0; i < pxCount; i++) {
+                        out[4 * i]     = mainData[2 * i];
+                        out[4 * i + 1] = mainData[2 * i + 1];
+                        out[4 * i + 2] = 0;
+                        out[4 * i + 3] = 1;
+                    }
+                    return;
+                }
+                const info = boundFbo ? fboMap.get(boundFbo.id) : null;
+                if (info && info.kind === 'layer' && activeTexArraySlices && activeTexArraySlices[info.layer]) {
+                    out.set(activeTexArraySlices[info.layer]);
+                }
+            },
+        };
+        const mainBuf = {
+            width: W,
+            height: H,
+            internalFormat: gl.RG32F,
+            read:  { fbo: { id: 'mainFbo' }, texture: mainTexRead,  attach() { boundTex2D = mainTexRead;  } },
+            write: { fbo: { id: 'mainWFbo' }, texture: mainTexWrite, attach() { boundTex2D = mainTexWrite; } },
+        };
+        return {
+            gl,
+            mainBuf,
+            getMainData: () => mainData,
+            setMainData: (fa) => { mainData = new Float32Array(fa); },
+            getSlices:   () => activeTexArraySlices,
+            getUploads:  () => arrayUploads,
+            getMainUploads: () => mainUploads,
+            getFlipY:    () => flipY,
+            setFlipY:    (v) => { flipY = !!v; },
+        };
+    };
+
+    const bk = makeBackingGL();
+    bk.setFlipY(true);
+    // Distinct scalar complex wavefield A at 4 pixels
+    bk.setMainData(new Float32Array([0.8, -0.3,  -0.5, 0.7,  0.2, 0.9,  -0.6, -0.4]));
+    const ctx = createGinzburgLandauContext({ isLoading: () => false });
+    ctx.init({ gl: bk.gl, ext: { supportLinearFiltering: true } }, bk.mainBuf);
+
+    // 1) off -> N=2: scalar A preserved in A_0, A_1 starts at 0, flipY restored
+    ctx.setColorSymState({ active: true, n: 2, cosets: 'ba ab ba ab', placement: 0 });
+    assert.equal(bk.getFlipY(), true, 'flipY must be restored after off -> N=2');
+    const s2 = bk.getSlices();
+    assert.equal(s2.length, 1);
+    assert.ok(Math.abs(s2[0][0] - 0.8) < 1e-6 && Math.abs(s2[0][1] + 0.3) < 1e-6, 'A_0 pixel 0 must preserve scalar A');
+    assert.equal(s2[0][2], 0, 'A_1 must start empty');
+    assert.equal(s2[0][3], 0, 'A_1 must start empty');
+
+    // Seed A_1 with distinct values before growing to N=3
+    s2[0][2] = 0.4; s2[0][3] = -0.2;
+    // 2) N=2 -> N=3 (cross-slice grow): A_0, A_1 preserved, A_2 starts at 0
+    ctx.setColorSymState({ active: true, n: 3, cosets: 'acb acb bac', placement: 0 });
+    const s3 = bk.getSlices();
+    assert.equal(s3.length, 2);
+    assert.ok(Math.abs(s3[0][0] - 0.8) < 1e-6 && Math.abs(s3[0][2] - 0.4) < 1e-6, 'N=2 -> N=3 must preserve A_0 and A_1');
+    assert.equal(s3[1][0], 0, 'new layer A_2 must start empty');
+
+    // Seed A_2 and grow 3 -> 4 (same-slice grow)
+    s3[1][0] = 1.5; s3[1][1] = 0.1; // pixel 0 has largest |A|^2 in A_2!
+    // 3) N=3 -> N=4: A_0, A_1, A_2 preserved, A_3 starts at 0
+    ctx.setColorSymState({ active: true, n: 4, cosets: 'abcd bcda abcd dabc', placement: 0 });
+    const s4 = bk.getSlices();
+    assert.equal(s4.length, 2);
+    assert.ok(Math.abs(s4[1][0] - 1.5) < 1e-6 && Math.abs(s4[1][1] - 0.1) < 1e-6, 'N=3 -> N=4 must preserve A_2');
+    assert.equal(s4[1][2], 0, 'new layer A_3 must start empty');
+
+    // Seed dropped A_3 then shrink 4 -> 3: A_3 MUST be zeroed in slice 1 .zw
+    s4[1][2] = 0.9; s4[1][3] = 0.9;
+    ctx.setColorSymState({ active: true, n: 3, cosets: 'acb acb bac', placement: 0 });
+    const s3b = bk.getSlices();
+    assert.ok(Math.abs(s3b[1][0] - 1.5) < 1e-6, 'N=4 -> N=3 must preserve A_2');
+    assert.equal(s3b[1][2], 0, 'dropped A_3.re must be zeroed on shrink 4 -> 3');
+    assert.equal(s3b[1][3], 0, 'dropped A_3.im must be zeroed on shrink 4 -> 3');
+
+    // 4) Same N (3 -> 3 different cosets): must reuse existing mLayers (no extra upload)
+    const uploadsBefore = bk.getUploads().length;
+    ctx.setColorSymState({ active: true, n: 3, cosets: 'bac cab bca', placement: 0 });
+    assert.equal(bk.getUploads().length, uploadsBefore, 'same N coset switch must not reallocate or re-upload');
+
+    // 5) N=3 -> off: dominant complex layer (pixel 0 -> A_2 = (1.5, 0.1), pixel 1 -> A_0 = (-0.5, 0.7)) copied back to mainBuf
+    ctx.setColorSymState(null);
+    assert.ok(bk.getMainUploads() > 0, 'subgroup -> off must write dominant complex field back to main buffer');
+    const md = bk.getMainData();
+    assert.ok(Math.abs(md[0] - 1.5) < 1e-6 && Math.abs(md[1] - 0.1) < 1e-6, 'pixel 0 must keep dominant layer A_2');
+    assert.ok(Math.abs(md[2] + 0.5) < 1e-6 && Math.abs(md[3] - 0.7) < 1e-6, 'pixel 1 must keep dominant layer A_0');
+    assert.equal(bk.getFlipY(), true, 'flipY must be restored after subgroup -> off');
+
+    // 6) GLSymmetrizationWorker never calls requestReinit() when switching colorMode / N / cosets
+    let reinitCalls = 0;
+    const symCalls = [];
+    const previewCalls = [];
+    const gWP = quiet(() => { const m = new Group_WP(); m.params.type = '2222'; return m.getGroup(); });
+    const fakeSimCtx = {
+        isLoading: () => false,
+        setColorSymState: (st) => {
+            const prev = fakeSimCtx._st || null;
+            fakeSimCtx._st = st;
+            return {
+                activeChanged: Boolean(prev?.active) !== Boolean(st?.active),
+                layerCountChanged: (prev?.n || 1) !== (st?.n || 1),
+                cosetsChanged: (prev?.cosets || '') !== (st?.cosets || ''),
+            };
+        },
+        requestReinit: () => { reinitCalls++; },
+        applySymmetry: (which) => { symCalls.push(which); },
+        syncPreviewBuffer: () => { previewCalls.push(1); },
+        invalidateFoldLut() {},
+    };
+    const worker = GLSymmetrizationWorker({ simCtx: fakeSimCtx });
+    worker.setGroup(gWP);
+    const wp = worker.getParams();
+    wp.cosets.setValue('ba ba ba ba');
+    wp.colorMode.setValue('subgroup');
+    wp.cosets.setValue('ba ba ab ab');
+    wp.colorMode.setValue('off');
+    assert.equal(reinitCalls, 0, 'switching color symmetry must never call requestReinit()');
+    assert.ok(symCalls.includes('layers') && symCalls.includes('scalar'), 'must re-symmetrize preserved buffers instead of reinitializing');
+    assert.ok(previewCalls.length >= 1, 'must refresh preview buffer after enabling/switching color symmetry');
+
+    console.log('  PASS  preserve GL wavefields across off<->N, 2->3->4->3, same-N cosets & worker switch');
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 11. Cross-Group Preset Load (pattern loaded before symmetry: 2222 -> 632 kite)
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    const W = 2, H = 2, N = 2, S = 1;
+    const sliceLen = W * H * 4;
+    const saved = new Float32Array(sliceLen * S);
+    for (let i = 0; i < saved.length; i++) saved[i] = 0.25 + i * 0.05;
+
+    let activeSlices = null;
+    let mainData = new Float32Array([9, 9, 9, 9, 9, 9, 9, 9]); // sentinel to detect overwrite
+    let mainWrites = 0;
+    let flipY = false;
+    let texSeq = 1;
+    let fboSeq = 1;
+    let boundFbo = null;
+    let boundTex2D = null;
+    const fboMap = new Map();
+    const gl = {
+        TEXTURE0: 0x84c0,
+        TEXTURE_2D: 0x0de1,
+        TEXTURE_2D_ARRAY: 0x8c1a,
+        TEXTURE_MIN_FILTER: 0x2801,
+        TEXTURE_MAG_FILTER: 0x2800,
+        TEXTURE_WRAP_S: 0x2802,
+        TEXTURE_WRAP_T: 0x2803,
+        CLAMP_TO_EDGE: 0x812f,
+        NEAREST: 0x2600,
+        LINEAR: 0x2601,
+        RG: 0x8227,
+        RGBA: 0x1908,
+        RG16F: 0x822f,
+        RG32F: 0x8230,
+        RGBA16F: 0x881a,
+        RGBA32F: 0x8814,
+        RGBA32UI: 0x8d70,
+        RGBA_INTEGER: 0x8d94,
+        UNSIGNED_INT: 0x1405,
+        HALF_FLOAT: 0x140b,
+        FLOAT: 0x1406,
+        FRAMEBUFFER: 0x8d40,
+        COLOR_ATTACHMENT0: 0x8ce0,
+        COLOR_BUFFER_BIT: 0x4000,
+        UNPACK_FLIP_Y_WEBGL: 0x9240,
+        getExtension: () => ({}),
+        createTexture: () => ({ id: texSeq++ }),
+        deleteTexture() {},
+        createFramebuffer: () => ({ id: fboSeq++ }),
+        deleteFramebuffer(f) { fboMap.delete(f.id); },
+        activeTexture() {},
+        bindTexture(target, t) { if (target === gl.TEXTURE_2D) boundTex2D = t; },
+        texParameteri() {},
+        texImage2D(target, level, intFmt, w, h, border, fmt, type, data) {
+            if (data) { mainData = new Float32Array(data); mainWrites++; }
+        },
+        texImage3D(target, level, intFmt, w, h, depth) {
+            activeSlices = Array.from({ length: depth }, () => new Float32Array(sliceLen));
+        },
+        texSubImage3D(target, level, x, y, zoffset, w, h, depth, fmt, type, data) {
+            for (let s = 0; s < depth; s++) {
+                activeSlices[zoffset + s].set(data.subarray(s * sliceLen, (s + 1) * sliceLen));
+            }
+        },
+        bindFramebuffer(target, fbo) { boundFbo = fbo; },
+        framebufferTextureLayer(target, att, tex, level, layer) {
+            if (boundFbo) fboMap.set(boundFbo.id, layer);
+        },
+        viewport() {},
+        clearColor() {},
+        clear() {},
+        getParameter: (pname) => pname === gl.UNPACK_FLIP_Y_WEBGL ? flipY : null,
+        pixelStorei: (pname, v) => { if (pname === gl.UNPACK_FLIP_Y_WEBGL) flipY = !!v; },
+        readPixels(x, y, w, h, fmt, type, out) {
+            if (boundFbo && boundFbo.id === 'mainFbo') {
+                for (let i = 0; i < W * H; i++) {
+                    out[4 * i] = mainData[2 * i]; out[4 * i + 1] = mainData[2 * i + 1]; out[4 * i + 3] = 1;
+                }
+                return;
+            }
+            const layer = boundFbo ? fboMap.get(boundFbo.id) : null;
+            if (layer !== undefined && activeSlices && activeSlices[layer]) out.set(activeSlices[layer]);
+        },
+    };
+    const mainBuf = {
+        width: W, height: H, internalFormat: gl.RG32F,
+        read:  { fbo: { id: 'mainFbo' },  texture: { id: 'mR' }, attach() { boundTex2D = this.texture; } },
+        write: { fbo: { id: 'mainWFbo' }, texture: { id: 'mW' }, attach() { boundTex2D = this.texture; } },
+    };
+
+    let loading = false;
+    const ctx = createGinzburgLandauContext({ isLoading: () => loading });
+    ctx.init({ gl, ext: { supportLinearFiltering: true } }, mainBuf);
+    const worker = GLSymmetrizationWorker({ simCtx: ctx });
+
+    const g2222 = quiet(() => { const m = new Group_WP(); m.params.type = '2222'; return m.getGroup(); });
+    const g632Tri = quiet(() => { const m = new Group_WP(); m.params.type = '632'; return m.getGroup(); });
+    const g632Kite = quiet(() => {
+        const m = new Group_WP();
+        Object.assign(m.params, { type: '632', domainShape: '6-2-3-2 kite', a: 0.55, b: 0.55, c: 0, angle_a: 0, angle_b: 60 });
+        return m.getGroup();
+    });
+
+    // Start with valid 2222 color symmetry active
+    worker.setGroup(g2222);
+    worker.getParams().cosets.setValue('ba ba ba ba');
+    worker.getParams().colorMode.setValue('subgroup');
+    assert.equal(ctx.isColorSymActive(), true);
+
+    // Build real SYMM binary sidecar for wp_632_3color_01-like glLayers (N=2, 4 generators)
+    const files = new Map();
+    const mockFolder = {
+        async getFileHandle(name) {
+            return {
+                async createWritable() {
+                    const chunks = [];
+                    return { async write(d) { chunks.push(d); }, async close() { files.set(name, chunks[0]); } };
+                },
+            };
+        },
+    };
+    const handler = getDocumentHandler({});
+    const doc = handler.createDocument({
+        name: 'cross_group_rt',
+        params: {
+            getValue: () => {
+                // Temporarily populate activeSlices with saved bytes
+                activeSlices[0].set(saved);
+                return { auxBuffers: ctx.getAuxBufferData() };
+            },
+        },
+    });
+    await doc.writeParamsTo(mockFolder, 'cross_group_rt');
+    const jsonDoc = JSON.parse(files.get('cross_group_rt.json'));
+    const rawBin = files.get('cross_group_rt.json.bin');
+    const binBuf = typeof rawBin.arrayBuffer === 'function' ? await rawBin.arrayBuffer() : rawBin;
+    const { manifest, binData } = BinaryLoader.parseFileBuffer(binBuf);
+    const loader = new BinaryLoader(manifest, binData);
+
+    // Simulate exact SymDocumentManager load order: pattern (mLoading=1) while group is still 2222
+    const mainWritesBefore = mainWrites;
+    loading = true;
+    doc.beginLoad(loader);
+    try {
+        worker.getParams().cosets.setValue('ba ab ab ba'); // invalid on 2222 -> setColorSymState(null)
+        assert.equal(ctx.isColorSymActive(), false);
+        ctx.setAuxBufferData(jsonDoc.params.auxBuffers);   // must stash pending!
+        worker.setGroup(g2222);                            // PipelineManager line 579 re-applies old group
+    } finally {
+        doc.endLoad();
+        loading = false;
+    }
+    assert.equal(mainWrites, mainWritesBefore, 'must not clobber main buffer during cross-group load');
+
+    // Intermediate symmetry step (632 triangle, 3 gens) still fails cosets -> must keep pending
+    worker.setGroup(g632Tri);
+    assert.equal(ctx.isColorSymActive(), false);
+
+    // Final symmetry step (632 kite, 4 gens) succeeds -> must flush exact saved pixels!
+    worker.setGroup(g632Kite);
+    assert.equal(ctx.isColorSymActive(), true);
+    assert.deepEqual(Array.from(activeSlices[0]), Array.from(saved), 'saved glLayers must survive 2222 -> 632 kite load');
+
+    console.log('  PASS  cross-group preset load preserves glLayers when pattern loads before symmetry');
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 12. SymChaos-Compatible Placement Conjugation (p' = τ p τ) on 632 / 632[3]
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    const g632Kite = quiet(() => {
+        const m = new Group_WP();
+        Object.assign(m.params, { type: '632', domainShape: '6-2-3-2 kite', a: 0.55, b: 0.55, c: 0, angle_a: 0, angle_b: 60 });
+        return m.getGroup();
+    });
+    const rawCosets = 'acb bca cab acb';
+    const rawSp = sidePermutations(g632Kite, cosetsToFoldPerms(rawCosets, false), false);
+
+    let reinitCalls = 0;
+    const symCalls = [];
+    let lastState = null;
+    const fakeSimCtx = {
+        isLoading: () => false,
+        setColorSymState: (st) => {
+            const prev = lastState;
+            lastState = st;
+            const prevKey = prev?.placedCosets || prev?.cosets || '';
+            const nextKey = st?.placedCosets || st?.cosets || '';
+            return {
+                activeChanged: Boolean(prev?.active) !== Boolean(st?.active),
+                layerCountChanged: (prev?.n || 1) !== (st?.n || 1),
+                cosetsChanged: prevKey !== nextKey,
+            };
+        },
+        requestReinit: () => { reinitCalls++; },
+        applySymmetry: (which) => { symCalls.push(which); },
+        syncPreviewBuffer() {},
+        invalidateFoldLut() {},
+    };
+
+    const worker = GLSymmetrizationWorker({ simCtx: fakeSimCtx });
+    worker.setGroup(g632Kite);
+    const wp = worker.getParams();
+    wp.cosets.setValue(rawCosets);
+    wp.colorMode.setValue('subgroup');
+
+    const expectedPlaced = [
+        'acb bca cab acb',
+        'cba cab bca cba',
+        'bac cab bca bac',
+    ];
+    const expectedColorOfLayer0 = [
+        [0, 1, 2, 0], // placement 0: a, d preserve F's color
+        [2, 2, 0, 2], // placement 1: a, d flip 1 -> 2 (matches ColorTiles perm[1])
+        [1, 0, 1, 1], // placement 2: a, d flip 2 -> 1 (matches ColorTiles perm[2])
+    ];
+    const colors = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+
+    for (let s = 0; s < 3; s++) {
+        wp.placement.setValue(s);
+        assert.equal(wp.cosets.getValue(), rawCosets, 'raw cosets param must remain unchanged');
+        assert.equal(lastState.placedCosets, expectedPlaced[s], `placement ${s} conjugated cosets mismatch`);
+        assert.equal(lastState.isCyclic, false, '632/632[3] is non-cyclic S_3 for all placements');
+
+        // Verify exact match with ColorTiles: layer 0 maps to screen color π(g)[s]
+        for (let gi = 0; gi < rawSp.length; gi++) {
+            const pPrime = lastState.sidePerms[gi];
+            const out = complexColorCompositeCPU([[1, 0], [0, 0], [0, 0]], pPrime, {
+                n: 3, placement: s, waveMode: 'amplitude', inks: 'light', waveGain: 1, colors,
+            });
+            const domColor = out.slice(0, 3).indexOf(Math.max(out[0], out[1], out[2]));
+            assert.equal(domColor, expectedColorOfLayer0[s][gi], `placement ${s}, gen ${gi}: must match ColorTiles π(g)[s]`);
+        }
+    }
+    assert.equal(reinitCalls, 0, 'changing placement must preserve simulation data (no requestReinit)');
+    assert.ok(symCalls.length >= 3, 'changing placement must re-fold under conjugated subgroup');
+
+    // Cyclic-shift equivariance guard on Z_4: placement 0 is literal shift, placement 1 is non-shift 4-cycle
+    const g442 = quiet(() => { const m = new Group_WP(); m.params.type = '442'; return m.getGroup(); });
+    const genNames = g442.genNames;
+    // Find a valid cyclic Z_4 coset table on 442 (if present) or test conjugate directly on Z_4 permutation
+    const z4 = [[1, 2, 3, 0]];
+    assert.equal(isCyclicShiftGroup(z4, 4), true);
+    const tau01 = (k) => (k === 0 ? 1 : (k === 1 ? 0 : k));
+    const z4Conj = z4.map(p => p.map((_, k) => tau01(p[tau01(k)])));
+    assert.deepEqual(z4Conj, [[2, 0, 3, 1]]);
+    assert.equal(isCyclicShiftGroup(z4Conj, 4), false, 'conjugated Z_4 must disable literal k+1 RPS shift');
+
+    console.log('  PASS  SymChaos-compatible placement conjugation (632/632[3] + ColorTiles match + Z_4 guard)');
 }
 
 console.log('\ntests/symsim/ginzburg_landau_color_sym.mjs: ALL PASSED');

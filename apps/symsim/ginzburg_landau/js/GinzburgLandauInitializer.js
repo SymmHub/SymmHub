@@ -210,10 +210,11 @@ function GinzburgLandauInitializer(options = {}) {
         program.bind();
 
         const par = mConfig.noiseParams;
+        const safeCell = Math.max(1, Math.round(Number(par.noiseCell) || 1));
         program.setUniforms({
-            uNoiseForce:  par.noiseForce,
-            uNoiseOffset: par.noiseOffset,
-            uNoiseCell:   par.noiseCell,
+            uNoiseForce:  Number.isFinite(Number(par.noiseForce)) ? Number(par.noiseForce) : 0,
+            uNoiseOffset: Number.isFinite(Number(par.noiseOffset)) ? Number(par.noiseOffset) : 0,
+            uNoiseCell:   safeCell,
         });
 
         program.blit(buffer.write);
@@ -271,14 +272,14 @@ function GinzburgLandauInitializer(options = {}) {
             initType:      ParamChoice({ obj: cfg, key: 'initType', choice: initTypeNames, name: 'init type', tooltip: 'Initial state generator (scalar mode)', onChange: oc }),
             colorInitType: ParamChoice({ obj: cfg, key: 'colorInitType', choice: COLOR_INIT_TYPES, name: 'color init', tooltip: 'Symmetry-breaking multi-class initializer (color sym mode)', onChange: oc }),
             seed:          ParamInt({    obj: cfg, key: 'seed', min: 0, max: 9999, step: 1, name: 'seed', tooltip: 'Random seed for color patches/vortices', onChange: oc }),
-            noiseForce:    ParamFloat({  obj: cfg.noiseParams, key: 'noiseForce',  min: 0, max: 4, step: 0.01, name: 'force',  tooltip: 'Noise perturbation strength', onChange: oc }),
-            noiseOffset:   ParamFloat({  obj: cfg.noiseParams, key: 'noiseOffset', min: -2, max: 2, step: 0.01, name: 'offset', tooltip: 'Noise baseline offset', onChange: oc }),
-            noiseCell:     ParamFloat({  obj: cfg.noiseParams, key: 'noiseCell',   min: 0.1, max: 32, step: 0.1, name: 'cell', tooltip: 'Noise frequency scale', onChange: oc }),
+            noiseForce:    ParamFloat({  obj: cfg.noiseParams, key: 'noiseForce',  name: 'force',  tooltip: 'Noise perturbation strength', onChange: oc }),
+            noiseOffset:   ParamFloat({  obj: cfg.noiseParams, key: 'noiseOffset', name: 'offset', tooltip: 'Noise baseline offset', onChange: oc }),
+            noiseCell:     ParamFloat({  obj: cfg.noiseParams, key: 'noiseCell',   name: 'cell', tooltip: 'Noise frequency scale', onChange: oc }),
             clearValue:    ParamGroup({
                 name: 'clear value',
                 params: {
-                    value0: ParamFloat({ obj: cfg.clearValue, key: 'value0', min: -2, max: 2, step: 0.01, name: 'Re (u)', tooltip: 'Constant real part', onChange: oc }),
-                    value1: ParamFloat({ obj: cfg.clearValue, key: 'value1', min: -2, max: 2, step: 0.01, name: 'Im (v)', tooltip: 'Constant imaginary part', onChange: oc }),
+                    value0: ParamFloat({ obj: cfg.clearValue, key: 'value0', name: 'Re (u)', tooltip: 'Constant real part', onChange: oc }),
+                    value1: ParamFloat({ obj: cfg.clearValue, key: 'value1', name: 'Im (v)', tooltip: 'Constant imaginary part', onChange: oc }),
                 },
             }),
         };
