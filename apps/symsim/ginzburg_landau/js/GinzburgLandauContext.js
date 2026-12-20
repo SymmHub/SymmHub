@@ -292,7 +292,94 @@ export function createGinzburgLandauContext(api = {}) {
         mFoldLutKey = '';
     }
 
-    function allocateLayers(width, height, layerCount) {
+    function isLoading() {
+        return !!(api && typeof api.isLoading === 'function' && api.isLoading());
+    }
+
+    function readScalarIntoSlice0(gl, mainBuf, width, height) {
+        if (!gl || !mainBuf || !mainBuf.read || !mainBuf.read.fbo) return null;
+        if (mainBuf.width !== width || mainBuf.height !== height) return null;
+        if (typeof gl.readPixels !== 'function') return null;
+        try {
+            const raw = new Float32Array(width * height * 4);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, mainBuf.read.fbo);
+            gl.readPixels(0, 0, width, height, gl.RGBA, gl.FLOAT, raw);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            const slice0 = new Float32Array(width * height * 4);
+            let anyNonZero = false;
+            for (let i = 0; i < width * height; i++) {
+                const re = raw[4 * i];
+                const im = raw[4 * i + 1];
+                if (Math.abs(re) > 1e-6 || Math.abs(im) > 1e-6) {
+                    slice0[4 * i]     = re;
+                    slice0[4 * i + 1] = im;
+                    anyNonZero = true;
+                }
+            }
+            return anyNonZero ? slice0 : null;
+        } catch (_) {
+            try { gl.bindFramebuffer(gl.FRAMEBUFFER, null); } catch (__) { /* ignore */ }
+            return null;
+        }
+    }
+
+    function writeDominantLayerToMainBuffer(gl, layers, mainBuf) {
+        if (!gl || !layers || !mainBuf || !mainBuf.read || !mainBuf.write) return false;
+        if (mainBuf.width !== layers.width || mainBuf.height !== layers.height) return false;
+        const data = readLayersFloat();
+        if (!data) return false;
+        const { width, height, layerCount } = layers;
+        const count = width * height;
+        const sliceLen = count * 4;
+        const isRgba = mainBuf.internalFormat === gl.RGBA32F || mainBuf.internalFormat === gl.RGBA16F;
+        const out = new Float32Array(count * (isRgba ? 4 : 2));
+        for (let i = 0; i < count; i++) {
+            let bestAmp2 = -1;
+            let bestRe = 0;
+            let bestIm = 0;
+            for (let k = 0; k < layerCount; k++) {
+                const s = k >> 1;
+                const ch = (k & 1) ? 2 : 0;
+                const off = s * sliceLen + i * 4 + ch;
+                const re = data[off];
+                const im = data[off + 1];
+                const a2 = re * re + im * im;
+                if (a2 > bestAmp2) {
+                    bestAmp2 = a2;
+                    bestRe = re;
+                    bestIm = im;
+                }
+            }
+            if (isRgba) {
+                out[4 * i]     = bestRe;
+                out[4 * i + 1] = bestIm;
+                out[4 * i + 3] = 1;
+            } else {
+                out[2 * i]     = bestRe;
+                out[2 * i + 1] = bestIm;
+            }
+        }
+        const internalFmt = mainBuf.internalFormat || (mUseHalf ? gl.RG16F : gl.RG32F);
+        const fmt = isRgba ? gl.RGBA : gl.RG;
+        const useHalfUpload = (internalFmt === gl.RG16F || internalFmt === gl.RGBA16F) && mUseHalf;
+        const payload = useHalfUpload ? float32ToFloat16Array(out) : out;
+        const type = useHalfUpload ? gl.HALF_FLOAT : gl.FLOAT;
+        const prevFlip = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        for (const side of [mainBuf.read, mainBuf.write]) {
+            if (typeof side.attach === 'function') side.attach(0);
+            else {
+                gl.activeTexture(gl.TEXTURE0);
+                gl.bindTexture(gl.TEXTURE_2D, side.texture);
+            }
+            gl.texImage2D(gl.TEXTURE_2D, 0, internalFmt, width, height, 0, fmt, type, payload);
+        }
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, prevFlip);
+        return true;
+    }
+
+    function allocateLayers(width, height, layerCount, options = {}) {
         if (!mGLCtx || !mGLCtx.gl) return null;
         const gl = mGLCtx.gl;
         const n = Math.max(2, Math.min(MAX_COLORS_COUNT, layerCount | 0));
@@ -302,6 +389,27 @@ export function createGinzburgLandauContext(api = {}) {
             && mLayers.sliceCount === sliceCount && mLayers.layerCount === n) {
             return mLayers;
         }
+
+        // Preserve existing wavefields across color-count changes (0..min(oldN, n)-1)
+        // and when enabling subgroup mode from a live scalar buffer (copied into A_0).
+        const preserve = (options.preserve !== undefined) ? !!options.preserve : !isLoading();
+        let prevLayers = null;
+        let prevScalarSlice0 = null;
+        if (preserve) {
+            if (mLayers && mLayers.width === width && mLayers.height === height) {
+                const prevData = readLayersFloat();
+                if (prevData) {
+                    prevLayers = {
+                        layerCount: mLayers.layerCount,
+                        sliceCount: mLayers.sliceCount,
+                        data:       prevData,
+                    };
+                }
+            } else if (!mLayers && mMainBuffer) {
+                prevScalarSlice0 = readScalarIntoSlice0(gl, mMainBuffer, width, height);
+            }
+        }
+
         disposeLayers(gl);
 
         const fmt = resolveFloatFormats(mGLCtx);
@@ -358,6 +466,54 @@ export function createGinzburgLandauContext(api = {}) {
                 const f = this.readFBOs; this.readFBOs = this.writeFBOs; this.writeFBOs = f;
             },
         };
+
+        const sliceLen = width * height * 4;
+        if (prevLayers && prevLayers.data) {
+            const keepN = Math.min(prevLayers.layerCount, n);
+            const copySlices = Math.min(prevLayers.sliceCount, sliceCount, Math.ceil(keepN / 2));
+            if (copySlices > 0) {
+                const prevFlip = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
+                gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+                for (let s = 0; s < copySlices; s++) {
+                    const sub = new Float32Array(prevLayers.data.subarray(s * sliceLen, (s + 1) * sliceLen));
+                    const validComplex = keepN - s * 2;
+                    if (validComplex === 1) {
+                        for (let i = 0; i < width * height; i++) {
+                            const base = i * 4;
+                            sub[base + 2] = 0;
+                            sub[base + 3] = 0;
+                        }
+                    }
+                    const payload = (mLayers.type === gl.FLOAT) ? sub : float32ToFloat16Array(sub);
+                    for (const tex of [mLayers.readTex, mLayers.writeTex]) {
+                        gl.activeTexture(gl.TEXTURE0);
+                        gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+                        gl.texSubImage3D(
+                            gl.TEXTURE_2D_ARRAY, 0, 0, 0, s,
+                            width, height, 1, gl.RGBA, mLayers.type, payload,
+                        );
+                    }
+                }
+                gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+                gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, prevFlip);
+            }
+        } else if (prevScalarSlice0) {
+            const prevFlip = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
+            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+            const payload = (mLayers.type === gl.FLOAT)
+                ? prevScalarSlice0 : float32ToFloat16Array(prevScalarSlice0);
+            for (const tex of [mLayers.readTex, mLayers.writeTex]) {
+                gl.activeTexture(gl.TEXTURE0);
+                gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+                gl.texSubImage3D(
+                    gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0,
+                    width, height, 1, gl.RGBA, mLayers.type, payload,
+                );
+            }
+            gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, prevFlip);
+        }
+
         return mLayers;
     }
 
@@ -487,7 +643,7 @@ export function createGinzburgLandauContext(api = {}) {
         if (mColorSym && mColorSym.active && mMainBuffer) {
             allocateLayers(mMainBuffer.width, mMainBuffer.height, mColorSym.n);
         }
-        if (mPendingAuxLayers) {
+        if (mPendingAuxLayers && (!isColorSymActive() || mColorSym.n === mPendingAuxLayers.layerCount)) {
             const p = mPendingAuxLayers;
             mPendingAuxLayers = null;
             writeLayersFloat(p.fa, p.width, p.height, p.layerCount);
@@ -542,11 +698,16 @@ export function createGinzburgLandauContext(api = {}) {
         const nextActive = !!(nextState && nextState.active && nextState.n >= 2);
         const activeChanged = prevActive !== nextActive;
         const layerCountChanged = (prevActive ? prev.n : 1) !== (nextActive ? nextState.n : 1);
-        const cosetsChanged = (prev?.cosets || '') !== (nextState?.cosets || '');
+        const prevCosetKey = prev?.placedCosets || prev?.cosets || '';
+        const nextCosetKey = nextState?.placedCosets || nextState?.cosets || '';
+        const cosetsChanged = prevCosetKey !== nextCosetKey;
 
         mColorSym = nextActive ? { ...nextState } : null;
 
         if (!nextActive) {
+            if (prevActive && !isLoading() && !mPendingAuxLayers && mGLCtx && mGLCtx.gl && mLayers && mMainBuffer) {
+                writeDominantLayerToMainBuffer(mGLCtx.gl, mLayers, mMainBuffer);
+            }
             if (mGLCtx && mGLCtx.gl) disposeLayers(mGLCtx.gl);
             mActiveClass = 0;
         } else {
@@ -555,7 +716,13 @@ export function createGinzburgLandauContext(api = {}) {
                 if (mOnClassChange) mOnClassChange(mActiveClass);
             }
             if (mGLCtx && mMainBuffer) {
-                allocateLayers(mMainBuffer.width, mMainBuffer.height, nextState.n);
+                if (mPendingAuxLayers && mPendingAuxLayers.layerCount === nextState.n) {
+                    const p = mPendingAuxLayers;
+                    mPendingAuxLayers = null;
+                    writeLayersFloat(p.fa, p.width, p.height, p.layerCount);
+                } else {
+                    allocateLayers(mMainBuffer.width, mMainBuffer.height, nextState.n);
+                }
             }
         }
 
@@ -571,6 +738,7 @@ export function createGinzburgLandauContext(api = {}) {
     function syncPreviewBuffer() {
         if (!mGLCtx || !mGLCtx.gl || !mMainBuffer || !mLayers || !isColorSymActive()) return;
         const gl = mGLCtx.gl;
+        if (typeof gl.createShader !== 'function') return;
         const prog = GL_programs.getProgram(gl, 'glPreviewComposite');
         if (!prog) return;
 
@@ -657,6 +825,9 @@ export function createGinzburgLandauContext(api = {}) {
             mLayers.swap();
         }
 
+        if (mPendingAuxLayers && mPendingAuxLayers.layerCount === mLayers.layerCount) {
+            mPendingAuxLayers = null;
+        }
         applySymmetry('layers', { silent: true });
         syncPreviewBuffer();
         return true;
@@ -687,7 +858,7 @@ export function createGinzburgLandauContext(api = {}) {
             return;
         }
         const gl = mGLCtx.gl;
-        const layers = allocateLayers(width, height, layerCount);
+        const layers = allocateLayers(width, height, layerCount, { preserve: false });
         if (!layers) return;
         const sliceLen = 4 * width * height;
         if (fa.length < sliceLen * layers.sliceCount) return;
@@ -767,11 +938,32 @@ export function createGinzburgLandauContext(api = {}) {
         loadBufferData(info.data, {
             name: 'GinzburgLandau.glLayers',
             writeData: (fa, width, height) => {
-                writeLayersFloat(fa, width, Math.floor(height / sliceCount), layerCount);
+                const h = Math.floor(height / sliceCount);
+                // SymRenderer applies `pattern` before `symmetry`; when switching groups,
+                // cosets may fail against the old group and dispose mLayers before the new
+                // group arrives. Keep a copy pending until matching color symmetry activates.
+                const canUploadNow = !!(mGLCtx && mGLCtx.gl && isColorSymActive() && mColorSym.n === layerCount);
+                if (!canUploadNow || isLoading()) {
+                    mPendingAuxLayers = { fa: new Float32Array(fa), width, height: h, layerCount };
+                } else {
+                    mPendingAuxLayers = null;
+                }
+                if (canUploadNow) {
+                    writeLayersFloat(fa, width, h, layerCount);
+                }
             },
             writeLegacy: (d) => {
                 const fa = str2fa(d.buffer);
-                writeLayersFloat(fa, d.width, Math.floor(d.height / sliceCount), layerCount);
+                const h = Math.floor(d.height / sliceCount);
+                const canUploadNow = !!(mGLCtx && mGLCtx.gl && isColorSymActive() && mColorSym.n === layerCount);
+                if (!canUploadNow || isLoading()) {
+                    mPendingAuxLayers = { fa: new Float32Array(fa), width: d.width, height: h, layerCount };
+                } else {
+                    mPendingAuxLayers = null;
+                }
+                if (canUploadNow) {
+                    writeLayersFloat(fa, d.width, h, layerCount);
+                }
             },
         });
     }
@@ -829,7 +1021,12 @@ export function createGinzburgLandauContext(api = {}) {
         });
     }
 
+    function beforeInitialize() {
+        mPendingAuxLayers = null;
+    }
+
     function clearColorLayers() {
+        mPendingAuxLayers = null;
         if (!mGLCtx || !mGLCtx.gl || !mLayers || !isColorSymActive()) return false;
         const gl = mGLCtx.gl;
         gl.clearColor(0, 0, 0, 0);
@@ -886,7 +1083,7 @@ export function createGinzburgLandauContext(api = {}) {
         clearColorLayers,
         applySymmetry,
         requestReinit:           () => api?.requestReinit?.(),
-        isLoading:               () => !!(api && typeof api.isLoading === 'function' && api.isLoading()),
+        isLoading,
         notifyImageChanged:      () => api?.notifyImageChanged?.(),
         beginBufferEdit:         (label) => api?.beginBufferEdit?.(label),
         markBufferDirty:         () => api?.markBufferDirty?.(),
@@ -903,6 +1100,7 @@ export function createGinzburgLandauContext(api = {}) {
         restoreAuxSnapshot,
         getAuxBufferData,
         setAuxBufferData,
+        beforeInitialize,
         getComplexColorLayers,
         getPatternData,
         getComponentTree,

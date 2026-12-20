@@ -269,9 +269,10 @@ function FluidEmitterWorker(options = {}) {
         const env = evalPulseEnvelope(c.pulseMode, mStep, c.pulsePeriod, c.pulseDuty, c.pulseDepth);
         const effAlpha  = (c.pulseTarget === 'both' || c.pulseTarget === 'dye')      ? clamp(c.alpha * env, 0, 1) : c.alpha;
         const effForce  = (c.pulseTarget === 'both' || c.pulseTarget === 'velocity') ? c.force * env : c.force;
+        const baseRadius = Math.max(0.001, Number(c.radius) || 0.001);
         const effRadius = (c.pulseTarget === 'radius')
-            ? Math.max(0.005, c.radius * (0.25 + 0.75 * env))
-            : c.radius;
+            ? Math.max(0.001, baseRadius * (0.25 + 0.75 * env))
+            : baseRadius;
 
         const emitMode = FLUID_EMIT_TARGETS.includes(c.emitMode) ? c.emitMode : 'both';
         const doDye = (emitMode === 'both' || emitMode === 'dye') && effAlpha > 1e-4;
@@ -479,16 +480,16 @@ function FluidEmitterWorker(options = {}) {
             mode:        ParamChoice({ obj: c,      key: 'mode',        choice: FLUID_EMITTER_MODES, name: 'mode', tooltip: 'Emitter pattern or continuous field source', onChange: oc }),
             emitMode:    ParamChoice({ obj: c,      key: 'emitMode',    choice: FLUID_EMIT_TARGETS,  name: 'emit', tooltip: 'Emit dye + velocity, dye only, or velocity stirrer only', onChange: oc }),
             jetCount:    ParamInt({    obj: c,      key: 'jetCount',    min: 1,     max: 6,    step: 1,     name: 'jet count',    tooltip: 'Number of nozzles or plumes',            onChange: oc }),
-            originX:     ParamFloat({  obj: c,      key: 'originX',     min: -0.95, max: 0.95, step: 0.01,  name: 'origin X',     tooltip: 'Nozzle / orbit center X in [-1, 1]',     onChange: oc }),
-            originY:     ParamFloat({  obj: c,      key: 'originY',     min: -0.95, max: 0.95, step: 0.01,  name: 'origin Y',     tooltip: 'Nozzle / orbit center Y in [-1, 1]',     onChange: oc }),
-            aimAngle:    ParamFloat({  obj: c,      key: 'aimAngle',    min: -180,  max: 180,  step: 1,     name: 'aim angle',    tooltip: 'Custom nozzle aim direction (degrees)',  onChange: oc }),
-            aimSweep:    ParamFloat({  obj: c,      key: 'aimSweep',    min: 0,     max: 180,  step: 1,     name: 'aim sweep',    tooltip: 'Sinusoidal aim sweep half-angle (deg)',  onChange: oc }),
-            orbitRadius: ParamFloat({  obj: c,      key: 'orbitRadius', min: 0.0,   max: 0.9,  step: 0.01,  name: 'orbit radius', tooltip: 'Orbit / wander radial extent',           onChange: oc }),
-            orbitSpeed:  ParamFloat({  obj: c,      key: 'orbitSpeed',  min: -5.0,  max: 5.0,  step: 0.05,  name: 'speed',        tooltip: 'Orbit, sweep, wander, or noise drift speed', onChange: oc }),
-            noiseScale:  ParamFloat({  obj: c,      key: 'noiseScale',  min: 0.2,   max: 16.0, step: 0.1,   name: 'noise scale',  tooltip: 'Spatial frequency for noise field mode', onChange: oc }),
-            radius:      ParamFloat({  obj: c,      key: 'radius',      min: 0.01,  max: 0.35, step: 0.005, name: 'splat radius', tooltip: 'Emitted splat world radius',             onChange: oc }),
-            force:       ParamFloat({  obj: c,      key: 'force',       min: 0.0,   max: 15.0, step: 0.1,   name: 'force',        tooltip: 'Emitted velocity jet / curl strength',   onChange: oc }),
-            alpha:       ParamFloat({  obj: c,      key: 'alpha',       min: 0.0,   max: 1.0,  step: 0.01,  name: 'dye alpha',    tooltip: 'Emitted dye opacity / rate',             onChange: oc }),
+            originX:     ParamFloat({  obj: c,      key: 'originX',     name: 'origin X',     tooltip: 'Nozzle / orbit center X in [-1, 1]',     onChange: oc }),
+            originY:     ParamFloat({  obj: c,      key: 'originY',     name: 'origin Y',     tooltip: 'Nozzle / orbit center Y in [-1, 1]',     onChange: oc }),
+            aimAngle:    ParamFloat({  obj: c,      key: 'aimAngle',    name: 'aim angle',    tooltip: 'Custom nozzle aim direction (degrees)',  onChange: oc }),
+            aimSweep:    ParamFloat({  obj: c,      key: 'aimSweep',    name: 'aim sweep',    tooltip: 'Sinusoidal aim sweep half-angle (deg)',  onChange: oc }),
+            orbitRadius: ParamFloat({  obj: c,      key: 'orbitRadius', name: 'orbit radius', tooltip: 'Orbit / wander radial extent',           onChange: oc }),
+            orbitSpeed:  ParamFloat({  obj: c,      key: 'orbitSpeed',  name: 'speed',        tooltip: 'Orbit, sweep, wander, or noise drift speed', onChange: oc }),
+            noiseScale:  ParamFloat({  obj: c,      key: 'noiseScale',  name: 'noise scale',  tooltip: 'Spatial frequency for noise field mode', onChange: oc }),
+            radius:      ParamFloat({  obj: c,      key: 'radius',      name: 'splat radius', tooltip: 'Emitted splat world radius',             onChange: oc }),
+            force:       ParamFloat({  obj: c,      key: 'force',       name: 'force',        tooltip: 'Emitted velocity jet / curl strength',   onChange: oc }),
+            alpha:       ParamFloat({  obj: c,      key: 'alpha',       name: 'dye alpha',    tooltip: 'Emitted dye opacity / rate',             onChange: oc }),
             shape:       ParamChoice({ obj: c,      key: 'shape',       choice: SPLAT_SHAPES,        name: 'shape',       tooltip: 'Emitted splat radial profile',           onChange: oc }),
             colorful:    ParamBool({   obj: c,      key: 'colorful',    name: 'rainbow',      tooltip: 'Cycle rainbow hues (plain mode)',        onChange: oc }),
             color:       ParamColor({  obj: c,      key: 'color',       name: 'color',        tooltip: 'Fixed emitter dye color (plain mode)',   onChange: oc }),
@@ -498,8 +499,8 @@ function FluidEmitterWorker(options = {}) {
             pulseMode:   ParamChoice({ obj: c,      key: 'pulseMode',   choice: FLUID_PULSE_MODES,   name: 'pulse',       tooltip: 'Time-varying strength modulation wave',  onChange: oc }),
             pulseTarget: ParamChoice({ obj: c,      key: 'pulseTarget', choice: FLUID_PULSE_TARGETS, name: 'pulse target', tooltip: 'Property modulated by pulse wave',      onChange: oc }),
             pulsePeriod: ParamInt({    obj: c,      key: 'pulsePeriod', min: 4,     max: 300,  step: 1,     name: 'pulse period', tooltip: 'Modulation cycle length in steps',      onChange: oc }),
-            pulseDuty:   ParamFloat({  obj: c,      key: 'pulseDuty',   min: 0.05,  max: 0.95, step: 0.05,  name: 'pulse duty',   tooltip: 'Active fraction for square / burst',    onChange: oc }),
-            pulseDepth:  ParamFloat({  obj: c,      key: 'pulseDepth',  min: 0.0,   max: 1.0,  step: 0.05,  name: 'pulse depth',  tooltip: 'Modulation depth (0=steady, 1=full off)', onChange: oc }),
+            pulseDuty:   ParamFloat({  obj: c,      key: 'pulseDuty',   name: 'pulse duty',   tooltip: 'Active fraction for square / burst',    onChange: oc }),
+            pulseDepth:  ParamFloat({  obj: c,      key: 'pulseDepth',  name: 'pulse depth',  tooltip: 'Modulation depth (0=steady, 1=full off)', onChange: oc }),
             showHandles: ParamBool({   obj: c,      key: 'showHandles', name: 'show handles', tooltip: 'Show draggable nozzle handle on canvas (Fluid Splat tool)', onChange: oc }),
         };
     }

@@ -67,6 +67,22 @@ function rgbFloatToHex(r, g, b) {
     return `#${ch(r)}${ch(g)}${ch(b)}`;
 }
 
+/**
+ * Conjugate generator permutations by τ = (0 <-> s): p'[k] = τ(p[τ(k)]).
+ * Matches SymChaos's placedCosets(cosets, s) and Ginzburg-Landau so class 0
+ * in the home domain F is stabilized by H_s = T_s^-1 H T_s (cosets mode only;
+ * orbit mode already indexes column d = perm[placement] directly).
+ */
+function conjugatePermsByPlacement(perms, n, s) {
+    if (!Array.isArray(perms) || !(s > 0) || s >= n) return perms;
+    const swap = (k) => (k === 0 ? s : (k === s ? 0 : k));
+    return perms.map(p => p.map((_, k) => swap(p[swap(k)])));
+}
+
+function formatPermWords(perms) {
+    return perms.map(p => String.fromCharCode(...p.map(k => 97 + k))).join(' ');
+}
+
 function FluidSymmetrizationWorker(options = {}) {
 
     let mGLCtx            = null;
@@ -160,7 +176,11 @@ function FluidSymmetrizationWorker(options = {}) {
         // For N > MAX_ORBIT_COLORS, gracefully fall back to seam-free Cosets mode.
         const orbitGrid = wantOrbit && n <= MAX_ORBIT_COLORS;
         const effectiveUseOrbit = orbitGrid;
-        const genPerms = effectiveUseOrbit ? cosetsToFoldPerms(norm, true) : probePerms;
+        const placement = ((mConfig.placement | 0) % n + n) % n;
+        const genPerms = effectiveUseOrbit
+            ? cosetsToFoldPerms(norm, true)
+            : conjugatePermsByPlacement(probePerms, n, placement);
+        const placedCosets = (!effectiveUseOrbit && placement > 0) ? formatPermWords(genPerms) : norm;
         const sidePerms = mGroup ? sidePermutations(mGroup, genPerms, effectiveUseOrbit) : genPerms;
         const totalLayers = orbitGrid ? (n * n) : n;
 
@@ -169,7 +189,6 @@ function FluidSymmetrizationWorker(options = {}) {
         const colors = Array.from({ length: n }, (_, c) => [raw[4 * c], raw[4 * c + 1], raw[4 * c + 2]]);
         const paletteHex = colors.map(([r, g, b]) => rgbFloatToHex(r, g, b));
         const alphas = mColorTiles.getAlphas ? mColorTiles.getAlphas(n) : new Array(n).fill(1);
-        const placement = ((mConfig.placement | 0) % n + n) % n;
 
         const wantHVel = (mConfig.velocityMode === FLUID_VELOCITY_MODES[1]);
         const velLayersActive = wantHVel && n <= MAX_VEL_LAYERS;
@@ -181,6 +200,9 @@ function FluidSymmetrizationWorker(options = {}) {
             modeParts.push(`cosets \u00B7 orbits max ${MAX_ORBIT_COLORS}`);
         } else {
             modeParts.push('cosets');
+        }
+        if (!effectiveUseOrbit && placement > 0) {
+            modeParts.push(`p${placement}`);
         }
         if (velLayersActive) {
             modeParts.push('H-vel');
@@ -195,6 +217,7 @@ function FluidSymmetrizationWorker(options = {}) {
             totalLayers,
             sliceCount:       Math.ceil(totalLayers / 4),
             cosets:           norm,
+            placedCosets,
             generatorPerms:   genPerms,
             sidePerms,
             useOrbit:         effectiveUseOrbit,
@@ -671,19 +694,19 @@ function FluidSymmetrizationWorker(options = {}) {
             id:             ParamString({ obj: mIdRef,  key: 'id',             name: 'id',              tooltip: 'Worker identifier name',       onChange: () => { if (mOnIdChange) mOnIdChange(); oc(); } }),
             enabled:        ParamBool({   obj: mConfig, key: 'enabled',        name: 'enabled',         tooltip: 'Toggle fluid symmetrization',  onChange: oc }),
             symIterations:  ParamInt({    obj: mConfig, key: 'symIterations',  min: 0, max: 100, step: 1, name: 'iterations', tooltip: 'Orbifold folding iterations', onChange: oc }),
-            symMix:         ParamFloat({  obj: mConfig, key: 'symMix',         min: 0, max: 1, step: 0.01, name: 'mix',       tooltip: 'Symmetrization blend factor', onChange: oc }),
+            symMix:         ParamFloat({  obj: mConfig, key: 'symMix',         name: 'mix',       tooltip: 'Symmetrization blend factor', onChange: oc }),
             conformalScale: ParamBool({   obj: mConfig, key: 'conformalScale', name: 'conformal scale', tooltip: 'Divide by Jacobian scale',     onChange: oc }),
 
             // Phase 6A subgroup color symmetry parameters
             colorMode:        ParamChoice({ obj: mConfig, key: 'colorMode',        choice: FLUID_COLOR_MODES,    name: 'color sym',   tooltip: 'Subgroup color symmetry mode', onChange: onColorModeChanged }),
             velocityMode:     ParamChoice({ obj: mConfig, key: 'velocityMode',     choice: FLUID_VELOCITY_MODES, name: 'velocity sym', tooltip: 'Shared G-symmetric or per-class H-symmetric velocity (up to 8 classes)', onChange: onColorLayoutParam }),
-            velocityCoupling: ParamFloat({  obj: mConfig, key: 'velocityCoupling', min: 0, max: 10, step: 0.05,  name: 'layer drag',  tooltip: 'Inter-layer velocity drag coupling (0 = independent streams)', onChange: onColorVisualParam }),
+            velocityCoupling: ParamFloat({  obj: mConfig, key: 'velocityCoupling', name: 'layer drag',  tooltip: 'Inter-layer velocity drag coupling (0 = independent streams)', onChange: onColorVisualParam }),
             maxIndex:         ch.maxIndex,
             index:          ch.index,
             subgroup:       ch.subgroup,
             cosets:         ch.cosets,
             useOrbit:       ParamBool({   obj: mConfig, key: 'useOrbit',       name: 'orbits',          tooltip: 'Seam-free orbit coloring (N×N grid up to 6 colors; falls back to cosets above 6)', onChange: onColorLayoutParam }),
-            placement:      ParamInt({    obj: mConfig, key: 'placement',      min: 0, max: MAX_COLORS_COUNT - 1, step: 1, name: 'placement', tooltip: 'Swap home domain color class', onChange: onColorVisualParam }),
+            placement:      ParamInt({    obj: mConfig, key: 'placement',      min: 0, max: MAX_COLORS_COUNT - 1, step: 1, name: 'placement', tooltip: 'Conjugate subgroup placement on F (cosets: p\' = τ p τ; orbits: column d = perm[placement])', onChange: onColorLayoutParam }),
             inks:           ParamChoice({ obj: mConfig, key: 'inks',           choice: FLUID_INK_MODES, name: 'ink blend',    tooltip: 'Multi-layer ink blending mode', onChange: onColorVisualParam }),
             paperColor:     ParamColor({  obj: mConfig, key: 'paperColor',     name: 'paper color',     tooltip: 'Paper backdrop for print/mix inks', onChange: onColorVisualParam }),
             colorMask:      ParamString({ obj: mConfig, key: 'colorMask',      name: 'color mask',      tooltip: 'Per-class visibility mask string', onChange: onColorVisualParam }),

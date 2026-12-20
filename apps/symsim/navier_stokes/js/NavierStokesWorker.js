@@ -593,16 +593,16 @@ function NavierStokesWorker(options = {}) {
             enabled:             ParamBool({   obj: c,      key: 'enabled',             name: 'enabled',        tooltip: 'Toggle Navier-Stokes solver',    onChange: oc }),
             simResolution:       ParamChoice({ obj: c,      key: 'simResolution',       choice: SIM_RESOLUTIONS, name: 'velocity grid', tooltip: 'Velocity and pressure size', onChange: onSimResolutionChanged }),
             stepsCount:          ParamInt({    obj: c,      key: 'stepsCount',          min: 1,     max: 20,    step: 1,     name: 'steps/pass',     tooltip: 'Solver substeps per pass',       onChange: oc }),
-            deltaT:              ParamFloat({  obj: c,      key: 'deltaT',              min: 0.001, max: 0.1,   step: 0.001, name: 'time step',      tooltip: 'Simulation time step dt',        onChange: oc }),
-            densityDissipation:  ParamFloat({  obj: c,      key: 'densityDissipation',  min: 0.0,   max: 4.0,   step: 0.01,  name: 'dye fade',       tooltip: 'Dye density decay rate',         onChange: oc }),
-            velocityDissipation: ParamFloat({  obj: c,      key: 'velocityDissipation', min: 0.0,   max: 4.0,   step: 0.01,  name: 'vel damping',    tooltip: 'Velocity drag decay rate',       onChange: oc }),
-            vorticity:           ParamFloat({  obj: c,      key: 'vorticity',           min: 0.0,   max: 50.0,  step: 0.1,   name: 'vorticity',      tooltip: 'Vorticity confinement swirl',    onChange: oc }),
-            viscosity:           ParamFloat({  obj: c,      key: 'viscosity',           min: 0.0,   max: 2.0,   step: 0.001, name: 'viscosity',      tooltip: 'Implicit velocity diffusion',    onChange: oc }),
-            pressure:            ParamFloat({  obj: c,      key: 'pressure',            min: 0.0,   max: 1.0,   step: 0.01,  name: 'pressure keep',  tooltip: 'Warm-start pressure retention',  onChange: oc }),
+            deltaT:              ParamFloat({  obj: c,      key: 'deltaT',              name: 'time step',      tooltip: 'Simulation time step dt',        onChange: oc }),
+            densityDissipation:  ParamFloat({  obj: c,      key: 'densityDissipation',  name: 'dye fade',       tooltip: 'Dye density decay rate',         onChange: oc }),
+            velocityDissipation: ParamFloat({  obj: c,      key: 'velocityDissipation', name: 'vel damping',    tooltip: 'Velocity drag decay rate',       onChange: oc }),
+            vorticity:           ParamFloat({  obj: c,      key: 'vorticity',           name: 'vorticity',      tooltip: 'Vorticity confinement swirl',    onChange: oc }),
+            viscosity:           ParamFloat({  obj: c,      key: 'viscosity',           name: 'viscosity',      tooltip: 'Implicit velocity diffusion',    onChange: oc }),
+            pressure:            ParamFloat({  obj: c,      key: 'pressure',            name: 'pressure keep',  tooltip: 'Warm-start pressure retention',  onChange: oc }),
             pressureIterations:  ParamInt({    obj: c,      key: 'pressureIterations',  min: 1,     max: 60,    step: 1,     name: 'pressure iters', tooltip: 'Jacobi solver iterations',       onChange: oc }),
             pressureSymInterval: ParamInt({    obj: c,      key: 'pressureSymInterval', min: 0,     max: 60,    step: 1,     name: 'sym interval',   tooltip: 'Pressure symmetrize cadence',    onChange: oc }),
             metric:              ParamChoice({ obj: c,      key: 'metric',              choice: METRIC_MODES,   name: 'metric', tooltip: 'Conformal surface geometry', onChange: oc }),
-            metricScale:         ParamFloat({  obj: c,      key: 'metricScale',         min: 0.05,  max: 10.0,  step: 0.01,  name: 'metric scale',   tooltip: 'Curved metric radius scale',     onChange: oc }),
+            metricScale:         ParamFloat({  obj: c,      key: 'metricScale',         name: 'metric scale',   tooltip: 'Curved metric radius scale',     onChange: oc }),
         };
     }
 

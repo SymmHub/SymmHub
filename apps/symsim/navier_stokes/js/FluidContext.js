@@ -694,7 +694,7 @@ export function createFluidContext(api = {}, options = {}) {
     function setColorSymState(desc) {
         const prevActive     = !!(mColorSym && mColorSym.active);
         const prevN          = prevActive ? (mColorSym.n | 0) : 1;
-        const prevCosets     = prevActive ? String(mColorSym.cosets || '') : '';
+        const prevCosets     = prevActive ? String(mColorSym.placedCosets || mColorSym.cosets || '') : '';
         const prevUseOrbit   = prevActive ? !!mColorSym.useOrbit : false;
         const prevOrbitGrid  = prevActive ? !!mColorSym.orbitGrid : false;
         const prevVelLayers  = !!(prevActive && mColorSym.velLayersActive);
@@ -712,7 +712,7 @@ export function createFluidContext(api = {}, options = {}) {
         mColorSym = nextDesc;
         const nextActive    = !!mColorSym;
         const nextN         = nextActive ? (mColorSym.n | 0) : 1;
-        const nextCosets    = nextActive ? String(mColorSym.cosets || '') : '';
+        const nextCosets    = nextActive ? String(mColorSym.placedCosets || mColorSym.cosets || '') : '';
         const nextUseOrbit  = nextActive ? !!mColorSym.useOrbit : false;
         const nextOrbitGrid = nextActive ? !!mColorSym.orbitGrid : false;
 

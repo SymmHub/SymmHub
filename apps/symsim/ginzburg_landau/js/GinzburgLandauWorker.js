@@ -153,7 +153,6 @@ function GinzburgLandauWorker(options = {}) {
             if (sp.Da !== undefined)         params.Da.setValue(sp.Da);
             if (sp.Db !== undefined)         params.Db.setValue(sp.Db);
             if (sp.timestep !== undefined)   params.timestep.setValue(sp.timestep);
-            if (sp.stepsCount !== undefined) params.stepsCount.setValue(sp.stepsCount);
             if (sp.useHMetric !== undefined) params.useHMetric.setValue(sp.useHMetric);
             syncPlotMarker();
         }
@@ -216,6 +215,9 @@ function GinzburgLandauWorker(options = {}) {
         const par = mConfig.simParams;
         const stepsCount = Math.max(1, Math.round(par.stepsCount));
         const symEvery = Math.max(0, Math.round(par.symInterval));
+        const safeDt = Math.max(0.0, Number.isFinite(Number(par.timestep)) ? Number(par.timestep) : 0.06);
+        const safeDa = Math.max(0.0, Number.isFinite(Number(par.Da)) ? Number(par.Da) : 2.0);
+        const safeDb = Math.max(0.0, Number.isFinite(Number(par.Db)) ? Number(par.Db) : 2.0);
         const activeSym = !!(ctx.hasActiveSymmetrization && ctx.hasActiveSymmetrization());
         const manualFilter = !!(ctx.usesManualFilter && ctx.usesManualFilter());
         // Cyclic RPS asymmetry is strictly gated on cyclic shift groups (pi(G) <= Z_N)
@@ -230,9 +232,9 @@ function GinzburgLandauWorker(options = {}) {
             uSliceCount:      layers.sliceCount,
             alpha:            par.alpha,
             beta:             par.beta,
-            Da:               par.Da,
-            Db:               par.Db,
-            timestep:         par.timestep,
+            Da:               safeDa,
+            Db:               safeDb,
+            timestep:         safeDt,
             uCrossCoupling:   par.crossCoupling,
             uCrossDispersion: par.crossDispersion,
             uMeanCoupling:    par.meanCoupling,
@@ -298,6 +300,9 @@ function GinzburgLandauWorker(options = {}) {
         const par = mConfig.simParams;
         const stepsCount = Math.max(1, Math.round(par.stepsCount));
         const symEvery = Math.max(0, Math.round(par.symInterval));
+        const safeDt = Math.max(0.0, Number.isFinite(Number(par.timestep)) ? Number(par.timestep) : 0.06);
+        const safeDa = Math.max(0.0, Number.isFinite(Number(par.Da)) ? Number(par.Da) : 2.0);
+        const safeDb = Math.max(0.0, Number.isFinite(Number(par.Db)) ? Number(par.Db) : 2.0);
         const activeSym = !!(ctx && ctx.hasActiveSymmetrization && ctx.hasActiveSymmetrization());
         const useOrbMetric = (mp.kind !== METRIC_KIND_EUCLIDEAN) || (par.metric !== 'auto');
         const manualFilter = !!(ctx && ctx.usesManualFilter && ctx.usesManualFilter());
@@ -322,9 +327,9 @@ function GinzburgLandauWorker(options = {}) {
             uMetricRadius:      mp.radius,
             uMetricMinMu:       mp.minMu,
             uManualFilter:      manualFilter,
-            Da:                 par.Da,
-            Db:                 par.Db,
-            timestep:           par.timestep,
+            Da:                 safeDa,
+            Db:                 safeDb,
+            timestep:           safeDt,
         };
 
         const metricTex = (ctx && ctx.getMetricTexture) ? ctx.getMetricTexture() : null;
@@ -362,26 +367,26 @@ function GinzburgLandauWorker(options = {}) {
             id:              ParamString({ obj: mIdRef,  key: 'id',              name: 'id', tooltip: 'Worker identifier name', onChange: () => { if (mOnIdChange) mOnIdChange(); oc(); } }),
             enabled:         ParamBool({   obj: mConfig, key: 'enabled',         name: 'enabled', tooltip: 'Toggle PDE step', onChange: oc }),
             preset:          ParamChoice({ obj: mConfig, key: 'preset',          choice: Presets.names, name: 'preset', tooltip: 'Ginzburg-Landau \u03B1/\u03B2 preset', onChange: onPresetChanged }),
-            alpha:           ParamFloat({  obj: cfg,     key: 'alpha',           min: -0.5, max: 3.0, step: 0.0000001, name: 'alpha (\u03B1)', tooltip: 'Linear dispersion parameter', onChange: onAlphaBetaChanged }),
-            beta:            ParamFloat({  obj: cfg,     key: 'beta',            min: -0.5, max: 3.0, step: 0.0000001, name: 'beta (\u03B2)',  tooltip: 'Nonlinear dispersion parameter', onChange: onAlphaBetaChanged }),
-            alphaGradient:   ParamFloat({  obj: cfg,     key: 'alphaGradient',   step: 0.0000001, name: 'a-grad', tooltip: 'Horizontal \u03B1 gradient', onChange: oc }),
-            betaGradient:    ParamFloat({  obj: cfg,     key: 'betaGradient',    step: 0.0000001, name: 'b-grad', tooltip: 'Vertical \u03B2 gradient', onChange: oc }),
+            alpha:           ParamFloat({  obj: cfg,     key: 'alpha',           name: 'alpha (\u03B1)', tooltip: 'Linear dispersion parameter', onChange: onAlphaBetaChanged }),
+            beta:            ParamFloat({  obj: cfg,     key: 'beta',            name: 'beta (\u03B2)',  tooltip: 'Nonlinear dispersion parameter', onChange: onAlphaBetaChanged }),
+            alphaGradient:   ParamFloat({  obj: cfg,     key: 'alphaGradient',   name: 'a-grad', tooltip: 'Horizontal \u03B1 gradient', onChange: oc }),
+            betaGradient:    ParamFloat({  obj: cfg,     key: 'betaGradient',    name: 'b-grad', tooltip: 'Vertical \u03B2 gradient', onChange: oc }),
             stepsCount:      ParamInt({    obj: cfg,     key: 'stepsCount',      min: 1, max: 10000, name: 'steps/pass', tooltip: 'PDE substeps per pass', onChange: oc }),
-            timestep:        ParamFloat({  obj: cfg,     key: 'timestep',        min: 0.0001, max: 1.0, step: 0.001, name: 'time step', tooltip: 'Integration time step', onChange: oc }),
-            Da:              ParamFloat({  obj: cfg,     key: 'Da',              min: 0, max: 20, step: 0.1, name: 'Da', tooltip: 'Real part diffusion', onChange: oc }),
-            Db:              ParamFloat({  obj: cfg,     key: 'Db',              min: 0, max: 20, step: 0.1, name: 'Db', tooltip: 'Imaginary part diffusion', onChange: oc }),
+            timestep:        ParamFloat({  obj: cfg,     key: 'timestep',        name: 'time step', tooltip: 'Integration time step', onChange: oc }),
+            Da:              ParamFloat({  obj: cfg,     key: 'Da',              name: 'Da', tooltip: 'Real part diffusion', onChange: oc }),
+            Db:              ParamFloat({  obj: cfg,     key: 'Db',              name: 'Db', tooltip: 'Imaginary part diffusion', onChange: oc }),
             useHMetric:      ParamBool({   obj: cfg,     key: 'useHMetric',      name: 'H-metric', tooltip: 'Legacy unit-disk hyperbolic metric override', onChange: onMetricChanged }),
             metric:          ParamChoice({ obj: cfg,     key: 'metric',          choice: [...METRIC_MODES, 'kleinian'], name: 'metric', tooltip: 'Conformal orbifold metric (auto detects E\u00B2, H\u00B2 disk, H\u00B2 UHP, S\u00B2; kleinian uses Kulkarni-Pinkall texture)', onChange: onMetricChanged }),
-            metricScale:     ParamFloat({  obj: cfg,     key: 'metricScale',     min: 0.1, max: 4.0, step: 0.05, name: 'metric scale', tooltip: 'Conformal metric radius/height scale', onChange: onMetricChanged }),
+            metricScale:     ParamFloat({  obj: cfg,     key: 'metricScale',     name: 'metric scale', tooltip: 'Conformal metric radius/height scale', onChange: onMetricChanged }),
             cflClamp:        ParamBool({   obj: cfg,     key: 'cflClamp',        name: 'CFL clamp', tooltip: 'Clamp diffusion for S\u00B2/UHP numerical stability', onChange: oc }),
             splitStep:       ParamBool({   obj: cfg,     key: 'splitStep',       name: 'exp split-step', tooltip: 'Exact exponential local reaction step', onChange: oc }),
             symInterval:     ParamInt({    obj: cfg,     key: 'symInterval',     min: 0, max: 32, step: 1, name: 'sym interval', tooltip: 'Substeps between ghost-halo symmetrization (0 = end only)', onChange: oc }),
             // Coupled Multi-Component S_N color-symmetry coupling parameters
-            crossCoupling:   ParamFloat({  obj: cfg,     key: 'crossCoupling',   min: 0.0, max: 4.0, step: 0.05, name: 'cross (\u03BA)', tooltip: 'Inter-color amplitude competition (0=overlap, 1=Manakov, >1=territories)', onChange: oc }),
-            crossDispersion: ParamFloat({  obj: cfg,     key: 'crossDispersion', min: -3.0, max: 3.0, step: 0.05, name: 'cross \u03B2c', tooltip: 'Cross-phase dispersion between colors', onChange: oc }),
-            meanCoupling:    ParamFloat({  obj: cfg,     key: 'meanCoupling',    min: -1.0, max: 2.0, step: 0.02, name: 'mean (\u03B7)', tooltip: 'Linear mean-field coupling (>0 sync, <0 anti-phase)', onChange: oc }),
-            meanDispersion:  ParamFloat({  obj: cfg,     key: 'meanDispersion',  min: -2.0, max: 2.0, step: 0.05, name: 'mean \u03B1c', tooltip: 'Dispersive part of mean-field coupling', onChange: oc }),
-            cyclicAsym:      ParamFloat({  obj: cfg,     key: 'cyclicAsym',      min: -1.5, max: 1.5, step: 0.05, name: 'RPS asym', tooltip: 'Rock-Paper-Scissors chasing asymmetry (cyclic Z_N subgroups only)', onChange: oc }),
+            crossCoupling:   ParamFloat({  obj: cfg,     key: 'crossCoupling',   name: 'cross (\u03BA)', tooltip: 'Inter-color amplitude competition (0=overlap, 1=Manakov, >1=territories)', onChange: oc }),
+            crossDispersion: ParamFloat({  obj: cfg,     key: 'crossDispersion', name: 'cross \u03B2c', tooltip: 'Cross-phase dispersion between colors', onChange: oc }),
+            meanCoupling:    ParamFloat({  obj: cfg,     key: 'meanCoupling',    name: 'mean (\u03B7)', tooltip: 'Linear mean-field coupling (>0 sync, <0 anti-phase)', onChange: oc }),
+            meanDispersion:  ParamFloat({  obj: cfg,     key: 'meanDispersion',  name: 'mean \u03B1c', tooltip: 'Dispersive part of mean-field coupling', onChange: oc }),
+            cyclicAsym:      ParamFloat({  obj: cfg,     key: 'cyclicAsym',      name: 'RPS asym', tooltip: 'Rock-Paper-Scissors chasing asymmetry (cyclic Z_N subgroups only)', onChange: oc }),
         };
         if (mPresetsPlot) {
             params.presetsPlot = ParamObj({ name: 'presets', obj: mPresetsPlot, serializable: false });
