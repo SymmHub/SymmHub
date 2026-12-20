@@ -355,8 +355,23 @@ const sharedGLCtx = makeMockWebGL2();
     assert.equal(lastDraw.uniforms.uMetricKind, METRIC_KIND_KLEINIAN);
 
     // Legacy Gray-Scott KLMN preset upgrade preserves unbent H-metric so scale=2.1 presets do not collapse
-    const { readFileSync } = await import('node:fs');
-    const presetDoc = JSON.parse(readFileSync('apps/symsim/gray_scott/presets/klmn/par-24-09-07-16-23-58-209.json', 'utf8'));
+    const presetDoc = {
+        params: {
+            symmetry: {
+                group: { params: { s: false, type: '0', K: 3, L: 2, M: 2, N: 2, twist: 0, aspect: 0.68, bend: 0, uhp: false } },
+            },
+            pattern: {
+                patternParams: {
+                    className: 'Gray-Scott',
+                    params: {
+                        simParams: { feedCoeff: 0.0811404, killCoeff: 0.0608848, stepsCount: 361, deltaT: 0.8, useHMetric: true, HMetricScale: 1 },
+                        simInit: { initType: 'clear 10' },
+                        simSymmetry: { useSym: true, symMix: 1, symIterations: 10 },
+                    },
+                },
+            },
+        },
+    };
     GrayScottUpgradeData.upgrade(presetDoc);
     const gsChild = presetDoc.params.pattern.patternParams.params.workers.params.children.find(w => w.className === 'GrayScottWorker');
     assert.equal(gsChild.params.metric, 'legacy', 'Legacy useHMetric Gray-Scott preset must upgrade to metric="legacy"');
@@ -367,6 +382,32 @@ const sharedGLCtx = makeMockWebGL2();
     lastDraw = glCtx.gl.__drawLog[glCtx.gl.__drawLog.length - 1];
     assert.equal(lastDraw.uniforms.uUseOrbifoldMetric, false, 'metric="legacy" must use legacy unbent H-metric branch');
     assert.equal(lastDraw.uniforms.useHMetric, true);
+
+    // Auto metric on bent Kleinian group must select METRIC_KIND_KLEINIAN (KP texture), not unit-disk fallback
+    const autoKlMp = resolveMetricParams(gKleinian, 'auto', 0.6);
+    assert.equal(autoKlMp.kind, METRIC_KIND_KLEINIAN, 'resolveMetricParams(auto) must select kleinian for bent Kleinian group');
+    const gsAutoKl = GrayScottWorker({ useHMetric: true, metric: 'auto', HMetricScale: 0.6, stepsCount: 1 });
+    gsAutoKl.init(glCtx);
+    gsAutoKl.setGroup(gKleinian);
+    const uploadsAutoBefore = glCtx.gl.__uploaded.length;
+    gsAutoKl.process(fakeBuf, 0);
+    assert.ok(glCtx.gl.__uploaded.length > uploadsAutoBefore, 'GS auto metric on bent Kleinian group must upload KP texture');
+    lastDraw = glCtx.gl.__drawLog[glCtx.gl.__drawLog.length - 1];
+    assert.equal(lastDraw.uniforms.uMetricKind, METRIC_KIND_KLEINIAN, 'GS auto metric on bent Kleinian group must stay kleinian');
+
+    // Long PDE bursts interleave silent symmetrization when SymmetrizationWorker (mix=1) is enabled
+    const gsBurst = GrayScottWorker({ useHMetric: true, metric: 'auto', stepsCount: 60 });
+    gsBurst.init(glCtx);
+    gsBurst.setGroup(gBent);
+    let symCalls = 0;
+    const symWorkerOn = { enabled: true, getClassName: () => 'SymmetrizationWorker', getParams: () => ({ symMix: { getValue: () => 1 } }) };
+    const simCtxOn = { getWorkers: () => [symWorkerOn], applySymmetry: (_w, opt) => { assert.equal(opt?.silent, true); symCalls++; } };
+    gsBurst.process(fakeBuf, 0, simCtxOn);
+    assert.equal(symCalls, 2, '60 GS steps should interleave silent symmetrization at steps 24 and 48');
+    symCalls = 0;
+    const symWorkerPartial = { enabled: true, getClassName: () => 'SymmetrizationWorker', getParams: () => ({ symMix: { getValue: () => 0.5 } }) };
+    gsBurst.process(fakeBuf, 0, { ...simCtxOn, getWorkers: () => [symWorkerPartial] });
+    assert.equal(symCalls, 0, 'Partial symMix < 0.99 must not over-symmetrize inside GS loop');
 
     // KLMN(3,2,2,2) sampleFundamentalDomain must exclude reflected exterior corners outside unit disk
     const gKlmnPreset = quiet(() => new Group_KLMN(presetDoc.params.symmetry.group.params).getGroup());
@@ -531,6 +572,7 @@ const sharedGLCtx = makeMockWebGL2();
     const opt = optimizeGridPose({ worldGroup: gKlmn, metricMode: 'auto', oldPose, gridSize: 512 });
     assert.ok(opt && opt.oldStats && opt.resolution, 'optimizeGridPose should return oldStats and resolution');
     assert.equal(opt.resolution.newSize, 128, 'scale=2.1 KLMN(3,2,2,2) from 512^2 should drop cleanly to 128^2 (minAutoSize floor)');
+    assert.ok(opt.stats.maxCoord <= 1 - 10 / 64 + 1e-4, `128^2 auto-fit must keep >=10px halo margin, got maxCoord=${opt.stats.maxCoord}`);
     assert.ok(opt.resolution.precisionGain > 2.0, `expected >2x precision gain, got ${opt.resolution.precisionGain}`);
     assert.ok(opt.resolution.totalSpeedup > 25.0, `expected >25x efficiency gain, got ${opt.resolution.totalSpeedup}`);
 

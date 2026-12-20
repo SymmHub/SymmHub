@@ -41,9 +41,10 @@ import {
     buildKulkarniPinkallMetricField,
 } from './modules.js';
 
-const MYNAME  = 'GrayScottWorker';
-const DEBUG   = false;
-const Presets = GrayScottPresets;
+const MYNAME          = 'GrayScottWorker';
+const DEBUG           = false;
+const Presets         = GrayScottPresets;
+const MAX_UNSYM_STEPS = 24;
 
 // ── Worker ───────────────────────────────────────────────────────────────────
 
@@ -316,7 +317,7 @@ function GrayScottWorker(options = {}) {
      * @param {DoubleFBO} buffer
      * @param {number}    time   — unused (kept for interface conformance)
      */
-    function process(buffer, time) {
+    function process(buffer, time, simContext) {
         if (!mConfig.enabled || !mGLCtx) return;
 
         const gl      = mGLCtx.gl;
@@ -326,50 +327,71 @@ function GrayScottWorker(options = {}) {
         const { mp, useOrb } = resolveMetric();
         const metricTex = getMetricTexture(mp);
 
-        gl.disable(gl.BLEND);
-        gl.viewport(0, 0, buffer.width, buffer.height);
-        program.bind();
+        const bindGS = () => {
+            gl.disable(gl.BLEND);
+            gl.viewport(0, 0, buffer.width, buffer.height);
+            program.bind();
 
-        program.setUniforms({
-            u_aspect: buffer.height / buffer.width,
-            u_scale:  0.5,
-            u_rotation: 0, u_center: [0.5, 0.5],
-        });
+            program.setUniforms({
+                u_aspect: buffer.height / buffer.width,
+                u_scale:  0.5,
+                u_rotation: 0, u_center: [0.5, 0.5],
+            });
 
-        program.setUniforms({
-            killCoeff:          c.killCoeff,
-            feedCoeff:          c.feedCoeff,
-            killGradient:       c.killGradient,
-            feedGradient:       c.feedGradient,
-            deltaT:             c.deltaT,
-            DiffR:              c.DiffR,
-            DiffG:              c.DiffG,
-            useLaplas9:         c.useLaplas9,
-            useHMetric:         c.useHMetric,
-            HMetricScale:       c.HMetricScale,
-            uUseOrbifoldMetric: useOrb,
-            uMetricKind:        mp.kind,
-            uMetricCenter:      mp.center,
-            uMetricNormal:      mp.normal || [0, 1],
-            uMetricOffset:      mp.offset || 0,
-            uMetricRadius:      mp.radius,
-            uMetricGain:        mp.gain ?? 1.0,
-            uMetricMinMu:       mp.minMu,
-            uManualFilter:      mManualFilter,
-            ...(metricTex ? { uMetricTex: metricTex } : {}),
-            useBoundary:        b.useBoundary,
-            boundaryR:          b.boundaryR,
-            boundaryG:          b.boundaryG,
-            useDisk:            b.useDisk,
-            diskX:              b.diskX,
-            diskY:              b.diskY,
-            diskR:              b.diskR,
-        });
+            program.setUniforms({
+                killCoeff:          c.killCoeff,
+                feedCoeff:          c.feedCoeff,
+                killGradient:       c.killGradient,
+                feedGradient:       c.feedGradient,
+                deltaT:             c.deltaT,
+                DiffR:              c.DiffR,
+                DiffG:              c.DiffG,
+                useLaplas9:         c.useLaplas9,
+                useHMetric:         c.useHMetric,
+                HMetricScale:       c.HMetricScale,
+                uUseOrbifoldMetric: useOrb,
+                uMetricKind:        mp.kind,
+                uMetricCenter:      mp.center,
+                uMetricNormal:      mp.normal || [0, 1],
+                uMetricOffset:      mp.offset || 0,
+                uMetricRadius:      mp.radius,
+                uMetricGain:        mp.gain ?? 1.0,
+                uMetricMinMu:       mp.minMu,
+                uManualFilter:      mManualFilter,
+                ...(metricTex ? { uMetricTex: metricTex } : {}),
+                useBoundary:        b.useBoundary,
+                boundaryR:          b.boundaryR,
+                boundaryG:          b.boundaryG,
+                useDisk:            b.useDisk,
+                diskX:              b.diskX,
+                diskY:              b.diskY,
+                diskR:              b.diskR,
+            });
+        };
 
+        // Interleave silent symmetrization during long PDE bursts so paired
+        // fundamental-domain walls cannot drift apart or reflect off box edges.
+        const workers = simContext?.getWorkers?.();
+        const canInterleave = (c.stepsCount > MAX_UNSYM_STEPS)
+            && typeof simContext?.applySymmetry === 'function'
+            && Array.isArray(workers)
+            && workers.some((w) => {
+                if (!w || !w.enabled) return false;
+                const cls = typeof w.getClassName === 'function' ? w.getClassName() : '';
+                if (!/Symmetrization/i.test(String(cls))) return false;
+                const mix = w.getParams?.()?.symMix?.getValue?.();
+                return mix === undefined || mix >= 0.99;
+            });
+
+        bindGS();
         for (let i = 0; i < c.stepsCount; i++) {
             program.setUniforms({ tSource: buffer.read });
             program.blit(buffer.write);
             buffer.swap();
+            if (canInterleave && ((i + 1) % MAX_UNSYM_STEPS === 0) && (i + 1 < c.stepsCount)) {
+                simContext.applySymmetry(undefined, { silent: true });
+                bindGS();
+            }
         }
     }
 
