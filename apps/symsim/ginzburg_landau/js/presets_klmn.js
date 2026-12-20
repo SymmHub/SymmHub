@@ -1,8 +1,4 @@
 export const presets=`
-klmn_uhp_2color_territories.json
-klmn_uhp_3color_print.json
-klmn_2323_disk_3color_bands.json
-klmn_nmx_uhp_3color_rps.json
 par-24-09-01-11-38-31-978.json
 par-24-09-01-11-42-12-076.json
 par-24-09-01-16-36-33-937.json

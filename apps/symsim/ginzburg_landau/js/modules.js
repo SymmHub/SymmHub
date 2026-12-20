@@ -21,6 +21,7 @@ export {
 export {
     createGinzburgLandauContext,
     isCyclicShiftGroup,
+    resolveCyclicCharacter,
     estimateDomainBounds,
 } from './GinzburgLandauContext.js';
 

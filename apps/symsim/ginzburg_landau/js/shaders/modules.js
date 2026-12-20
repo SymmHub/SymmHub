@@ -11,8 +11,8 @@ import { GL_symLayers }        from './gl_sym_layers.glsl.mjs';
 import { GL_symLayersDirect }  from './gl_sym_layers_direct.glsl.mjs';
 import { GL_symScalar }        from './gl_sym_scalar.glsl.mjs';
 import { GL_initLayers }       from './gl_init_layers.glsl.mjs';
-import { GL_previewComposite } from './gl_preview_composite.glsl.mjs';
-import { GL_splatLayer }       from './gl_splat_layer.glsl.mjs';
+import { GL_previewComposite, GL_diagnostics } from './gl_preview_composite.glsl.mjs';
+import { GL_splatLayer, GL_splatScalar }     from './gl_splat_layer.glsl.mjs';
 
 const GLName = 'GinzburgLandauFragments';
 
@@ -30,7 +30,9 @@ const GinzburgLandauFragments = {
     GL_symScalar,
     GL_initLayers,
     GL_previewComposite,
+    GL_diagnostics,
     GL_splatLayer,
+    GL_splatScalar,
 };
 
 export {

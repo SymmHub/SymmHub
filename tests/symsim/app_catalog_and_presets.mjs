@@ -132,6 +132,7 @@ const { GinzburgLandauUpgradeData } = await import('../../apps/symsim/ginzburg_l
         { app: 'ginzburg_landau', js: 'apps/symsim/ginzburg_landau/js/presets_klm.js',    dir: 'apps/symsim/ginzburg_landau/presets/klm',    upgrader: GinzburgLandauUpgradeData },
         { app: 'ginzburg_landau', js: 'apps/symsim/ginzburg_landau/js/presets_klmn.js',   dir: 'apps/symsim/ginzburg_landau/presets/klmn',   upgrader: GinzburgLandauUpgradeData },
         { app: 'ginzburg_landau', js: 'apps/symsim/ginzburg_landau/js/presets_5splanes.js', dir: 'apps/symsim/ginzburg_landau/presets/5splanes', upgrader: GinzburgLandauUpgradeData },
+    { app: 'ginzburg_landau', js: 'apps/symsim/ginzburg_landau/js/presets_color.js',    dir: 'apps/symsim/ginzburg_landau/presets/color',    upgrader: GinzburgLandauUpgradeData },
         { app: 'navier_stokes',   js: 'apps/symsim/navier_stokes/js/presets_wp.js',         dir: 'apps/symsim/navier_stokes/presets/wp',         upgrader: null },
     ];
 

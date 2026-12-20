@@ -42,3 +42,44 @@ void main() {
     outValue = vec4(totalAmp, wallEntropy, 0.0, 1.0);
 }
 `;
+
+/**
+ * Companion G-invariant diagnostic buffer written alongside the preview composite:
+ *   .x = total intensity   ||A||^2 = sum_k |A_k|^2
+ *   .y = mean-field coherence |mean(A)| = (1/N) * |sum_k A_k|
+ * Combined with the primary preview buffer (.x = ||A||, .y = wallEntropy W),
+ * Colormap / Bumpmap / Isolines / Slice Plot can inspect all 4 invariants.
+ */
+export const GL_diagnostics =
+/*glsl*/`
+in vec2 vUv;
+out vec4 outValue;
+
+uniform highp sampler2DArray uGLLayers;
+uniform int uLayerCount;
+uniform int uSliceCount;
+
+void main() {
+    ivec2 I = ivec2(gl_FragCoord.xy);
+    float sum2 = 0.0;
+    vec2 sumA = vec2(0.0);
+
+    for (int s = 0; s < 12; s++) {
+        if (s >= uSliceCount) break;
+        vec4 sv = texelFetch(uGLLayers, ivec3(I, s), 0);
+        int idx0 = s * 2;
+        if (idx0 < uLayerCount) {
+            sum2 += dot(sv.xy, sv.xy);
+            sumA += sv.xy;
+        }
+        if (idx0 + 1 < uLayerCount) {
+            sum2 += dot(sv.zw, sv.zw);
+            sumA += sv.zw;
+        }
+    }
+
+    float invN = 1.0 / float(max(1, uLayerCount));
+    float coherence = length(sumA * invN);
+    outValue = vec4(sum2, coherence, 0.0, 1.0);
+}
+`;

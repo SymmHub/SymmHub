@@ -1,0 +1,27 @@
+export const presets=`
+wp_632_3c_04.json
+wp_632_3c_01.json
+wp_632_3c_02.json
+wp_632_3c_03.json
+wp_632_3c_05.json
+wp_632_2c_01.json
+wp_632_2c_02.json
+wp_632_3c_ph_01.json
+wp_632_3c_ph_02.json
+wp_632_2c_ph_01.json
+wp_3s3_3c_ph_01.json
+wp_s632_3color_kaleidoscope.json
+wp_s442_4c_01.json
+wp_2222_2color_territories.json
+wp_333_3color_manakov.json
+klm_444_2color_disk.json
+klm_s433_3color_kaleidoscope.json
+klm_444_4color_cyclic_print.json
+klmn_uhp_2color_territories.json
+klmn_uhp_3color_print.json
+klmn_2323_disk_3color_bands.json
+klmn_nmx_uhp_3color_rps.json
+5sp_3333_uhp_2color.json
+5sp_3333_uhp_3color_bands.json
+5sp_3322_s5_uhp_3color_print.json
+`;

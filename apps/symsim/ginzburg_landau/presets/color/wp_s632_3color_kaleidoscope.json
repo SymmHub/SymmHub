@@ -1,11 +1,11 @@
 {
-    "name": "wp_632_3color_04",
+    "name": "wp_s632_3color_kaleidoscope",
     "appInfo": {
         "appName": "SymRenderer.Group_WP.PipelineManager.InversiveNavigator_v1",
         "fileFormatRelease": 1
     },
     "binary_data": {
-        "file": "wp_632_3color_04.json.bin",
+        "file": "wp_s632_3color_kaleidoscope.json.bin",
         "chunks": {
             "PipelineManager.simData": {
                 "type": "Float32",
@@ -32,10 +32,10 @@
     "params": {
         "files": {},
         "display": {
-            "backgroundColor": "#FAF6EEFF"
+            "backgroundColor": "#090C14FF"
         },
         "recording": {
-            "animTime": 298.74899999996444,
+            "animTime": 68.97100000000137,
             "animSpeed": 1,
             "startFrame": 0,
             "endFrame": 100,
@@ -59,8 +59,8 @@
                                         "id": "GL initialization",
                                         "enabled": true,
                                         "initType": "noise",
-                                        "colorInitType": "color patches",
-                                        "seed": 59,
+                                        "colorInitType": "color vortices",
+                                        "seed": 43,
                                         "noiseForce": 0.7,
                                         "noiseOffset": -0.5,
                                         "noiseCell": 3,
@@ -75,26 +75,29 @@
                                     "params": {
                                         "id": "GL simulation",
                                         "enabled": true,
-                                        "preset": "Preset 11 (Critical)",
-                                        "alpha": 1.649692205690066,
-                                        "beta": 0.1476343398674453,
+                                        "preset": "Preset 5 (Critical)",
+                                        "alpha": 0.72,
+                                        "beta": 1.15,
                                         "alphaGradient": 0,
                                         "betaGradient": 0,
-                                        "stepsCount": 10,
-                                        "timestep": 0.02,
-                                        "Da": 2,
-                                        "Db": 2,
+                                        "stepsCount": 1,
+                                        "timestep": 0.01,
+                                        "Da": 2.2,
+                                        "Db": 2.2,
                                         "useHMetric": false,
                                         "metric": "auto",
                                         "metricScale": 1,
                                         "cflClamp": true,
                                         "splitStep": true,
                                         "symInterval": 1,
-                                        "crossCoupling": 1.45,
-                                        "crossDispersion": 0.75,
+                                        "crossCoupling": 1.55,
+                                        "crossDispersion": 1.05,
                                         "meanCoupling": 0,
                                         "meanDispersion": 0,
-                                        "cyclicAsym": 0.55
+                                        "cyclicAsym": 0,
+                                        "resonanceAmp": 0,
+                                        "resonanceEps": 0.15,
+                                        "detuning": 0
                                     }
                                 },
                                 {
@@ -102,18 +105,18 @@
                                     "params": {
                                         "id": "GL symmetrization",
                                         "enabled": true,
-                                        "symIterations": 1,
+                                        "symIterations": 12,
                                         "symMix": 1,
                                         "colorMode": "subgroup",
-                                        "maxIndex": 3,
-                                        "cosets": "acb bca cab acb",
-                                        "waveMode": "phase-shaded",
-                                        "inks": "print",
-                                        "waveFreq": 1,
+                                        "maxIndex": 12,
+                                        "cosets": "acb acb bac",
+                                        "waveMode": "wave bands",
+                                        "inks": "light",
+                                        "waveFreq": 2,
                                         "phaseOffset": 0,
-                                        "waveGain": 1.15,
-                                        "placement": 2,
-                                        "paperColor": "#faf6ee",
+                                        "waveGain": 1.2,
+                                        "placement": 0,
+                                        "paperColor": "#090c14",
                                         "colorMask": "",
                                         "palette": {
                                             "className": "ColorTiles",
@@ -146,9 +149,9 @@
                                                     "contrastMult": 1
                                                 },
                                                 "edited": {
-                                                    "0": "#d6324b",
-                                                    "1": "#1976a6",
-                                                    "2": "#e09f24"
+                                                    "0": "#ff3d71",
+                                                    "1": "#ffd166",
+                                                    "2": "#00e5ff"
                                                 },
                                                 "alphas": {}
                                             }
@@ -265,8 +268,8 @@
             "group": {
                 "className": "Group_WP",
                 "params": {
-                    "type": "632",
-                    "domainShape": "6-2-3-2 kite",
+                    "type": "*632",
+                    "domainShape": "default",
                     "a": 0.55,
                     "b": 0.55,
                     "c": 0,

@@ -28,7 +28,9 @@ const fragGL_symLayersDirect  = { obj: GLF, id: 'GL_symLayersDirect' };
 const fragGL_symScalar        = { obj: GLF, id: 'GL_symScalar' };
 const fragGL_initLayers       = { obj: GLF, id: 'GL_initLayers' };
 const fragGL_previewComposite = { obj: GLF, id: 'GL_previewComposite' };
+const fragGL_diagnostics      = { obj: GLF, id: 'GL_diagnostics' };
 const fragGL_splatLayer       = { obj: GLF, id: 'GL_splatLayer' };
+const fragGL_splatScalar      = { obj: GLF, id: 'GL_splatScalar' };
 
 const fragBaseVertex       = { obj: SF, id: 'canvasVertexShader' };
 const fragSimplexNoise     = { obj: SF, id: 'simplexNoise' };
@@ -53,7 +55,9 @@ export const gsFragments = [
     fragGL_symScalar,
     fragGL_initLayers,
     fragGL_previewComposite,
+    fragGL_diagnostics,
     fragGL_splatLayer,
+    fragGL_splatScalar,
     fragBaseVertex,
     fragSimplexNoise,
     fragUtils,
@@ -94,7 +98,7 @@ const glPrograms = {
     glSymScalar: {
         name: 'GL_symScalar',
         vs:   baseVertexShader,
-        fs:   { frags: [fragIsplane, fragInversiveSampler, fragGL_common, fragGL_symScalar] },
+        fs:   { frags: [fragIsplane, fragInversiveSampler, fragPermutations24, fragGL_common, fragGL_symScalar] },
     },
     glFoldLut: {
         name:    'GL_foldLut',
@@ -129,10 +133,20 @@ const glPrograms = {
         vs:   baseVertexShader,
         fs:   { frags: [fragGL_previewComposite] },
     },
+    glDiagnostics: {
+        name: 'GL_diagnostics',
+        vs:   baseVertexShader,
+        fs:   { frags: [fragGL_diagnostics] },
+    },
     glSplatLayer: {
         name: 'GL_splatLayer',
         vs:   baseVertexShader,
         fs:   { frags: [fragGL_splatLayer] },
+    },
+    glSplatScalar: {
+        name: 'GL_splatScalar',
+        vs:   baseVertexShader,
+        fs:   { frags: [fragGL_splatScalar] },
     },
 };
 

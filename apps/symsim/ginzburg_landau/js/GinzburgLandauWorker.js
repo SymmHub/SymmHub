@@ -43,8 +43,9 @@ function GinzburgLandauWorker(options = {}) {
     let mSimCtx     = options.simCtx || null;
     let mGroup      = null;
     let mParams     = null;
-    let mOnChange   = options.onChange || null;
-    let mOnIdChange = null;
+    let mOnChange        = options.onChange || null;
+    let mOnIdChange      = null;
+    let mOnDiagramToggle = null;
     const mIdRef    = { id: options.id ?? 'GL simulation' };
 
     const mConfig = {
@@ -72,6 +73,10 @@ function GinzburgLandauWorker(options = {}) {
             meanCoupling:    options.meanCoupling    ?? 0.0,
             meanDispersion:  options.meanDispersion  ?? 0.0,
             cyclicAsym:      options.cyclicAsym      ?? 0.0,
+            // Phase D: 1-field Z_N phase-twisted + regularized N:1 resonant forcing
+            resonanceAmp:    options.resonanceAmp    ?? 0.0,
+            resonanceEps:    options.resonanceEps    ?? 0.15,
+            detuning:        options.detuning        ?? 0.0,
         },
     };
 
@@ -306,6 +311,12 @@ function GinzburgLandauWorker(options = {}) {
         const activeSym = !!(ctx && ctx.hasActiveSymmetrization && ctx.hasActiveSymmetrization());
         const useOrbMetric = (mp.kind !== METRIC_KIND_EUCLIDEAN) || (par.metric !== 'auto');
         const manualFilter = !!(ctx && ctx.usesManualFilter && ctx.usesManualFilter());
+        const twistState = (ctx && typeof ctx.isPhaseTwistActive === 'function' && ctx.isPhaseTwistActive())
+            ? ctx.getColorSymState()
+            : null;
+        const safeResAmp = (twistState && Number.isFinite(Number(par.resonanceAmp))) ? Number(par.resonanceAmp) : 0.0;
+        const safeResEps = Math.max(1e-4, Number.isFinite(Number(par.resonanceEps)) ? Number(par.resonanceEps) : 0.15);
+        const safeDetune = (twistState && Number.isFinite(Number(par.detuning))) ? Number(par.detuning) : 0.0;
 
         const stepUni = {
             u_aspect:           buffer.height / buffer.width,
@@ -320,6 +331,10 @@ function GinzburgLandauWorker(options = {}) {
             uUseOrbifoldMetric: useOrbMetric,
             uCflClamp:          !!par.cflClamp,
             uSplitStep:         !!par.splitStep,
+            uResonanceOrder:    twistState ? twistState.n : 0,
+            uResonanceAmp:      safeResAmp,
+            uResonanceEps:      safeResEps,
+            uDetuning:          safeDetune,
             uMetricKind:        mp.kind,
             uMetricCenter:      mp.center,
             uMetricNormal:      mp.normal || [0, 1],
@@ -387,6 +402,10 @@ function GinzburgLandauWorker(options = {}) {
             meanCoupling:    ParamFloat({  obj: cfg,     key: 'meanCoupling',    name: 'mean (\u03B7)', tooltip: 'Linear mean-field coupling (>0 sync, <0 anti-phase)', onChange: oc }),
             meanDispersion:  ParamFloat({  obj: cfg,     key: 'meanDispersion',  name: 'mean \u03B1c', tooltip: 'Dispersive part of mean-field coupling', onChange: oc }),
             cyclicAsym:      ParamFloat({  obj: cfg,     key: 'cyclicAsym',      name: 'RPS asym', tooltip: 'Rock-Paper-Scissors chasing asymmetry (cyclic Z_N subgroups only)', onChange: oc }),
+            // Phase D: 1-field Z_N phase-twist + regularized N:1 resonant forcing
+            resonanceAmp:    ParamFloat({  obj: cfg,     key: 'resonanceAmp',    name: 'forcing (\u03B3)', tooltip: 'Regularized N:1 resonant forcing strength (breaks U(1) -> Z_N)', onChange: oc }),
+            resonanceEps:    ParamFloat({  obj: cfg,     key: 'resonanceEps',    name: 'forcing \u03B5', tooltip: 'Regularization floor preventing blow-up for N >= 4', onChange: oc }),
+            detuning:        ParamFloat({  obj: cfg,     key: 'detuning',        name: 'detuning (\u03BD)', tooltip: 'Linear frequency detuning (counter-rotates bulk phase)', onChange: oc }),
         };
         if (mPresetsPlot) {
             params.presetsPlot = ParamObj({ name: 'presets', obj: mPresetsPlot, serializable: false });
@@ -402,12 +421,31 @@ function GinzburgLandauWorker(options = {}) {
     function getPanelParams() {
         const p = getParams();
         const colorActive = !!(mSimCtx && typeof mSimCtx.isColorSymActive === 'function' && mSimCtx.isColorSymActive());
+        const twistActive = !!(mSimCtx && typeof mSimCtx.isPhaseTwistActive === 'function' && mSimCtx.isPhaseTwistActive());
         const coupleFolder = ParamUiFolder({ name: 'color coupling', open: colorActive });
+        const twistFolder  = ParamUiFolder({ name: 'phase-twist (Z_N)', open: twistActive });
         const advFolder    = ParamUiFolder({ name: 'diffusion & metric', open: false });
+        const presetRow = ParamUiRow({
+            name: 'preset',
+            labelWidth: '3.6em',
+            tooltip: 'Ginzburg-Landau \u03B1/\u03B2 preset',
+            ...(mPresetsPlot ? {
+                action: {
+                    label: '\u03B1\u2013\u03B2',
+                    title: 'Show or hide the \u03B1\u2013\u03B2 phase diagram',
+                    isPressed: () => !!mPresetsPlot.isVisible(),
+                    onClick: () => {
+                        mPresetsPlot.setVisible(!mPresetsPlot.isVisible());
+                        if (typeof mOnDiagramToggle === 'function') mOnDiagramToggle();
+                    },
+                },
+            } : {}),
+        });
         const diffRow      = ParamUiRow({ name: 'diff', tooltip: 'Diffusion coefficients (Da, Db)' });
         const gradRow      = ParamUiRow({ name: 'grad', tooltip: 'Spatial alpha / beta gradient' });
         return {
-            preset:          p.preset,
+            _presetRow:      presetRow,
+            preset:          presetRow.contain(p.preset),
             alpha:           p.alpha,
             beta:            p.beta,
             stepsCount:      p.stepsCount,
@@ -417,6 +455,10 @@ function GinzburgLandauWorker(options = {}) {
             meanCoupling:    coupleFolder.contain(p.meanCoupling),
             meanDispersion:  coupleFolder.contain(p.meanDispersion),
             cyclicAsym:      coupleFolder.contain(p.cyclicAsym),
+            _twistFolder:    twistFolder,
+            resonanceAmp:    twistFolder.contain(p.resonanceAmp),
+            resonanceEps:    twistFolder.contain(p.resonanceEps),
+            detuning:        twistFolder.contain(p.detuning),
             _advFolder:      advFolder,
             timestep:        advFolder.contain(p.timestep),
             symInterval:     advFolder.contain(p.symInterval),
@@ -463,7 +505,9 @@ function GinzburgLandauWorker(options = {}) {
         getClassName:   () => MYNAME,
         getParams,
         getPanelParams,
-        getPresetsPlot: () => mPresetsPlot,
+        getPresetsPlot:         () => mPresetsPlot,
+        hasInlineDiagramButton: !!mPresetsPlot,
+        setOnDiagramToggle:     (fn) => { mOnDiagramToggle = fn; },
         getBrushInfo,
         getStepsCount:  () => mConfig.simParams.stepsCount,
         get enabled()   { return !!mConfig.enabled; },

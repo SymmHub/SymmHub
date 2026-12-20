@@ -35,6 +35,7 @@ import {
     GL_programs,
     gsFragments,
     isCyclicShiftGroup,
+    resolveCyclicCharacter,
     ParamBool,
     ParamChoice,
     ParamColor,
@@ -48,7 +49,7 @@ import {
 const MYNAME = 'GLSymmetrizationWorker';
 let sNextGroupVersion = 1;
 
-export const GL_COLOR_MODES = ['off', 'subgroup'];
+export const GL_COLOR_MODES = ['off', 'subgroup', 'phase-twist'];
 
 const WORLD_QUAD_UNI = {
     u_aspect:   1.0,
@@ -143,8 +144,16 @@ function GLSymmetrizationWorker(options = {}) {
         if (mOnChange) mOnChange();
     }
 
-    function isColorOn() {
+    function isMultiLayerOn() {
         return mConfig.colorMode === 'subgroup';
+    }
+
+    function isPhaseTwistOn() {
+        return mConfig.colorMode === 'phase-twist';
+    }
+
+    function isColorOn() {
+        return isMultiLayerOn() || isPhaseTwistOn();
     }
 
     function resolveSubgroupState() {
@@ -171,6 +180,50 @@ function GLSymmetrizationWorker(options = {}) {
             return null;
         }
 
+        if (isPhaseTwistOn()) {
+            const rawSidePerms = mGroup ? sidePermutations(mGroup, rawGenPerms, false) : rawGenPerms;
+            const charInfo = resolveCyclicCharacter(rawSidePerms, n);
+            if (!charInfo) {
+                mStatusRef.status = `needs cyclic Z_N quotient (${n}-color is non-cyclic)`;
+                return null;
+            }
+            const canonGenPerms = charInfo.canonicalize(rawGenPerms);
+            const canonSidePerms = mGroup ? sidePermutations(mGroup, canonGenPerms, false) : charInfo.canonicalize(rawSidePerms);
+            const canonicalCosets = formatPermWords(canonGenPerms);
+
+            mColorTiles.setCount(n);
+            const raw = mColorTiles.getColors();
+            const colors = Array.from({ length: n }, (_, c) => [raw[4 * c], raw[4 * c + 1], raw[4 * c + 2]]);
+            const paletteHex = colors.map(([r, g, b]) => rgbFloatToHex(r, g, b));
+            const alphas = mColorTiles.getAlphas ? mColorTiles.getAlphas(n) : new Array(n).fill(1);
+
+            mStatusRef.status = `Z_${n} twist (1-field \u00B7 ${n} colors)`;
+
+            return {
+                active:          true,
+                mode:            'phase-twist',
+                n,
+                sliceCount:      1,
+                cosets:          norm,
+                placedCosets:    canonicalCosets,
+                canonicalCosets,
+                generatorPerms:  canonGenPerms,
+                sidePerms:       canonSidePerms,
+                isCyclic:        true,
+                placement:       0,
+                inks:            FLUID_INK_MODES.includes(mConfig.inks) ? mConfig.inks : FLUID_INK_LIGHT,
+                waveMode:        COMPLEX_WAVE_MODES.includes(mConfig.waveMode) ? mConfig.waveMode : COMPLEX_WAVE_CREST,
+                waveFreq:        Math.max(0.5, Number(mConfig.waveFreq) || 1.0),
+                phaseOffset:     Number(mConfig.phaseOffset) || 0.0,
+                waveGain:        Math.max(0.05, Number(mConfig.waveGain) || 1.15),
+                colors,
+                paletteHex,
+                alphas,
+                mask:            String(mConfig.colorMask || ''),
+                paper:           parsePaperColor(mConfig.paperColor, mConfig.inks),
+            };
+        }
+
         const placement = ((mConfig.placement | 0) % n + n) % n;
         const genPerms = conjugatePermsByPlacement(rawGenPerms, n, placement);
         const placedCosets = (placement > 0) ? formatPermWords(genPerms) : norm;
@@ -190,6 +243,7 @@ function GLSymmetrizationWorker(options = {}) {
 
         return {
             active:         true,
+            mode:           'subgroup',
             n,
             sliceCount:     Math.ceil(n / 2),
             cosets:         norm,
@@ -224,10 +278,10 @@ function GLSymmetrizationWorker(options = {}) {
             if (!loading && diff && diff.activeChanged && typeof options.onColorModeChanged === 'function') {
                 options.onColorModeChanged(!!(state && state.active), state);
             }
-            if (reinitOnLayoutChange && !loading && diff && (diff.activeChanged || diff.layerCountChanged || diff.cosetsChanged)) {
-                if (typeof options.onColorLayoutChanged === 'function' && (diff.activeChanged || diff.layerCountChanged)) {
+            if (reinitOnLayoutChange && !loading && diff && (diff.activeChanged || diff.modeChanged || diff.layerCountChanged || diff.cosetsChanged)) {
+                if (typeof options.onColorLayoutChanged === 'function' && (diff.multiActiveChanged || diff.layerCountChanged)) {
                     options.onColorLayoutChanged(state);
-                } else if (state && state.active) {
+                } else if (state && state.active && state.mode !== 'phase-twist') {
                     // Preserve existing wavefields (new layers start empty) and re-fold under the new subgroup
                     mSimCtx.applySymmetry?.('layers', { silent: true });
                     mSimCtx.syncPreviewBuffer?.();
@@ -275,10 +329,11 @@ function GLSymmetrizationWorker(options = {}) {
             { builder: GL_programs, name: 'glFoldLut',   label: 'GL Fold LUT',        weight: 1, expectedMs: 180 },
             { builder: GL_programs, name: 'glSymScalar', label: 'GL Symmetrization',  weight: 1, expectedMs: 140 },
         ];
-        if (isColorOn()) {
+        if (isMultiLayerOn()) {
             list.push(
                 { builder: GL_programs, name: 'glSymLayers',        label: 'GL Color Symmetrization', weight: 1, expectedMs: 120 },
                 { builder: GL_programs, name: 'glPreviewComposite', label: 'GL Color Preview',        weight: 1, expectedMs: 60 },
+                { builder: GL_programs, name: 'glDiagnostics',      label: 'GL Color Diagnostics',    weight: 1, expectedMs: 60 },
             );
         }
         return list;
@@ -336,14 +391,17 @@ function GLSymmetrizationWorker(options = {}) {
         const prog = GL_programs.getProgram(gl, 'glSymScalar');
         if (!prog) return;
 
+        const twistState = (ctx && typeof ctx.isPhaseTwistActive === 'function' && ctx.isPhaseTwistActive())
+            ? ctx.getColorSymState()
+            : null;
         let lut = null;
         if (ctx && typeof ctx.ensureFoldLut === 'function') {
             const permUni = mPermFoldState.prepare({
                 gl,
                 group:          mGroup,
                 fastFoldPlan:   mFastFoldPlan,
-                generatorPerms: [],
-                permSize:       0,
+                generatorPerms: twistState ? twistState.generatorPerms : [],
+                permSize:       twistState ? twistState.n : 0,
                 useOrbit:       false,
             });
             const lutIters = (mConfig.symIterations > 0) ? Math.max(48, mConfig.symIterations | 0) : 0;
@@ -352,10 +410,13 @@ function GLSymmetrizationWorker(options = {}) {
                 permUni,
                 iterations:       lutIters,
                 groupKey:         `g${mGroupVersion}`,
-                permKey:          'scalar',
+                permKey:          twistState
+                    ? `twist${twistState.n}:${twistState.canonicalCosets || twistState.cosets}`
+                    : 'scalar',
             });
         }
 
+        const dummyUint = (ctx && typeof ctx.getDummyUintTex === 'function') ? ctx.getDummyUintTex() : null;
         gl.disable(gl.BLEND);
         gl.viewport(0, 0, buffer.width, buffer.height);
         prog.bind();
@@ -367,7 +428,10 @@ function GLSymmetrizationWorker(options = {}) {
             uSource:       buffer.read,
             uGroupData:    mGroupDataSampler,
             uFoldGeom:     lut ? lut.geomTex : buffer.read,
+            ...(lut || dummyUint ? { uFoldPerm: lut ? lut.permTex : dummyUint } : {}),
             uUseFoldLut:   !!lut,
+            uPhaseTwist:   !!(lut && twistState),
+            uTwistOrder:   twistState ? twistState.n : 0,
             uIterations:   mConfig.symIterations,
             uSymMix:       Number.isFinite(Number(mConfig.symMix)) ? Math.min(1, Math.max(0, Number(mConfig.symMix))) : 1.0,
             uManualFilter: manualFilter,
@@ -522,7 +586,7 @@ function GLSymmetrizationWorker(options = {}) {
             symMix:        ParamFloat({  obj: mConfig, key: 'symMix',        name: 'mix', tooltip: 'Symmetrization blend factor', onChange: oc }),
 
             // Subgroup color symmetry parameters (cosets-only)
-            colorMode:     ParamChoice({ obj: mConfig, key: 'colorMode',   choice: GL_COLOR_MODES,     name: 'color sym',   tooltip: 'Coupled multi-component subgroup color symmetry', onChange: onColorModeChanged }),
+            colorMode:     ParamChoice({ obj: mConfig, key: 'colorMode',   choice: GL_COLOR_MODES,     name: 'color sym',   tooltip: 'off, coupled multi-component S_N layers (subgroup), or 1-field Z_N phase-twist + resonant forcing', onChange: onColorModeChanged }),
             maxIndex:      ch.maxIndex,
             index:         ch.index,
             subgroup:      ch.subgroup,

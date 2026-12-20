@@ -1,11 +1,11 @@
 {
-    "name": "wp_632_2color_01",
+    "name": "wp_s442_4c_01",
     "appInfo": {
         "appName": "SymRenderer.Group_WP.PipelineManager.InversiveNavigator_v1",
         "fileFormatRelease": 1
     },
     "binary_data": {
-        "file": "wp_632_2color_01.json.bin",
+        "file": "wp_s442_4c_01.json.bin",
         "chunks": {
             "PipelineManager.simData": {
                 "type": "Float32",
@@ -20,10 +20,10 @@
             "GinzburgLandau.glLayers": {
                 "type": "Float32",
                 "byteOffset": 2097152,
-                "byteLength": 4194304,
+                "byteLength": 8388608,
                 "meta": {
                     "width": 512,
-                    "height": 512,
+                    "height": 1024,
                     "components": 4
                 }
             }
@@ -32,10 +32,10 @@
     "params": {
         "files": {},
         "display": {
-            "backgroundColor": "#FAF6EEFF"
+            "backgroundColor": "#0A0D16FF"
         },
         "recording": {
-            "animTime": 117.2709999999987,
+            "animTime": 93.98800000000003,
             "animSpeed": 1,
             "startFrame": 0,
             "endFrame": 100,
@@ -59,11 +59,11 @@
                                         "id": "GL initialization",
                                         "enabled": true,
                                         "initType": "noise",
-                                        "colorInitType": "color patches",
-                                        "seed": 59,
-                                        "noiseForce": 0.7,
+                                        "colorInitType": "color vortices",
+                                        "seed": 71,
+                                        "noiseForce": 0.65,
                                         "noiseOffset": -0.5,
-                                        "noiseCell": 3,
+                                        "noiseCell": 3.5,
                                         "clearValue": {
                                             "value0": 0,
                                             "value1": 0
@@ -76,25 +76,28 @@
                                         "id": "GL simulation",
                                         "enabled": true,
                                         "preset": "Preset 5 (Critical)",
-                                        "alpha": 1.7221627538034279,
-                                        "beta": 0.26070615404999564,
+                                        "alpha": 1.927710843373494,
+                                        "beta": 0.307803771197255,
                                         "alphaGradient": 0,
                                         "betaGradient": 0,
                                         "stepsCount": 1,
-                                        "timestep": 0.05,
-                                        "Da": 2,
-                                        "Db": 2,
+                                        "timestep": 0.045,
+                                        "Da": 2.4,
+                                        "Db": 2.4,
                                         "useHMetric": false,
                                         "metric": "auto",
                                         "metricScale": 1,
                                         "cflClamp": true,
                                         "splitStep": true,
                                         "symInterval": 1,
-                                        "crossCoupling": 0.5,
-                                        "crossDispersion": 3,
+                                        "crossCoupling": 0.35,
+                                        "crossDispersion": 1.2,
                                         "meanCoupling": 0,
                                         "meanDispersion": 0,
-                                        "cyclicAsym": 0.55
+                                        "cyclicAsym": 0,
+                                        "resonanceAmp": 0,
+                                        "resonanceEps": 0.15,
+                                        "detuning": 0
                                     }
                                 },
                                 {
@@ -102,18 +105,18 @@
                                     "params": {
                                         "id": "GL symmetrization",
                                         "enabled": true,
-                                        "symIterations": 12,
+                                        "symIterations": 10,
                                         "symMix": 1,
                                         "colorMode": "subgroup",
                                         "maxIndex": 12,
-                                        "cosets": "ba ab ab ba",
-                                        "waveMode": "wave bands",
-                                        "inks": "print",
-                                        "waveFreq": 3,
+                                        "cosets": "badc cdab acbd",
+                                        "waveMode": "wave crest",
+                                        "inks": "light",
+                                        "waveFreq": 1,
                                         "phaseOffset": 0,
-                                        "waveGain": 1.2000000000000002,
-                                        "placement": 1,
-                                        "paperColor": "#ffffff",
+                                        "waveGain": 0.62,
+                                        "placement": 0,
+                                        "paperColor": "#0a0d16",
                                         "colorMask": "",
                                         "palette": {
                                             "className": "ColorTiles",
@@ -146,9 +149,10 @@
                                                     "contrastMult": 1
                                                 },
                                                 "edited": {
-                                                    "0": "#d6324b",
-                                                    "1": "#1976a6",
-                                                    "2": "#e09f24"
+                                                    "0": "#ff4d6d",
+                                                    "1": "#00e5ff",
+                                                    "2": "#a6ff4d",
+                                                    "3": "#ffbe3d"
                                                 },
                                                 "alphas": {}
                                             }
@@ -165,11 +169,11 @@
                     },
                     "auxBuffers": {
                         "glLayers": {
-                            "layerCount": 2,
-                            "sliceCount": 1,
+                            "layerCount": 4,
+                            "sliceCount": 2,
                             "data": {
                                 "width": 512,
-                                "height": 512,
+                                "height": 1024,
                                 "binaryData": "GinzburgLandau.glLayers"
                             }
                         }
@@ -179,8 +183,8 @@
             "patternTransform": {
                 "centerX": 0,
                 "centerY": 0,
-                "scale": 3.1523150534732802,
-                "angle": -1.5560809629296906,
+                "scale": 1,
+                "angle": 0,
                 "pivotX": 0,
                 "pivotY": 0,
                 "bendX": 0,
@@ -207,7 +211,7 @@
                                     "interpolation": "linear",
                                     "dataSource": "rgba",
                                     "useMipmap": false,
-                                    "imageId": "",
+                                    "imageId": "gl",
                                     "useCrown": false,
                                     "useTilt": false,
                                     "patternTiltDirection": 0
@@ -265,13 +269,13 @@
             "group": {
                 "className": "Group_WP",
                 "params": {
-                    "type": "632",
-                    "domainShape": "6-2-3-2 kite",
-                    "a": 0.55,
-                    "b": 0.55,
+                    "type": "*442",
+                    "domainShape": "default",
+                    "a": 1.1,
+                    "b": 0.6,
                     "c": 0,
                     "angle_a": 0,
-                    "angle_b": 60
+                    "angle_b": 90
                 }
             },
             "transform": {
@@ -297,7 +301,7 @@
             },
             "options": {
                 "fastFolding": true,
-                "iterations": 32
+                "iterations": 28
             }
         },
         "tools": {

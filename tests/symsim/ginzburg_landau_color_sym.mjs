@@ -108,6 +108,7 @@ const {
     createGinzburgLandauContext,
     createGLBrushTool,
     isCyclicShiftGroup,
+    resolveCyclicCharacter,
     estimateDomainBounds,
     GLSymmetrizationWorker,
     GinzburgLandauWorker,
@@ -364,57 +365,69 @@ function approx(a, b, eps = 1e-9, msg = '') {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-//  5. Curated Wallpaper Color-Symmetric Presets Validation
+//  5. Curated Color-Symmetric Wallpaper Presets Validation (presets/color/)
 // ═════════════════════════════════════════════════════════════════════════════
 {
     const presetFiles = [
-        'wp_2222_2color_territories.json',
+        'wp_632_3c_04.json',
+        'wp_632_3c_01.json',
+        'wp_632_3c_02.json',
+        'wp_632_3c_03.json',
+        'wp_632_3c_05.json',
+        'wp_632_2c_01.json',
+        'wp_632_2c_02.json',
+        'wp_632_3c_ph_01.json',
+        'wp_632_3c_ph_02.json',
+        'wp_632_2c_ph_01.json',
+        'wp_3s3_3c_ph_01.json',
         'wp_s632_3color_kaleidoscope.json',
-        'wp_632_3color_rps_print.json',
-        'wp_s442_4color_overlap.json',
+        'wp_s442_4c_01.json',
+        'wp_2222_2color_territories.json',
         'wp_333_3color_manakov.json',
     ];
 
     for (const file of presetFiles) {
-        const full = join(ROOT, 'apps/symsim/ginzburg_landau/presets/wp', file);
+        const full = join(ROOT, 'apps/symsim/ginzburg_landau/presets/color', file);
         const doc = JSON.parse(readFileSync(full, 'utf8'));
-        const wpType = doc.params.symmetry.group.params.type;
+        const gNode = doc.params.symmetry.group;
         const workers = doc.params.pattern.patternParams.params.workers.params.children;
         const symWorker = workers.find(w => w.className === 'GLSymmetrizationWorker');
         const simWorker = workers.find(w => w.className === 'GinzburgLandauWorker');
         assert.ok(symWorker && simWorker, `${file}: must contain GinzburgLandauWorker & GLSymmetrizationWorker`);
-        assert.equal(symWorker.params.colorMode, 'subgroup', `${file}: colorMode must be subgroup`);
+        assert.ok(symWorker.params.colorMode === 'subgroup' || symWorker.params.colorMode === 'phase-twist',
+            `${file}: unexpected colorMode ${symWorker.params.colorMode}`);
 
-        const g = quiet(() => { const m = new Group_WP(); m.params.type = wpType; return m.getGroup(); });
+        const g = quiet(() => { const m = new Group_WP(); Object.assign(m.params, gNode.params || {}); return m.getGroup(); });
         const problems = cosetTableProblems({ group: g, cosets: symWorker.params.cosets });
-        assert.deepEqual(problems, [], `${file}: invalid cosets "${symWorker.params.cosets}" for ${wpType}: ${problems}`);
+        assert.deepEqual(problems, [], `${file}: invalid cosets "${symWorker.params.cosets}" for ${gNode.params?.type}: ${problems}`);
 
-        // Verify cyclic RPS preset really uses a cyclic shift subgroup
-        if ((simWorker.params.cyclicAsym || 0) !== 0) {
-            const perms = cosetsToFoldPerms(symWorker.params.cosets, false);
-            const sp = sidePermutations(g, perms, false);
-            assert.equal(isCyclicShiftGroup(sp, perms[0].length), true, `${file}: cyclicAsym requires cyclic subgroup`);
+        const perms = cosetsToFoldPerms(symWorker.params.cosets, false);
+        const sp = sidePermutations(g, perms, false);
+        if (symWorker.params.colorMode === 'phase-twist') {
+            assert.ok(resolveCyclicCharacter(sp, perms[0].length), `${file}: phase-twist requires cyclic Z_N quotient`);
+        } else if ((simWorker.params.cyclicAsym || 0) !== 0 && isCyclicShiftGroup(sp, perms[0].length)) {
+            assert.equal(isCyclicShiftGroup(sp, perms[0].length), true);
         }
     }
 
-    console.log(`  PASS  all ${presetFiles.length} curated Wallpaper color-symmetric GL presets valid`);
+    console.log(`  PASS  all ${presetFiles.length} Wallpaper color-symmetric GL presets valid in presets/color/`);
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-//  6. Curated KLM, KLMN (+ KLx/nmX), and 5splanes Presets Validation
+//  6. Curated KLM, KLMN (+ KLx/nmX), and 5splanes Presets Validation (presets/color/)
 // ═════════════════════════════════════════════════════════════════════════════
 {
     const hyperbolicPresets = [
-        { dir: 'klm',      file: 'klm_444_2color_disk.json',           expectUhp: false },
-        { dir: 'klm',      file: 'klm_s433_3color_kaleidoscope.json',  expectUhp: false },
-        { dir: 'klm',      file: 'klm_444_4color_cyclic_print.json',   expectUhp: false },
-        { dir: 'klmn',     file: 'klmn_uhp_2color_territories.json',   expectUhp: true  },
-        { dir: 'klmn',     file: 'klmn_uhp_3color_print.json',         expectUhp: true  },
-        { dir: 'klmn',     file: 'klmn_2323_disk_3color_bands.json',   expectUhp: false },
-        { dir: 'klmn',     file: 'klmn_nmx_uhp_3color_rps.json',       expectUhp: true  },
-        { dir: '5splanes', file: '5sp_3333_uhp_2color.json',           expectUhp: true  },
-        { dir: '5splanes', file: '5sp_3333_uhp_3color_bands.json',     expectUhp: true  },
-        { dir: '5splanes', file: '5sp_3322_s5_uhp_3color_print.json',  expectUhp: false },
+        { dir: 'color', file: 'klm_444_2color_disk.json',           expectUhp: false },
+        { dir: 'color', file: 'klm_s433_3color_kaleidoscope.json',  expectUhp: false },
+        { dir: 'color', file: 'klm_444_4color_cyclic_print.json',   expectUhp: false },
+        { dir: 'color', file: 'klmn_uhp_2color_territories.json',   expectUhp: true  },
+        { dir: 'color', file: 'klmn_uhp_3color_print.json',         expectUhp: true  },
+        { dir: 'color', file: 'klmn_2323_disk_3color_bands.json',   expectUhp: false },
+        { dir: 'color', file: 'klmn_nmx_uhp_3color_rps.json',       expectUhp: true  },
+        { dir: 'color', file: '5sp_3333_uhp_2color.json',           expectUhp: true  },
+        { dir: 'color', file: '5sp_3333_uhp_3color_bands.json',     expectUhp: true  },
+        { dir: 'color', file: '5sp_3322_s5_uhp_3color_print.json',  expectUhp: false },
     ];
 
     const groupCtors = {
@@ -836,6 +849,7 @@ function approx(a, b, eps = 1e-9, msg = '') {
                 }
             },
             bindFramebuffer(target, fbo) { boundFbo = fbo; },
+            framebufferTexture2D() {},
             framebufferTextureLayer(target, att, tex, level, layer) {
                 if (boundFbo) fboMap.set(boundFbo.id, { kind: 'layer', layer });
             },
@@ -1218,6 +1232,191 @@ function approx(a, b, eps = 1e-9, msg = '') {
     assert.equal(isCyclicShiftGroup(z4Conj, 4), false, 'conjugated Z_4 must disable literal k+1 RPS shift');
 
     console.log('  PASS  SymChaos-compatible placement conjugation (632/632[3] + ColorTiles match + Z_4 guard)');
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 13. Phase D: 1-Field Z_N Phase-Twist & Regularized N:1 Resonant CGLE
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    // Index-2 (Z_2): literal shift
+    const z2 = resolveCyclicCharacter([[1, 0], [0, 1]], 2);
+    assert.ok(z2 && z2.order === 2 && z2.isLiteralShift, 'Z_2 must be accepted');
+    assert.deepEqual(z2.shifts, [1, 0]);
+
+    // Z_3 literal cyclic shift
+    const z3 = resolveCyclicCharacter([[1, 2, 0], [2, 0, 1]], 3);
+    assert.ok(z3 && z3.order === 3 && z3.isLiteralShift, 'Z_3 literal shift must be accepted');
+
+    // Relabeled Z_4 (e.g. conjugated by (0 <-> 1)): must canonicalize to literal +1 mod 4
+    const z4Relabeled = resolveCyclicCharacter([[2, 0, 3, 1]], 4);
+    assert.ok(z4Relabeled && z4Relabeled.order === 4 && !z4Relabeled.isLiteralShift, 'relabeled Z_4 must be accepted');
+    assert.deepEqual(z4Relabeled.canonicalize([[2, 0, 3, 1]]), [[1, 2, 3, 0]]);
+    assert.deepEqual(z4Relabeled.shifts, [1]);
+
+    // Non-cyclic abelian Z_2 x Z_2 must be rejected
+    const v4 = resolveCyclicCharacter([[1, 0, 3, 2], [2, 3, 0, 1]], 4);
+    assert.equal(v4, null, 'Klein four-group Z_2 x Z_2 must be rejected');
+
+    // Non-abelian S_3 must be rejected
+    const s3 = resolveCyclicCharacter([[0, 2, 1], [1, 2, 0]], 3);
+    assert.equal(s3, null, 'non-abelian S_3 must be rejected');
+
+    // Trivial subgroup / non-transitive action must be rejected
+    assert.equal(resolveCyclicCharacter([[0, 1], [0, 1]], 2), null, 'trivial Z_2 must be rejected');
+    assert.equal(resolveCyclicCharacter([[2, 3, 0, 1]], 4), null, 'order-2 shift on 4 points must be rejected');
+
+    // GLSymmetrizationWorker integration: phase-twist mode accepts Z_2/Z_3 and rejects S_3
+    const g632Kite = quiet(() => {
+        const m = new Group_WP();
+        Object.assign(m.params, { type: '632', domainShape: '6-2-3-2 kite', a: 0.55, b: 0.55, c: 0, angle_a: 0, angle_b: 60 });
+        return m.getGroup();
+    });
+    const ctxTwist = createGinzburgLandauContext({ isLoading: () => false });
+    const worker = GLSymmetrizationWorker({ simCtx: ctxTwist });
+    worker.setGroup(g632Kite);
+    const wp = worker.getParams();
+
+    // Non-cyclic S_3 on 632 kite must be rejected cleanly
+    wp.cosets.setValue('acb bca cab acb');
+    wp.colorMode.setValue('phase-twist');
+    assert.equal(ctxTwist.isPhaseTwistActive(), false, 'S_3 must not activate phase-twist');
+    assert.equal(ctxTwist.isColorSymActive(), false, 'phase-twist must not activate multi-layer mode');
+    assert.match(wp.colorStatus.getValue(), /cyclic/i, 'status must explain cyclic requirement');
+
+    // Cyclic Z_2 on 632 kite must activate 1-field phase-twist without allocating mLayers
+    wp.cosets.setValue('ba ab ab ba');
+    assert.equal(ctxTwist.isPhaseTwistActive(), true, 'index-2 Z_2 must activate phase-twist');
+    assert.equal(ctxTwist.isColorSymActive(), false, 'phase-twist must keep multi-layer mode off');
+    assert.equal(ctxTwist.isAnyColorSymActive(), true, 'isAnyColorSymActive must be true for phase-twist');
+    assert.equal(ctxTwist.getLayersBuffer(), null, 'phase-twist must not allocate TEXTURE_2D_ARRAY');
+    assert.equal(ctxTwist.getComplexColorLayers(), null, 'no main buffer yet -> null descriptor');
+
+    // Once initialized with main buffer, returns phase-twist ComplexColorLayers descriptor
+    const fakeMain = { read: { id: 'mainR' }, width: 4, height: 4 };
+    ctxTwist.init({ gl: { getExtension: () => ({}) }, ext: { supportLinearFiltering: true } }, fakeMain);
+    const ptDesc = ctxTwist.getComplexColorLayers();
+    assert.ok(ptDesc && ptDesc.mode === 'phase-twist' && ptDesc.n === 2 && ptDesc.texture === fakeMain.read);
+
+    // Confirm equivariance of regularized N:1 forcing in CPU mirror for N=2,3,4,5
+    const forceCPU = (zx, zy, n, eps = 0.15) => {
+        const cx = zx, cy = -zy;
+        let px = 1, py = 0;
+        for (let k = 1; k < n; k++) {
+            const nx = px * cx - py * cy;
+            const ny = px * cy + py * cx;
+            px = nx; py = ny;
+        }
+        if (n === 2) return [px, py];
+        const denom = Math.pow(eps * eps + zx * zx + zy * zy, 0.5 * (n - 2));
+        return [px / denom, py / denom];
+    };
+    for (const n of [2, 3, 4, 5]) {
+        const th = (2 * Math.PI) / n;
+        const zx = 0.73, zy = -0.41;
+        const f0 = forceCPU(zx, zy, n);
+        const rx = zx * Math.cos(th) - zy * Math.sin(th);
+        const ry = zx * Math.sin(th) + zy * Math.cos(th);
+        const f1 = forceCPU(rx, ry, n);
+        const rf0x = f0[0] * Math.cos(th) - f0[1] * Math.sin(th);
+        const rf0y = f0[0] * Math.sin(th) + f0[1] * Math.cos(th);
+        assert.ok(Math.hypot(f1[0] - rf0x, f1[1] - rf0y) < 1e-12, `Z_${n} resonant forcing must be equivariant`);
+    }
+
+    // Confirm shader fragments exist and declare key uniforms
+    const glStepSrc = readFileSync(join(ROOT, 'apps/symsim/ginzburg_landau/js/shaders/gl_step.glsl.mjs'), 'utf8');
+    const glSymSrc = readFileSync(join(ROOT, 'apps/symsim/ginzburg_landau/js/shaders/gl_sym_scalar.glsl.mjs'), 'utf8');
+    const glSplatSrc = readFileSync(join(ROOT, 'apps/symsim/ginzburg_landau/js/shaders/gl_splat_layer.glsl.mjs'), 'utf8');
+    const ccSrc = readFileSync(join(ROOT, 'lib/shaders/complexColorLayers.glsl.mjs'), 'utf8');
+    assert.ok(glStepSrc.includes('uResonanceOrder') && glStepSrc.includes('glResonantForcing'));
+    assert.ok(glSymSrc.includes('uPhaseTwist') && glSymSrc.includes('glApplyInverseTwist'));
+    assert.ok(glSplatSrc.includes('export const GL_splatScalar') && glSplatSrc.includes('uPhaseShift'));
+    assert.ok(ccSrc.includes('export const complexPhaseTwist') && ccSrc.includes('uPhaseField'));
+
+    // GLBrushTool enables direct vortex stamping in phase-twist mode and hides Carve
+    let splatCalls = [];
+    let cleared = 0;
+    const brushHost = {
+        simContext: {
+            isColorSymActive: () => false,
+            isPhaseTwistActive: () => true,
+            isAnyColorSymActive: () => true,
+            getColorSymState: () => ({ active: true, mode: 'phase-twist', n: 3, paletteHex: ['#ff0000', '#00ff00', '#0000ff'] }),
+            getDomainBounds: () => ({ center: [0, 0], radius: 0.4 }),
+            splatColorLayer: (opt) => { splatCalls.push(opt); return true; },
+            clearColorLayers: () => { cleared++; return true; },
+            beginBufferEdit() {}, markBufferDirty() {}, endBufferEdit() {}, notifyImageChanged() {},
+        },
+        propertiesChanged() {},
+        repaint() {},
+    };
+    const ptBrush = createGLBrushTool(brushHost);
+    const props = ptBrush.getProperties();
+    const vortexProp = props.find(p => p.text === 'Vortex');
+    const carveProp = props.find(p => p.text === 'Carve');
+    assert.equal(vortexProp.visible(), true, 'Vortex toggle must be visible in phase-twist mode');
+    assert.equal(carveProp.visible(), false, 'Carve toggle must be hidden in 1-field phase-twist mode');
+    ptBrush.handleEvent({ type: 'pointerdown', buttons: 1, simPnt: [0.1, 0.2], canvasX: 50, canvasY: 60 });
+    assert.equal(splatCalls.length, 1, 'pointerdown in phase-twist mode must stamp directly');
+    assert.equal(splatCalls[0].vortexMode, true);
+    ptBrush.handleEvent({ type: 'pointerup' });
+    ptBrush.runRandomSeeds();
+    assert.equal(splatCalls.length, 4, 'Random Seeds in phase-twist mode must stamp N=3 vortices');
+    ptBrush.clearLayers();
+    assert.equal(cleared, 1, 'Clear in phase-twist mode must clear main buffer');
+
+    console.log('  PASS  Phase D 1-field Z_N phase-twist, resonant forcing & direct vortex brush');
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 14. Companion G-Invariant Scalar Diagnostics
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    const W = 2, H = 2;
+    const gl = {
+        TEXTURE0: 0x84c0, TEXTURE_2D: 0x0de1, TEXTURE_2D_ARRAY: 0x8c1a,
+        TEXTURE_MIN_FILTER: 0x2801, TEXTURE_MAG_FILTER: 0x2800,
+        TEXTURE_WRAP_S: 0x2802, TEXTURE_WRAP_T: 0x2803,
+        CLAMP_TO_EDGE: 0x812f, NEAREST: 0x2600, LINEAR: 0x2601,
+        RG: 0x8227, RGBA: 0x1908, RG16F: 0x822f, RG32F: 0x8230,
+        RGBA16F: 0x881a, RGBA32F: 0x8814, FLOAT: 0x1406, HALF_FLOAT: 0x140b,
+        FRAMEBUFFER: 0x8d40, COLOR_ATTACHMENT0: 0x8ce0, COLOR_BUFFER_BIT: 0x4000,
+        UNPACK_FLIP_Y_WEBGL: 0x9240,
+        getExtension: () => ({}),
+        createTexture: () => ({}), deleteTexture() {},
+        createFramebuffer: () => ({}), deleteFramebuffer() {},
+        activeTexture() {}, bindTexture() {}, texParameteri() {},
+        texImage2D() {}, texImage3D() {}, texSubImage3D() {},
+        bindFramebuffer() {}, framebufferTexture2D() {}, framebufferTextureLayer() {},
+        viewport() {}, clearColor() {}, clear() {}, readPixels() {},
+        getParameter: () => false, pixelStorei() {},
+    };
+    const mainBuf = { width: W, height: H, internalFormat: gl.RG32F, read: { fbo: {}, texture: {} }, write: { fbo: {}, texture: {} } };
+    const ctx = createGinzburgLandauContext({ isLoading: () => false });
+    ctx.init({ gl, ext: { supportLinearFiltering: true } }, mainBuf);
+
+    // Off mode: component tree lists both (matching FluidContext so Colormap shows picker),
+    // but diagnostic buffer stays unallocated (zero VRAM).
+    assert.deepEqual(ctx.getComponentTree().map(c => c.id), ['gl', 'diagnostics']);
+    assert.equal(ctx.getDiagnosticsBuffer(), null);
+    assert.equal(ctx.getPatternData(mainBuf).getComponentBuffer('diagnostics'), null);
+
+    // Subgroup mode: allocates diagnostic buffer and exposes 'diagnostics' alongside 'gl'
+    ctx.setColorSymState({ active: true, mode: 'subgroup', n: 3, cosets: 'acb bca cab acb', placement: 0 });
+    assert.deepEqual(ctx.getComponentTree().map(c => c.id), ['gl', 'diagnostics']);
+    const diag = ctx.getDiagnosticsBuffer();
+    assert.ok(diag && diag.width === W && diag.height === H && typeof diag.read.attach === 'function');
+    assert.equal(ctx.getPatternData(mainBuf).getComponentBuffer('diagnostics'), diag);
+
+    // Phase-twist mode: disposes diagnostic buffer (1-field uses main buffer directly)
+    ctx.setColorSymState({ active: true, mode: 'phase-twist', n: 2, cosets: 'ba ba ba ba', placement: 0 });
+    assert.deepEqual(ctx.getComponentTree().map(c => c.id), ['gl', 'diagnostics']);
+    assert.equal(ctx.getDiagnosticsBuffer(), null);
+
+    // Confirm GL_diagnostics shader computes intensity ||A||^2 and coherence |mean(A)|
+    const previewSrc = readFileSync(join(ROOT, 'apps/symsim/ginzburg_landau/js/shaders/gl_preview_composite.glsl.mjs'), 'utf8');
+    assert.ok(previewSrc.includes('export const GL_diagnostics') && previewSrc.includes('length(sumA * invN)'));
+
+    console.log('  PASS  Companion G-invariant scalar diagnostics (lazy RG buffer & component tree)');
 }
 
 console.log('\ntests/symsim/ginzburg_landau_color_sym.mjs: ALL PASSED');

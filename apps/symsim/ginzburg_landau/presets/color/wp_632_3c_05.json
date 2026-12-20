@@ -1,11 +1,11 @@
 {
-    "name": "wp_632_3color_03",
+    "name": "wp_632_3c_05",
     "appInfo": {
         "appName": "SymRenderer.Group_WP.PipelineManager.InversiveNavigator_v1",
         "fileFormatRelease": 1
     },
     "binary_data": {
-        "file": "wp_632_3color_03.json.bin",
+        "file": "wp_632_3c_05.json.bin",
         "chunks": {
             "PipelineManager.simData": {
                 "type": "Float32",
@@ -35,7 +35,7 @@
             "backgroundColor": "#FAF6EEFF"
         },
         "recording": {
-            "animTime": 294.6159999999635,
+            "animTime": 12.366999999999958,
             "animSpeed": 1,
             "startFrame": 0,
             "endFrame": 100,
@@ -75,13 +75,13 @@
                                     "params": {
                                         "id": "GL simulation",
                                         "enabled": true,
-                                        "preset": "Preset 11 (Critical)",
-                                        "alpha": 1.649692205690066,
-                                        "beta": 0.1476343398674453,
+                                        "preset": "Preset 5 (Critical)",
+                                        "alpha": 0.55,
+                                        "beta": 0.95,
                                         "alphaGradient": 0,
                                         "betaGradient": 0,
-                                        "stepsCount": 10,
-                                        "timestep": 0.02,
+                                        "stepsCount": 1,
+                                        "timestep": 0.05,
                                         "Da": 2,
                                         "Db": 2,
                                         "useHMetric": false,
@@ -94,7 +94,10 @@
                                         "crossDispersion": 0.75,
                                         "meanCoupling": 0,
                                         "meanDispersion": 0,
-                                        "cyclicAsym": 0.55
+                                        "cyclicAsym": 0.55,
+                                        "resonanceAmp": 0,
+                                        "resonanceEps": 0.15,
+                                        "detuning": 0
                                     }
                                 },
                                 {
@@ -102,11 +105,11 @@
                                     "params": {
                                         "id": "GL symmetrization",
                                         "enabled": true,
-                                        "symIterations": 1,
+                                        "symIterations": 12,
                                         "symMix": 1,
                                         "colorMode": "subgroup",
-                                        "maxIndex": 3,
-                                        "cosets": "bca bca cab cab",
+                                        "maxIndex": 12,
+                                        "cosets": "abc bca cab",
                                         "waveMode": "phase-shaded",
                                         "inks": "print",
                                         "waveFreq": 1,
@@ -266,7 +269,7 @@
                 "className": "Group_WP",
                 "params": {
                     "type": "632",
-                    "domainShape": "6-2-3-2 kite",
+                    "domainShape": "6-3-6 triangle",
                     "a": 0.55,
                     "b": 0.55,
                     "c": 0,

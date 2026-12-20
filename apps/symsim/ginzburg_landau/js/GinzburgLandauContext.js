@@ -73,6 +73,141 @@ export function isCyclicShiftGroup(perms, n) {
 }
 
 /**
+ * Pure check for Phase D (1-field Z_N phase-twisted CGLE, N >= 2):
+ * returns a cyclic character descriptor iff `perms` generates a regular
+ * cyclic group Z_N (includes every index-2 subgroup and cyclic index-3/4/6/...
+ * quotients; rejects non-abelian actions like S_3 and non-cyclic abelian
+ * quotients like Z_2 x Z_2).
+ *
+ * `canonicalize(list)` conjugates permutations into the canonical shift basis
+ * p'[m] = (m + s_p) mod N so perm[0] is the exact Z_N character value.
+ */
+export function resolveCyclicCharacter(perms, n) {
+    if (!Array.isArray(perms) || perms.length === 0 || !(n >= 2) || n > MAX_COLORS_COUNT) {
+        return null;
+    }
+    for (let i = 0; i < perms.length; i++) {
+        const p = perms[i];
+        if (!Array.isArray(p) || p.length !== n) return null;
+        const seen = new Uint8Array(n);
+        for (let k = 0; k < n; k++) {
+            const v = p[k] | 0;
+            if (v < 0 || v >= n || seen[v]) return null;
+            seen[v] = 1;
+        }
+    }
+
+    // Fast path: already literal cyclic shifts k -> (k + p[0]) mod n.
+    let allLiteral = true;
+    for (let i = 0; i < perms.length; i++) {
+        const p = perms[i];
+        const shift = p[0] | 0;
+        for (let k = 0; k < n; k++) {
+            if (p[k] !== ((k + shift) % n)) { allLiteral = false; break; }
+        }
+        if (!allLiteral) break;
+    }
+    if (allLiteral) {
+        const id = Array.from({ length: n }, (_, k) => k);
+        // Confirm generated subgroup is transitive of order n (i.e. not trivial).
+        const hasNonTrivial = perms.some(p => p[0] !== 0);
+        if (!hasNonTrivial) return null;
+        const shifts = perms.map(p => p[0] | 0);
+        let g = shifts[0];
+        const gcd = (a, b) => (b === 0 ? a : gcd(b, a % b));
+        for (let i = 1; i < shifts.length; i++) g = gcd(g, shifts[i]);
+        if (gcd(g, n) !== 1) return null;
+        return {
+            order:          n,
+            isLiteralShift: true,
+            relabel:        id,
+            invRelabel:     id,
+            shifts,
+            canonicalize:   (list) => list.map(p => p.slice()),
+        };
+    }
+
+    // General path: verify pairwise commutativity, closure size == n, and an element of order n.
+    const compose = (a, b) => {
+        const out = new Array(n);
+        for (let k = 0; k < n; k++) out[k] = a[b[k]];
+        return out;
+    };
+    const keyOf = (p) => p.join(',');
+
+    for (let i = 0; i < perms.length; i++) {
+        for (let j = i + 1; j < perms.length; j++) {
+            const ab = compose(perms[i], perms[j]);
+            const ba = compose(perms[j], perms[i]);
+            for (let k = 0; k < n; k++) {
+                if (ab[k] !== ba[k]) return null;
+            }
+        }
+    }
+
+    const identity = Array.from({ length: n }, (_, k) => k);
+    const seen = new Map([[keyOf(identity), identity]]);
+    const queue = [identity];
+    while (queue.length > 0 && seen.size <= n) {
+        const cur = queue.shift();
+        for (let i = 0; i < perms.length; i++) {
+            const nxt = compose(perms[i], cur);
+            const k = keyOf(nxt);
+            if (!seen.has(k)) {
+                seen.set(k, nxt);
+                queue.push(nxt);
+                if (seen.size > n) return null;
+            }
+        }
+    }
+    if (seen.size !== n) return null;
+
+    // Must contain a single n-cycle generator (excludes Z_2 x Z_2, etc.).
+    let generator = null;
+    for (const p of seen.values()) {
+        let cur = 0;
+        let steps = 0;
+        do {
+            cur = p[cur];
+            steps++;
+        } while (cur !== 0 && steps <= n);
+        if (steps === n) { generator = p; break; }
+    }
+    if (!generator) return null;
+
+    const relabel = new Array(n);
+    const invRelabel = new Array(n);
+    let cur = 0;
+    for (let m = 0; m < n; m++) {
+        relabel[m] = cur;
+        invRelabel[cur] = m;
+        cur = generator[cur];
+    }
+    const canonicalize = (list) => list.map(p => {
+        const out = new Array(n);
+        for (let m = 0; m < n; m++) out[m] = invRelabel[p[relabel[m]]];
+        return out;
+    });
+    const canonPerms = canonicalize(perms);
+    // Double check every generator is now a literal cyclic shift.
+    for (let i = 0; i < canonPerms.length; i++) {
+        const p = canonPerms[i];
+        const s = p[0];
+        for (let k = 0; k < n; k++) {
+            if (p[k] !== ((k + s) % n)) return null;
+        }
+    }
+    return {
+        order:          n,
+        isLiteralShift: false,
+        relabel,
+        invRelabel,
+        shifts:         canonPerms.map(p => p[0] | 0),
+        canonicalize,
+    };
+}
+
+/**
  * Estimate the centroid and bounding radius of the group's fundamental domain
  * inside simulation coordinates [-1, 1]^2 (works for Wallpaper, Poincaré disk,
  * Poincaré UHP half-plane, and spherical orbifolds).
@@ -151,6 +286,12 @@ export function createGinzburgLandauContext(api = {}) {
     // Coupled Multi-Component S_N color-symmetry state & GPU resources
     let mColorSym     = null;  // descriptor pushed by GLSymmetrizationWorker
     let mLayers       = null;  // lazy ping-pong RGBA32F/RGBA16F TEXTURE_2D_ARRAY (depth ceil(N/2))
+    let mDiagBuffer   = null;  // lazy single-sided RG32F/RG16F FBO: .x = ||A||^2, .y = |mean(A)|
+    const mDiagView   = {
+        get read()   { return mDiagBuffer; },
+        get width()  { return mDiagBuffer ? mDiagBuffer.width : 0; },
+        get height() { return mDiagBuffer ? mDiagBuffer.height : 0; },
+    };
     let mActiveClass  = 0;
     let mOnClassChange = null;
     let mDomainBounds = { center: [0, 0], radius: 0.45 };
@@ -279,6 +420,57 @@ export function createGinzburgLandauContext(api = {}) {
             for (const t of (mLayers.writeFBOs || [])) if (t && t.fbo) gl.deleteFramebuffer(t.fbo);
         } catch (_) { /* ignore */ }
         mLayers = null;
+    }
+
+    function disposeDiagnostics(gl) {
+        if (!gl || !mDiagBuffer) return;
+        try {
+            if (mDiagBuffer.texture) gl.deleteTexture(mDiagBuffer.texture);
+            if (mDiagBuffer.fbo)     gl.deleteFramebuffer(mDiagBuffer.fbo);
+        } catch (_) { /* ignore */ }
+        mDiagBuffer = null;
+    }
+
+    function ensureDiagBuffer(width, height) {
+        if (!mGLCtx || !mGLCtx.gl) return null;
+        const gl = mGLCtx.gl;
+        if (typeof gl.createFramebuffer !== 'function' || typeof gl.framebufferTexture2D !== 'function') return null;
+        if (mDiagBuffer && mDiagBuffer.width === width && mDiagBuffer.height === height) {
+            return mDiagBuffer;
+        }
+        disposeDiagnostics(gl);
+        const fmt = resolveFloatFormats(mGLCtx);
+        const rgIntFmt = mUseHalf ? gl.RG16F : gl.RG32F;
+        gl.activeTexture(gl.TEXTURE0);
+        const texture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, fmt.filter);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, fmt.filter);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage2D(gl.TEXTURE_2D, 0, rgIntFmt, width, height, 0, gl.RG, fmt.rgbaType, null);
+        const fbo = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+        gl.viewport(0, 0, width, height);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        mDiagBuffer = {
+            texture,
+            fbo,
+            width,
+            height,
+            texelSizeX: 1 / width,
+            texelSizeY: 1 / height,
+            attach(id) {
+                gl.activeTexture(gl.TEXTURE0 + id);
+                gl.bindTexture(gl.TEXTURE_2D, texture);
+                return id;
+            },
+        };
+        return mDiagBuffer;
     }
 
     function disposeFoldLut(gl) {
@@ -640,8 +832,9 @@ export function createGinzburgLandauContext(api = {}) {
         mMainBuffer = mainBuffer;
         initFragments(gsFragments);
         resolveFloatFormats(glCtx);
-        if (mColorSym && mColorSym.active && mMainBuffer) {
+        if (isColorSymActive() && mMainBuffer) {
             allocateLayers(mMainBuffer.width, mMainBuffer.height, mColorSym.n);
+            ensureDiagBuffer(mMainBuffer.width, mMainBuffer.height);
         }
         if (mPendingAuxLayers && (!isColorSymActive() || mColorSym.n === mPendingAuxLayers.layerCount)) {
             const p = mPendingAuxLayers;
@@ -653,8 +846,9 @@ export function createGinzburgLandauContext(api = {}) {
     function onResize(mainBuffer) {
         mMainBuffer = mainBuffer;
         invalidateFoldLut();
-        if (mGLCtx && mColorSym && mColorSym.active && mMainBuffer) {
+        if (mGLCtx && isColorSymActive() && mMainBuffer) {
             allocateLayers(mMainBuffer.width, mMainBuffer.height, mColorSym.n);
+            ensureDiagBuffer(mMainBuffer.width, mMainBuffer.height);
         }
     }
 
@@ -673,7 +867,15 @@ export function createGinzburgLandauContext(api = {}) {
     // ── Color-symmetry state & layer management ──────────────────────────────
 
     function isColorSymActive() {
-        return !!(mColorSym && mColorSym.active && mColorSym.n >= 2);
+        return !!(mColorSym && mColorSym.active && mColorSym.mode !== 'phase-twist' && mColorSym.n >= 2);
+    }
+
+    function isPhaseTwistActive() {
+        return !!(mColorSym && mColorSym.active && mColorSym.mode === 'phase-twist' && mColorSym.n >= 2);
+    }
+
+    function isAnyColorSymActive() {
+        return isColorSymActive() || isPhaseTwistActive();
     }
 
     function getColorSymState() {
@@ -694,21 +896,30 @@ export function createGinzburgLandauContext(api = {}) {
 
     function setColorSymState(nextState) {
         const prev = mColorSym;
-        const prevActive = !!(prev && prev.active && prev.n >= 2);
-        const nextActive = !!(nextState && nextState.active && nextState.n >= 2);
-        const activeChanged = prevActive !== nextActive;
-        const layerCountChanged = (prevActive ? prev.n : 1) !== (nextActive ? nextState.n : 1);
+        const prevAny = !!(prev && prev.active && prev.n >= 2);
+        const nextAny = !!(nextState && nextState.active && nextState.n >= 2);
+        const prevMulti = prevAny && prev.mode !== 'phase-twist';
+        const nextMulti = nextAny && nextState.mode !== 'phase-twist';
+        const prevMode = prevAny ? (prev.mode || 'subgroup') : 'off';
+        const nextMode = nextAny ? (nextState.mode || 'subgroup') : 'off';
+        const activeChanged = prevAny !== nextAny;
+        const modeChanged = prevMode !== nextMode;
+        const multiActiveChanged = prevMulti !== nextMulti;
+        const layerCountChanged = (prevMulti ? prev.n : 1) !== (nextMulti ? nextState.n : 1);
         const prevCosetKey = prev?.placedCosets || prev?.cosets || '';
         const nextCosetKey = nextState?.placedCosets || nextState?.cosets || '';
         const cosetsChanged = prevCosetKey !== nextCosetKey;
 
-        mColorSym = nextActive ? { ...nextState } : null;
+        mColorSym = nextAny ? { ...nextState } : null;
 
-        if (!nextActive) {
-            if (prevActive && !isLoading() && !mPendingAuxLayers && mGLCtx && mGLCtx.gl && mLayers && mMainBuffer) {
+        if (!nextMulti) {
+            if (prevMulti && !isLoading() && !mPendingAuxLayers && mGLCtx && mGLCtx.gl && mLayers && mMainBuffer) {
                 writeDominantLayerToMainBuffer(mGLCtx.gl, mLayers, mMainBuffer);
             }
-            if (mGLCtx && mGLCtx.gl) disposeLayers(mGLCtx.gl);
+            if (mGLCtx && mGLCtx.gl) {
+                disposeLayers(mGLCtx.gl);
+                disposeDiagnostics(mGLCtx.gl);
+            }
             mActiveClass = 0;
         } else {
             if (mActiveClass >= nextState.n) {
@@ -723,17 +934,18 @@ export function createGinzburgLandauContext(api = {}) {
                 } else {
                     allocateLayers(mMainBuffer.width, mMainBuffer.height, nextState.n);
                 }
+                ensureDiagBuffer(mMainBuffer.width, mMainBuffer.height);
             }
         }
 
-        if (activeChanged || layerCountChanged || cosetsChanged) {
+        if (activeChanged || modeChanged || layerCountChanged || cosetsChanged) {
             invalidateFoldLut();
         }
 
-        return { activeChanged, layerCountChanged, cosetsChanged };
+        return { activeChanged, modeChanged, multiActiveChanged, layerCountChanged, cosetsChanged };
     }
 
-    // ── Preview composite (syncs primary RG32F for Colormap / Bumpmap / Slice) ─
+    // ── Preview composite (syncs primary RG32F + companion G-invariant diagnostics) ─
 
     function syncPreviewBuffer() {
         if (!mGLCtx || !mGLCtx.gl || !mMainBuffer || !mLayers || !isColorSymActive()) return;
@@ -753,11 +965,103 @@ export function createGinzburgLandauContext(api = {}) {
         });
         prog.blit(mMainBuffer.write);
         mMainBuffer.swap();
+
+        const diag = ensureDiagBuffer(mMainBuffer.width, mMainBuffer.height);
+        const diagProg = diag ? GL_programs.getProgram(gl, 'glDiagnostics') : null;
+        if (diag && diagProg) {
+            gl.disable(gl.BLEND);
+            gl.viewport(0, 0, diag.width, diag.height);
+            diagProg.bind();
+            diagProg.setUniforms(UV_QUAD_UNI);
+            diagProg.setUniforms({
+                uGLLayers:   mLayers.readTex,
+                uLayerCount: mLayers.layerCount,
+                uSliceCount: mLayers.sliceCount,
+            });
+            diagProg.blit(diag);
+        }
     }
 
     // ── Interactive color-class brush / vortex splat ─────────────────────────
 
+    function splatPhaseTwist(opt = {}) {
+        if (!mGLCtx || !mGLCtx.gl || !mMainBuffer || !isPhaseTwistActive()) return false;
+        const gl = mGLCtx.gl;
+        const prog = GL_programs.getProgram(gl, 'glSplatScalar');
+        if (!prog) return false;
+
+        const cs = mColorSym;
+        const n = cs.n;
+        const rawPt = Array.isArray(opt.point) ? opt.point : [0, 0];
+        const radius = Math.max(0.01, Number(opt.radius) || 0.12);
+        const strength = Math.max(0, Math.min(1, Number(opt.strength) ?? 0.85));
+        const vortexMode = !!opt.vortexMode;
+        const vortexTwist = Number.isFinite(opt.vortexTwist) ? opt.vortexTwist : 1.0;
+        const vortexWave = Number.isFinite(opt.vortexWave) ? opt.vortexWave : 5.0;
+        const brushValue = Array.isArray(opt.value) ? opt.value : [1.0, 0.0];
+        const screenColor = ((opt.layerIndex ?? mActiveClass) % n + n) % n;
+        const phaseOffsetRad = (Number.isFinite(cs.phaseOffset) ? cs.phaseOffset : 0) * (Math.PI / 180);
+        // Center the stamped phase on color class `screenColor` after phaseOffset is applied by complexPhaseTwist.
+        const targetPhase = (2 * Math.PI * screenColor) / n - phaseOffsetRad;
+
+        const stamps = [];
+        if (mGroup && Array.isArray(cs.sidePerms) && cs.sidePerms.length > 0) {
+            const folded = foldPointWithFrameAndPerm(mGroup, rawPt, cs.sidePerms, false);
+            if (!folded.inDomain) return false;
+            // invPerm[0] = (N - perm[0]) % N, so +2*pi*invPerm[0]/N == -2*pi*perm[0]/N (cancels screen twist).
+            const invShift = (folded.invPerm && folded.invPerm.length === n) ? folded.invPerm[0] : 0;
+            const homePhase = targetPhase + (2 * Math.PI * invShift) / n;
+            stamps.push({
+                pt:    folded.pnt,
+                phase: homePhase,
+                twist: folded.det < 0 ? -vortexTwist : vortexTwist,
+            });
+
+            // Also stamp immediate crown neighbor images near walls with exact Z_N shift
+            const revTrs = (typeof mGroup.getReverseITransforms === 'function')
+                ? mGroup.getReverseITransforms() : [];
+            for (let g = 0; g < revTrs.length && g < cs.sidePerms.length; g++) {
+                const nb = transformWithFrame(revTrs[g], folded.pnt);
+                if (Math.abs(nb.pnt[0]) <= 1.25 && Math.abs(nb.pnt[1]) <= 1.25) {
+                    const nbShift = cs.sidePerms[g][0] | 0;
+                    stamps.push({
+                        pt:    nb.pnt,
+                        phase: homePhase + (2 * Math.PI * nbShift) / n,
+                        twist: (folded.det * nb.det) < 0 ? -vortexTwist : vortexTwist,
+                    });
+                }
+            }
+        } else {
+            stamps.push({ pt: rawPt, phase: targetPhase, twist: vortexTwist });
+        }
+
+        gl.disable(gl.BLEND);
+        gl.viewport(0, 0, mMainBuffer.width, mMainBuffer.height);
+        prog.bind();
+        prog.setUniforms(UV_QUAD_UNI);
+        for (const st of stamps) {
+            prog.setUniforms({
+                uSource:      mMainBuffer.read,
+                uPoint:       st.pt,
+                uRadius:      radius,
+                uStrength:    strength,
+                uBrushValue:  brushValue,
+                uVortexMode:  vortexMode,
+                uVortexTwist: st.twist,
+                uVortexWave:  vortexWave,
+                uPhaseShift:  st.phase,
+            });
+            prog.blit(mMainBuffer.write);
+            mMainBuffer.swap();
+        }
+
+        // Re-apply Z_N halo twist immediately so walls/nodal lines stay exact during strokes.
+        applySymmetry('scalar', { silent: true });
+        return true;
+    }
+
     function splatColorLayer(opt = {}) {
+        if (isPhaseTwistActive()) return splatPhaseTwist(opt);
         if (!mGLCtx || !mGLCtx.gl || !mLayers || !isColorSymActive()) return false;
         const gl = mGLCtx.gl;
         const prog = GL_programs.getProgram(gl, 'glSplatLayer');
@@ -971,9 +1275,30 @@ export function createGinzburgLandauContext(api = {}) {
     // ── PatternData & ComplexColorLayers descriptor ──────────────────────────
 
     function getComplexColorLayers() {
+        if (isPhaseTwistActive() && mMainBuffer) {
+            const cs = mColorSym;
+            return {
+                mode:           'phase-twist',
+                texture:        mMainBuffer.read,
+                n:              cs.n,
+                generatorPerms: cs.generatorPerms,
+                sidePerms:      cs.sidePerms,
+                placement:      0,
+                inks:           cs.inks,
+                waveMode:       cs.waveMode,
+                phaseOffset:    cs.phaseOffset,
+                waveFreq:       cs.waveFreq,
+                waveGain:       cs.waveGain,
+                colors:         cs.colors,
+                alphas:         cs.alphas,
+                mask:           cs.mask,
+                paper:          cs.paper,
+            };
+        }
         if (!isColorSymActive() || !mLayers) return null;
         const cs = mColorSym;
         return {
+            mode:           'subgroup',
             texture:        mLayers.readTex,
             n:              cs.n,
             generatorPerms: cs.generatorPerms,
@@ -993,16 +1318,21 @@ export function createGinzburgLandauContext(api = {}) {
 
     function getPatternData(mainBuffer) {
         const primary = mainBuffer || mMainBuffer;
+        const components = [{ name: 'gl', buffer: primary }];
+        if (isColorSymActive() && mDiagBuffer) {
+            components.push({ name: 'diagnostics', buffer: mDiagView });
+        }
         return makeMultiComponentPatternData({
-            components: [
-                { name: 'gl', buffer: primary },
-            ],
+            components,
             getComplexColorLayers,
         });
     }
 
     function getComponentTree() {
-        return [{ id: 'gl', name: 'Ginzburg-Landau' }];
+        return [
+            { id: 'gl', kind: 'buffer', children: [] },
+            { id: 'diagnostics', kind: 'buffer', children: [] },
+        ];
     }
 
     function applySymmetry(which = 'all', opt = {}) {
@@ -1027,7 +1357,18 @@ export function createGinzburgLandauContext(api = {}) {
 
     function clearColorLayers() {
         mPendingAuxLayers = null;
-        if (!mGLCtx || !mGLCtx.gl || !mLayers || !isColorSymActive()) return false;
+        if (!mGLCtx || !mGLCtx.gl) return false;
+        if (isPhaseTwistActive() && mMainBuffer) {
+            const gl = mGLCtx.gl;
+            gl.clearColor(0, 0, 0, 0);
+            gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, mMainBuffer.read.fbo);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, mMainBuffer.write.fbo);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+            return true;
+        }
+        if (!mLayers || !isColorSymActive()) return false;
         const gl = mGLCtx.gl;
         gl.clearColor(0, 0, 0, 0);
         for (let s = 0; s < mLayers.sliceCount; s++) {
@@ -1045,6 +1386,7 @@ export function createGinzburgLandauContext(api = {}) {
         const g = gl || mGLCtx?.gl;
         if (!g) return;
         disposeLayers(g);
+        disposeDiagnostics(g);
         disposeFoldLut(g);
         disposeKleinianTex(g);
         mPendingAuxLayers = null;
@@ -1071,10 +1413,13 @@ export function createGinzburgLandauContext(api = {}) {
         getMetricTexture,
         usesManualFilter:        () => mManualFilter,
         isColorSymActive,
+        isPhaseTwistActive,
+        isAnyColorSymActive,
         getColorSymState,
         setColorSymState,
         getLayerCount,
         getLayersBuffer,
+        getDiagnosticsBuffer:    () => (isColorSymActive() && mDiagBuffer ? mDiagView : null),
         ensureFoldLut,
         invalidateFoldLut,
         getDummyUintTex,
