@@ -1,11 +1,11 @@
 {
-    "name": "wp_632_3color_01",
+    "name": "wp_632_3c_04",
     "appInfo": {
         "appName": "SymRenderer.Group_WP.PipelineManager.InversiveNavigator_v1",
         "fileFormatRelease": 1
     },
     "binary_data": {
-        "file": "wp_632_3color_01.json.bin",
+        "file": "wp_632_3c_04.json.bin",
         "chunks": {
             "PipelineManager.simData": {
                 "type": "Float32",
@@ -20,10 +20,10 @@
             "GinzburgLandau.glLayers": {
                 "type": "Float32",
                 "byteOffset": 2097152,
-                "byteLength": 4194304,
+                "byteLength": 8388608,
                 "meta": {
                     "width": 512,
-                    "height": 512,
+                    "height": 1024,
                     "components": 4
                 }
             }
@@ -35,7 +35,7 @@
             "backgroundColor": "#FAF6EEFF"
         },
         "recording": {
-            "animTime": 223.46299999996592,
+            "animTime": 321.9009999999696,
             "animSpeed": 1,
             "startFrame": 0,
             "endFrame": 100,
@@ -80,7 +80,7 @@
                                         "beta": 0.1476343398674453,
                                         "alphaGradient": 0,
                                         "betaGradient": 0,
-                                        "stepsCount": 61,
+                                        "stepsCount": 10,
                                         "timestep": 0.02,
                                         "Da": 2,
                                         "Db": 2,
@@ -94,7 +94,10 @@
                                         "crossDispersion": 0.75,
                                         "meanCoupling": 0,
                                         "meanDispersion": 0,
-                                        "cyclicAsym": 0.55
+                                        "cyclicAsym": 0.55,
+                                        "resonanceAmp": 0,
+                                        "resonanceEps": 0.15,
+                                        "detuning": 0
                                     }
                                 },
                                 {
@@ -106,13 +109,13 @@
                                         "symMix": 1,
                                         "colorMode": "subgroup",
                                         "maxIndex": 3,
-                                        "cosets": "ba ab ab ba",
+                                        "cosets": "acb bca cab acb",
                                         "waveMode": "phase-shaded",
                                         "inks": "print",
                                         "waveFreq": 1,
                                         "phaseOffset": 0,
                                         "waveGain": 1.15,
-                                        "placement": 0,
+                                        "placement": 2,
                                         "paperColor": "#faf6ee",
                                         "colorMask": "",
                                         "palette": {
@@ -165,11 +168,11 @@
                     },
                     "auxBuffers": {
                         "glLayers": {
-                            "layerCount": 2,
-                            "sliceCount": 1,
+                            "layerCount": 3,
+                            "sliceCount": 2,
                             "data": {
                                 "width": 512,
-                                "height": 512,
+                                "height": 1024,
                                 "binaryData": "GinzburgLandau.glLayers"
                             }
                         }

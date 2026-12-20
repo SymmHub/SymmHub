@@ -1,7 +1,4 @@
 export const presets=`
-klm_444_2color_disk.json
-klm_s433_3color_kaleidoscope.json
-klm_444_4color_cyclic_print.json
 par-24-08-27-13-26-24-551.json
 par-24-08-27-15-18-16-442.json
 par-24-08-27-16-33-02-562.json

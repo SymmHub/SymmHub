@@ -5,7 +5,7 @@
  * reading either the precomputed Fold LUT (`uUseFoldLut == true`) or direct
  * `iToFundamentalDomainSampler` fallback.
  *
- * Requires prior fragments: isplane, inversiveSampler, GL_common.
+ * Requires prior fragments: isplane, inversiveSampler, permutations24, GL_common.
  */
 export const GL_symScalar =
 /*glsl*/`
@@ -14,10 +14,24 @@ out vec4 outColor;
 
 uniform sampler2D uSource;
 uniform sampler2D uGroupData;
-uniform highp sampler2D uFoldGeom;
+uniform highp sampler2D  uFoldGeom;
+uniform highp usampler2D uFoldPerm;
 uniform bool  uUseFoldLut;
+uniform bool  uPhaseTwist;
+uniform int   uTwistOrder;
 uniform int   uIterations;
 uniform float uSymMix;
+
+vec2 glApplyInverseTwist(vec2 z, uvec4 invPerm, int order) {
+    if (order < 2) return z;
+    // outPerm from gl_fold_lut stores invPerm, so invPerm[0] = (N - perm[0]) % N.
+    // Multiplying by exp(-i * 2*pi*invPerm[0]/N) matches exp(+i * 2*pi*perm[0]/N).
+    uint s = get_perm_val(invPerm, 0u);
+    float ang = -6.283185307179586 * float(s) / float(order);
+    float cs = cos(ang);
+    float sn = sin(ang);
+    return vec2(z.x * cs - z.y * sn, z.x * sn + z.y * cs);
+}
 
 void main() {
     ivec2 I = ivec2(gl_FragCoord.xy);
@@ -34,6 +48,10 @@ void main() {
             return;
         }
         vec4 symVal = glSample(uSource, fg.xy);
+        if (uPhaseTwist) {
+            uvec4 invPerm = texelFetch(uFoldPerm, I, 0);
+            symVal.xy = glApplyInverseTwist(symVal.xy, invPerm, uTwistOrder);
+        }
         outColor = mix(origVal, symVal, uSymMix);
         return;
     }

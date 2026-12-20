@@ -34,6 +34,14 @@ import {
 
 const MYNAME = 'GinzburgLandauInitializer';
 
+// Matches lib/symhublib/ui/res/btn_restart.svg using currentColor for light/dark themes
+const RESTART_ICON =
+    '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' +
+    '<rect x="4.5" y="4.5" width="2.5" height="15" rx="0.5"/>' +
+    '<polygon points="7.5,12 13.5,6 13.5,18"/>' +
+    '<polygon points="13.5,12 19.5,6 19.5,18"/>' +
+    '</svg>';
+
 const INIT_TYPE_CLEAR     = 'clear';
 const INIT_TYPE_NOISE     = 'noise';
 const INIT_TYPE_SYM_NOISE = 'sym noise';
@@ -63,6 +71,7 @@ function GinzburgLandauInitializer(options = {}) {
     let mParams           = null;
     let mOnChange         = options.onChange || null;
     let mOnIdChange       = null;
+    let mOnInitializeNow  = null;
     const mIdRef          = { id: options.id ?? 'GL initialization' };
 
     const mConfig = {
@@ -269,7 +278,7 @@ function GinzburgLandauInitializer(options = {}) {
         return {
             id:            ParamString({ obj: mIdRef, key: 'id', name: 'id', tooltip: 'Worker identifier name', onChange: () => { if (mOnIdChange) mOnIdChange(); oc(); } }),
             enabled:       ParamBool({   obj: cfg, key: 'enabled', name: 'enabled', tooltip: 'Toggle initialization pass', onChange: oc }),
-            initType:      ParamChoice({ obj: cfg, key: 'initType', choice: initTypeNames, name: 'init type', tooltip: 'Initial state generator (scalar mode)', onChange: oc }),
+            initType:      ParamChoice({ obj: cfg, key: 'initType', choice: initTypeNames, name: 'scalar init', tooltip: 'Initial state generator (scalar mode)', onChange: oc }),
             colorInitType: ParamChoice({ obj: cfg, key: 'colorInitType', choice: COLOR_INIT_TYPES, name: 'color init', tooltip: 'Symmetry-breaking multi-class initializer (color sym mode)', onChange: oc }),
             seed:          ParamInt({    obj: cfg, key: 'seed', min: 0, max: 9999, step: 1, name: 'seed', tooltip: 'Random seed for color patches/vortices', onChange: oc }),
             noiseForce:    ParamFloat({  obj: cfg.noiseParams, key: 'noiseForce',  name: 'force',  tooltip: 'Noise perturbation strength', onChange: oc }),
@@ -292,11 +301,22 @@ function GinzburgLandauInitializer(options = {}) {
 
     function getPanelParams() {
         const p = getParams();
+        const initRow = ParamUiRow({
+            name: 'scalar init',
+            labelWidth: '40%',
+            tooltip: 'Initial state generator (scalar mode)',
+            action: {
+                icon: RESTART_ICON,
+                title: 'Run Initialize Now',
+                onClick: () => { if (typeof mOnInitializeNow === 'function') mOnInitializeNow(); },
+            },
+        });
         const noiseFolder = ParamUiFolder({ name: 'noise params', open: true });
         const clearFolder = ParamUiFolder({ name: 'clear value', open: false });
         const clearRow    = ParamUiRow({ name: 'Re / Im', tooltip: 'Constant complex value for clear init' });
         return {
-            initType:      p.initType,
+            _initRow:      initRow,
+            initType:      initRow.contain(p.initType),
             colorInitType: p.colorInitType,
             seed:          p.seed,
             _noiseFolder:  noiseFolder,
@@ -326,6 +346,8 @@ function GinzburgLandauInitializer(options = {}) {
         setGroup,
         process,
         initialize,
+        hasInlineInitButton: true,
+        setOnInitializeNow:  (fn) => { mOnInitializeNow = fn; },
         get enabled()  { return !!mConfig.enabled; },
     };
 

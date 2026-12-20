@@ -96,9 +96,11 @@ export function createGLBrushTool(host = {}) {
     let mStrokeCount = 0;
 
     function getColorSym() {
-        if (!simCtx || typeof simCtx.isColorSymActive !== 'function' || !simCtx.isColorSymActive()) {
-            return null;
-        }
+        if (!simCtx) return null;
+        const active = (typeof simCtx.isAnyColorSymActive === 'function')
+            ? simCtx.isAnyColorSymActive()
+            : (typeof simCtx.isColorSymActive === 'function' && simCtx.isColorSymActive());
+        if (!active) return null;
         return simCtx.getColorSymState ? simCtx.getColorSymState() : null;
     }
 
@@ -345,8 +347,11 @@ export function createGLBrushTool(host = {}) {
             {
                 kind:    'toggle',
                 text:    'Carve',
-                title:   'Exclusive paint: suppress competing color classes under the brush',
-                visible: () => !!getColorSym(),
+                title:   'Exclusive paint: suppress competing color classes under the brush (multi-layer subgroup mode)',
+                visible: () => {
+                    const cs = getColorSym();
+                    return !!(cs && cs.mode !== 'phase-twist');
+                },
                 get:     () => !!mConfig.exclusive,
                 set:     (v) => { mConfig.exclusive = !!v; host.propertiesChanged?.(); },
             },
@@ -372,7 +377,7 @@ export function createGLBrushTool(host = {}) {
     function getContextMenu() {
         const cs = getColorSym();
         if (!cs) {
-            return [{ label: 'Enable Color Sym (subgroup) to paint color classes', action: () => {} }];
+            return [{ label: 'Enable Color Sym (subgroup or phase-twist) to paint', action: () => {} }];
         }
         const items = [
             {
@@ -617,7 +622,7 @@ export function createGLBrushTool(host = {}) {
         key:    'D',
         icon:   ICON_GL_BRUSH,
         group:  'pattern',
-        help:   'click/drag stamps active color class or spiral vortex symmetrically; [ / ] resizes; 1-9 picks class; V toggles vortex; B random seeds; enable color sym = subgroup first',
+        help:   'click/drag stamps active color class or spiral vortex symmetrically; [ / ] resizes; 1-9 picks class; V toggles vortex; B random seeds; enable color sym = subgroup or phase-twist first',
         cursor: 'crosshair',
         getProperties,
         getContextMenu,

@@ -27,6 +27,24 @@ uniform bool useHMetric;
 uniform bool uUseOrbifoldMetric;
 uniform bool uCflClamp;
 uniform bool uSplitStep;
+uniform int   uResonanceOrder;   // 0 = off, N >= 2 = Z_N regularized N:1 resonant forcing
+uniform float uResonanceAmp;     // gamma
+uniform float uResonanceEps;     // regularization epsilon (> 0)
+uniform float uDetuning;         // linear phase detuning nu
+
+vec2 glResonantForcing(vec2 z, int n, float eps) {
+    if (n < 2) return vec2(0.0);
+    vec2 conjZ = vec2(z.x, -z.y);
+    vec2 p = vec2(1.0, 0.0);
+    for (int k = 1; k < 24; k++) {
+        if (k >= n) break;
+        p = vec2(p.x * conjZ.x - p.y * conjZ.y, p.x * conjZ.y + p.y * conjZ.x);
+    }
+    if (n == 2) return p;
+    float e = max(eps, 1e-4);
+    float denom = pow(e * e + dot(z, z), 0.5 * float(n - 2));
+    return p / max(denom, 1e-6);
+}
 
 void main() {
 
@@ -67,20 +85,29 @@ void main() {
     vec2 lapl = (0.8 * v_p0 + 0.2 * v_pp - 4.0 * v);
 
     vec2 Dab = vec2(Da, Db) * factor;
+    if (uResonanceOrder >= 3) {
+        // Exact Z_N phase equivariance for N >= 3 requires isotropic diffusion Da == Db.
+        float dIso = 0.5 * (Dab.x + Dab.y);
+        Dab = vec2(dIso, dIso);
+    }
     if (uCflClamp) {
         Dab = glClampDiffCfl(Dab, aa, timestep);
     }
 
     vec2 ca = vec2(1.0, aa);
     vec2 cb = vec2(1.0, -bb);
+    vec2 detuneTerm = (uDetuning != 0.0) ? vec2(-uDetuning * v.y, uDetuning * v.x) : vec2(0.0);
+    vec2 resTerm = (uResonanceOrder >= 2 && uResonanceAmp != 0.0)
+        ? (uResonanceAmp * glResonantForcing(v, uResonanceOrder, uResonanceEps))
+        : vec2(0.0);
 
     vec2 nextV;
     if (uSplitStep) {
-        vec2 vDiff = v + timestep * cmul(ca, (lapl * Dab));
+        vec2 vDiff = v + timestep * (cmul(ca, (lapl * Dab)) + detuneTerm + resTerm);
         float amp2 = dot(vDiff, vDiff);
         nextV = glExpLocalStep(vDiff, 1.0 - amp2, bb * amp2, timestep);
     } else {
-        nextV = v + timestep * (v + cmul(ca, (lapl * Dab)) - cmul(cb, v) * dot(v, v));
+        nextV = v + timestep * (v + detuneTerm + cmul(ca, (lapl * Dab)) - cmul(cb, v) * dot(v, v) + resTerm);
     }
 
     // Soft safety cap against extreme slider values
