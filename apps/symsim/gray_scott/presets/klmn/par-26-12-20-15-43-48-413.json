@@ -1,0 +1,608 @@
+{
+    "name": "par-26-12-20-15-43-48-413",
+    "appInfo": {
+        "appName": "SymRenderer.Group_KLMN.PipelineManager.InversiveNavigator_v1",
+        "fileFormatRelease": 1
+    },
+    "binary_data": {
+        "file": "par-26-12-20-15-43-48-413.json.bin",
+        "chunks": {
+            "PipelineManager.simData": {
+                "type": "Float32",
+                "byteOffset": 0,
+                "byteLength": 131072,
+                "meta": {
+                    "width": 128,
+                    "height": 128,
+                    "components": 2
+                }
+            }
+        }
+    },
+    "params": {
+        "files": {},
+        "display": {
+            "backgroundColor": "#FFFFFF00"
+        },
+        "recording": {
+            "animTime": 1244.291000001389,
+            "animSpeed": 1,
+            "startFrame": 0,
+            "endFrame": 100,
+            "currentFrame": 0
+        },
+        "pattern": {
+            "patternParams": {
+                "className": "PipelineManager",
+                "params": {
+                    "enabled": true,
+                    "stepsPerFrame": 1,
+                    "gridSize": "128",
+                    "workers": {
+                        "className": "ObjArray",
+                        "params": {
+                            "id": "workers",
+                            "children": [
+                                {
+                                    "className": "GrayScottInitializer",
+                                    "params": {
+                                        "id": "GS initialization",
+                                        "enabled": true,
+                                        "initType": "clear 10",
+                                        "syncFeedKill": true,
+                                        "feedCoeff": 0.0811404,
+                                        "killCoeff": 0.060884799999999996,
+                                        "noiseParams": {
+                                            "noiseCell": 0.2,
+                                            "noiseFactor": 0.3,
+                                            "lineThickness": 0.005,
+                                            "noiseX": 0,
+                                            "noiseY": 0,
+                                            "noiseCapSizeX": 0.2,
+                                            "noiseCapSizeY": 0.2,
+                                            "noiseCapCenterX": 0.2,
+                                            "noiseCapCenterY": 0,
+                                            "noiseCrownWordCount": 1
+                                        }
+                                    }
+                                },
+                                {
+                                    "className": "GrayScottWorker",
+                                    "params": {
+                                        "id": "GS simulation",
+                                        "enabled": true,
+                                        "preset": "The U-Skate",
+                                        "feedCoeff": 0.0811404,
+                                        "killCoeff": 0.060884799999999996,
+                                        "feedGradient": 0,
+                                        "killGradient": 0,
+                                        "stepsCount": 715,
+                                        "deltaT": 0.404,
+                                        "DiffR": 0.2097,
+                                        "DiffG": 0.105,
+                                        "useHMetric": true,
+                                        "HMetricScale": 0.5812154813309724,
+                                        "metric": "auto",
+                                        "metricScale": 1,
+                                        "useLaplas9": true
+                                    }
+                                },
+                                {
+                                    "className": "SymmetrizationWorker",
+                                    "params": {
+                                        "id": "Symmetrization",
+                                        "enabled": true,
+                                        "symIterations": 10,
+                                        "symMix": 1
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "buffer": {
+                        "width": 128,
+                        "height": 128,
+                        "binaryData": "PipelineManager.simData"
+                    }
+                }
+            },
+            "patternTransform": {
+                "centerX": 0.06874714735355955,
+                "centerY": 0.051989850804405525,
+                "scale": 0.5660878409903964,
+                "angle": 6.940601027623873,
+                "pivotX": -0.13858261513133227,
+                "pivotY": 0.5286462604536567,
+                "bendX": -0.17768377993277307,
+                "bendY": 0.023406478116164028,
+                "geometric": true
+            }
+        },
+        "visualization": {
+            "className": "VisualizationManager",
+            "params": {
+                "layers": {
+                    "className": "ObjArray",
+                    "params": {
+                        "id": "layers",
+                        "children": [
+                            {
+                                "className": "VisualizationColormap",
+                                "params": {
+                                    "id": "colormap",
+                                    "enabled": true,
+                                    "useSymmetry": true,
+                                    "opacity": 1,
+                                    "bufferSource": "",
+                                    "dataSource": "v",
+                                    "colormap": "red blue 2",
+                                    "customColormap": null,
+                                    "minValue": 0.21000000000000002,
+                                    "maxValue": 1,
+                                    "cmBanding": 0.5,
+                                    "cmWrap": "clamp",
+                                    "useMipmap": true,
+                                    "interpolation": "biquadratic"
+                                }
+                            },
+                            {
+                                "className": "VisualizationColormap",
+                                "params": {
+                                    "id": "colormap2",
+                                    "enabled": false,
+                                    "useSymmetry": true,
+                                    "opacity": 1,
+                                    "bufferSource": "",
+                                    "dataSource": "u",
+                                    "colormap": "red blue 2",
+                                    "customColormap": null,
+                                    "minValue": 0,
+                                    "maxValue": 1,
+                                    "cmBanding": 0.5,
+                                    "cmWrap": "clamp",
+                                    "useMipmap": false,
+                                    "interpolation": "biquadratic"
+                                }
+                            },
+                            {
+                                "className": "VisualizationTexmap",
+                                "params": {
+                                    "id": "texmap",
+                                    "enabled": false,
+                                    "useSymmetry": true,
+                                    "opacity": 1,
+                                    "minValue": -1,
+                                    "maxValue": 1,
+                                    "useMipmap": false,
+                                    "texture": {
+                                        "className": "TextureFile",
+                                        "params": {
+                                            "texName": "maroon arrow",
+                                            "image": null,
+                                            "showFrame": false,
+                                            "interpolation": "linear",
+                                            "texSize": 512
+                                        }
+                                    },
+                                    "transform": {
+                                        "scale": 1,
+                                        "angle": 0,
+                                        "texCenterX": 0,
+                                        "texCenterY": 0,
+                                        "uvOriginX": 0,
+                                        "uvOriginY": 0
+                                    }
+                                }
+                            },
+                            {
+                                "className": "VisualizationBumpmap",
+                                "params": {
+                                    "id": "bumpmap",
+                                    "enabled": false,
+                                    "useSymmetry": true,
+                                    "opacity": 1,
+                                    "bufferSource": "",
+                                    "dataSource": "u",
+                                    "bumpHeight": 0.01,
+                                    "minValue": -1,
+                                    "maxValue": 1,
+                                    "bumpSmooth": 0.1,
+                                    "useMipmap": false
+                                }
+                            },
+                            {
+                                "className": "VisualizationOverlay",
+                                "params": {
+                                    "id": "overlay",
+                                    "enabled": true,
+                                    "opacity": 1,
+                                    "overlays": {
+                                        "className": "ObjArray",
+                                        "params": {
+                                            "id": "overlays",
+                                            "children": [
+                                                {
+                                                    "className": "OverlayTiling",
+                                                    "params": {
+                                                        "id": "tiling",
+                                                        "enabled": false,
+                                                        "opacity": 1,
+                                                        "width": 1,
+                                                        "color": "#000000FF",
+                                                        "symmetry": {
+                                                            "type": "renderer",
+                                                            "maxIndex": 8,
+                                                            "cosets": "",
+                                                            "iterations": 0
+                                                        }
+                                                    }
+                                                },
+                                                {
+                                                    "className": "OverlayFundDomain",
+                                                    "params": {
+                                                        "id": "fundDomain",
+                                                        "enabled": true,
+                                                        "opacity": 1,
+                                                        "fill": {
+                                                            "enabled": false,
+                                                            "color": "#FF0000AA"
+                                                        },
+                                                        "outline": {
+                                                            "enabled": true,
+                                                            "width": 1,
+                                                            "color": "#000000AA",
+                                                            "shadowsWidth": 10,
+                                                            "shadowsColor": "#0000FFAA"
+                                                        },
+                                                        "walls": {
+                                                            "enabled": false,
+                                                            "width": 1,
+                                                            "color": "#00000055"
+                                                        },
+                                                        "symmetry": {
+                                                            "type": "renderer",
+                                                            "maxIndex": 8,
+                                                            "cosets": "",
+                                                            "iterations": 0
+                                                        }
+                                                    }
+                                                },
+                                                {
+                                                    "className": "OverlayLimitset",
+                                                    "params": {
+                                                        "id": "limitset",
+                                                        "enabled": true,
+                                                        "opacity": 1,
+                                                        "color": "#000000ff",
+                                                        "width": 1,
+                                                        "symmetry": {
+                                                            "type": "renderer",
+                                                            "maxIndex": 8,
+                                                            "cosets": "",
+                                                            "iterations": 0
+                                                        }
+                                                    }
+                                                },
+                                                {
+                                                    "className": "OverlayGenerators",
+                                                    "params": {
+                                                        "id": "generators",
+                                                        "enabled": false,
+                                                        "opacity": 1,
+                                                        "showSides": true,
+                                                        "width": 2,
+                                                        "color": "#0000AAAA",
+                                                        "shadow": {
+                                                            "enabled": true,
+                                                            "color": "#0000AA55",
+                                                            "width": 10
+                                                        },
+                                                        "elements": {
+                                                            "enabled": true,
+                                                            "width": 2,
+                                                            "cone": {
+                                                                "enabled": true,
+                                                                "size": 12,
+                                                                "color2": "#283CDCCC",
+                                                                "color3": "#F08C14CC",
+                                                                "color4": "#14AA78CC",
+                                                                "color5": "#F0C800CC",
+                                                                "color6": "#E61EC8CC",
+                                                                "color7": "#00B4E6CC",
+                                                                "color8": "#7CC818CC",
+                                                                "color": "#8A54E8CC",
+                                                                "outline": "#000000C0"
+                                                            },
+                                                            "mirror": {
+                                                                "enabled": true,
+                                                                "color": "#AA0000FF"
+                                                            },
+                                                            "glide": {
+                                                                "enabled": true,
+                                                                "color": "#AA00AAFF",
+                                                                "dash": 8
+                                                            },
+                                                            "translation": {
+                                                                "enabled": true,
+                                                                "color": "#008888FF"
+                                                            }
+                                                        },
+                                                        "symmetry": {
+                                                            "type": "renderer",
+                                                            "maxIndex": 8,
+                                                            "cosets": "",
+                                                            "iterations": 0
+                                                        }
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        },
+        "misc": {
+            "dataPlot": {
+                "className": "DataPlot",
+                "params": {
+                    "plotType": 0,
+                    "viewport": {
+                        "xmin": -1.3,
+                        "xmax": 1.3,
+                        "ymin": -0.2,
+                        "ymax": 1.1
+                    },
+                    "viewbox": {
+                        "width": 65,
+                        "height": 20,
+                        "left": 17.5,
+                        "bottom": 0,
+                        "centerX": 0,
+                        "centerY": 0,
+                        "zoom": 1
+                    }
+                }
+            }
+        },
+        "symmetry": {
+            "groupType": "KLMN",
+            "group": {
+                "className": "Group_KLMN",
+                "params": {
+                    "s": false,
+                    "type": "0",
+                    "K": 3,
+                    "L": 2,
+                    "M": 2,
+                    "N": 2,
+                    "twist": 0.3654999999999996,
+                    "aspect": 0.6100000000000001,
+                    "bend": -46.38000000000003,
+                    "uhp": false
+                }
+            },
+            "transform": {
+                "translationX": 0,
+                "translationY": 0,
+                "rotation": -20,
+                "scale": 1
+            },
+            "dirichlet": {
+                "enabled": true,
+                "autoSides": true,
+                "baseX": 0.01,
+                "baseY": 0.02,
+                "showPoints": false,
+                "showPlanes": false,
+                "showSides": true,
+                "showLabels": true,
+                "words": "A a A2Ca A2Ca2 Ba b B (A2Cb)2 (BCa2)2 A2Ca(BCa2)2 baBAC(a(BA2C)3)2(a(BCa2)2baBAC(a(BA2C)3)2)3A2C(bA2C)3a2 A2Ca2(BCa2)3((Ca2b)3A)2CabAB((A2Cb)2A((Ca2b)3A)2CabAB)3 baBAC(a(BA2C)3)2(a(BCa2)2baBAC(a(BA2C)3)2)3(A2Cb)3A a(BCa2)3((Ca2b)3A)2CabAB((A2Cb)2A((Ca2b)3A)2CabAB)3 A2C(bA2C)2a((Ca2b)3A)2CabAB((A2Cb)2A((Ca2b)3A)2CabAB)3 A2Cab2aBAC(a(BA2C)3)2(a(BCa2)2baBAC(a(BA2C)3)2)3ACa2",
+                "searchTime": 10,
+                "depth": 2,
+                "minScale": 0.01,
+                "iterations": 200
+            },
+            "options": {
+                "fastFolding": false,
+                "iterations": 232
+            }
+        },
+        "tools": {
+            "transform": {
+                "className": "InversiveNavigator_v1",
+                "params": {
+                    "mode": "euclidean",
+                    "modesVersion": 2,
+                    "projection": {
+                        "className": "ProjectionTransform",
+                        "params": {
+                            "enabled": true,
+                            "maps": {
+                                "className": "ObjArray",
+                                "params": {
+                                    "id": "maps",
+                                    "children": [
+                                        {
+                                            "className": "FixedPointTransform",
+                                            "params": {
+                                                "id": "fixedPoints",
+                                                "enabled": false,
+                                                "showUI": false,
+                                                "animate": false,
+                                                "word": "aaaaaBCbab",
+                                                "orientation": "1,-1",
+                                                "fp0x": 1.037521715858212,
+                                                "fp0y": 0.14852845424631309,
+                                                "fp1x": 0.3568765050859566,
+                                                "fp1y": 0.9398715776431614,
+                                                "basex": 0,
+                                                "basey": 0,
+                                                "translation": 7.641416366700708,
+                                                "rotation": -0.0872449306132592,
+                                                "fraction": 0,
+                                                "loopTime": 5
+                                            }
+                                        },
+                                        {
+                                            "className": "ConformalBand",
+                                            "params": {
+                                                "id": "band",
+                                                "enabled": false,
+                                                "fraction": 1
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "inversive": {
+                        "enabled": true,
+                        "itrans": [
+                            {
+                                "v": [
+                                    -0.4831177221776328,
+                                    -4.177250453934699,
+                                    0,
+                                    4.264238796328459
+                                ],
+                                "type": 1
+                            },
+                            {
+                                "v": [
+                                    1.8563613116767392,
+                                    -2.51400919947561,
+                                    0,
+                                    3.1534423875774458
+                                ],
+                                "type": 1
+                            },
+                            {
+                                "v": [
+                                    -0.8150192047167896,
+                                    -0.5794339444171457,
+                                    0,
+                                    -0.05626785315664881
+                                ],
+                                "type": 2
+                            },
+                            {
+                                "v": [
+                                    4.679851801230217,
+                                    -0.506662351779223,
+                                    0,
+                                    5.5782579079045576
+                                ],
+                                "type": 1
+                            }
+                        ],
+                        "pole": "infinity",
+                        "poleX": 0,
+                        "poleY": 0,
+                        "anchored": {
+                            "trans": [
+                                {
+                                    "v": [
+                                        0.2791675820751256,
+                                        -0.04027930581497694,
+                                        0,
+                                        1.0126998315483597
+                                    ],
+                                    "type": 1
+                                },
+                                {
+                                    "v": [
+                                        -0.8895555212693749,
+                                        0.456827072949022,
+                                        0,
+                                        -0.14478859513284842
+                                    ],
+                                    "type": 2
+                                },
+                                {
+                                    "v": [
+                                        -0.8150192047167896,
+                                        -0.5794339444171457,
+                                        0,
+                                        -0.05626785315664881
+                                    ],
+                                    "type": 2
+                                },
+                                {
+                                    "v": [
+                                        -0.9381186041776725,
+                                        0.2667024369316962,
+                                        0,
+                                        0.8739143560380347
+                                    ],
+                                    "type": 1
+                                }
+                            ],
+                            "word": [
+                                4,
+                                1
+                            ]
+                        }
+                    },
+                    "spherical": {
+                        "enabled": false,
+                        "interior": true,
+                        "interiorDarkness": 0.3,
+                        "lighting": {
+                            "enabled": false,
+                            "ambient": 0.3,
+                            "specular": 0.3,
+                            "shininess": 32,
+                            "light1": {
+                                "enabled": true,
+                                "azimuth": 135,
+                                "elevation": 45,
+                                "color": "#ffffff",
+                                "intensity": 0.85
+                            },
+                            "light2": {
+                                "enabled": false,
+                                "azimuth": -45,
+                                "elevation": 15,
+                                "color": "#ffffff",
+                                "intensity": 0.3
+                            }
+                        }
+                    },
+                    "euclidean": {
+                        "centerX": -0.7790650813848459,
+                        "centerY": -0.008902810916940918,
+                        "zoom": 0.35394430754844364,
+                        "angle": 0,
+                        "aspect": 0.9214162348877375
+                    },
+                    "options": {
+                        "animation": true,
+                        "infinite": true
+                    }
+                }
+            },
+            "drawing": {
+                "className": "DrawingToolRenderer",
+                "params": {
+                    "symmetry": true,
+                    "brushR": 0.8254150152206421,
+                    "brushG": 0.06322886049747467,
+                    "brushB": 0,
+                    "brushA": 1,
+                    "brushRadius": 0.049,
+                    "brushBlur": 0.5,
+                    "brushX": 0,
+                    "brushY": 0
+                }
+            }
+        },
+        "scripting": {
+            "scriptParams": {}
+        }
+    }
+}
