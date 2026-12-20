@@ -97,6 +97,12 @@ function upgrade(data) {
     // PipelineManager expects it at its own top-level params.buffer.
     const { buffer: oldBuffer, ...simFields } = old.simParams ?? {};
     const workerParams = { ...simFields };
+    // Legacy Gray-Scott presets evolved with the unbent origin-centered H-metric
+    // (ignoring patternTransform.scale/bend); preserve it explicitly on upgrade so
+    // saved solutions do not collapse when patternTransform.scale != 1.
+    if (workerParams.useHMetric && workerParams.metric === undefined) {
+        workerParams.metric = 'legacy';
+    }
 
     // ── SymmetrizationWorker params ────────────────────────────────────────────
     // Old: simSymmetry.useSym → enabled, simSymmetry.symMix, simSymmetry.symIterations

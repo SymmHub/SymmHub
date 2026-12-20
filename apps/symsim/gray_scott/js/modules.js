@@ -31,6 +31,11 @@ export {
     makePipelineManagerCreator,
     SymmetrizationWorker,
     MaskWorker,
+    METRIC_MODES,
+    METRIC_KIND_EUCLIDEAN,
+    METRIC_KIND_KLEINIAN,
+    resolveMetricParams,
+    buildKulkarniPinkallMetricField,
 } from '../../../../lib/symhublib/symhublib.js';
 
 

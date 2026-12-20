@@ -23,6 +23,59 @@ uniform float boundaryG;
 
 uniform bool useHMetric;
 uniform float HMetricScale; // = 1.;
+uniform bool uUseOrbifoldMetric;
+uniform int uMetricKind;
+uniform vec2 uMetricCenter;
+uniform vec2 uMetricNormal;
+uniform float uMetricOffset;
+uniform float uMetricRadius;
+uniform float uMetricGain;
+uniform float uMetricMinMu;
+uniform sampler2D uMetricTex;
+uniform bool uManualFilter;
+
+#define GS_METRIC_EUCLIDEAN  0
+#define GS_METRIC_HYPERBOLIC 1
+#define GS_METRIC_SPHERICAL  2
+#define GS_METRIC_HALFPLANE  3
+#define GS_METRIC_KLEINIAN   4
+
+float gsSampleMetricTex(vec2 uv) {
+  vec2 muv = clamp(uv, vec2(0.0), vec2(1.0));
+  if (uManualFilter) {
+    vec2 size = vec2(textureSize(uMetricTex, 0));
+    vec2 tsize = 1.0 / size;
+    vec2 st = muv * size - 0.5;
+    vec2 iuv = floor(st);
+    vec2 fuv = fract(st);
+    float a = texture(uMetricTex, clamp((iuv + vec2(0.5, 0.5)) * tsize, vec2(0.0), vec2(1.0))).r;
+    float b = texture(uMetricTex, clamp((iuv + vec2(1.5, 0.5)) * tsize, vec2(0.0), vec2(1.0))).r;
+    float c = texture(uMetricTex, clamp((iuv + vec2(0.5, 1.5)) * tsize, vec2(0.0), vec2(1.0))).r;
+    float d = texture(uMetricTex, clamp((iuv + vec2(1.5, 1.5)) * tsize, vec2(0.0), vec2(1.0))).r;
+    return mix(mix(a, b, fuv.x), mix(c, d, fuv.x), fuv.y);
+  }
+  return texture(uMetricTex, muv).r;
+}
+
+float gsEvalMu(vec2 uv) {
+  float gain = (uMetricGain > 0.0) ? uMetricGain : 1.0;
+  if (uMetricKind == GS_METRIC_EUCLIDEAN) return gain;
+  if (uMetricKind == GS_METRIC_KLEINIAN) {
+    return max(uMetricMinMu, gsSampleMetricTex(uv));
+  }
+  vec2 pp = uv * 2.0 - vec2(1.0);
+  float invR = 1.0 / max(uMetricRadius, 1e-5);
+  if (uMetricKind == GS_METRIC_HALFPLANE) {
+    vec2 n = (dot(uMetricNormal, uMetricNormal) > 1e-6) ? normalize(uMetricNormal) : vec2(0.0, 1.0);
+    return max(uMetricMinMu, abs(dot(n, pp) - uMetricOffset) * invR * gain);
+  }
+  vec2 d = (pp - uMetricCenter) * invR;
+  float r2 = dot(d, d);
+  if (uMetricKind == GS_METRIC_HYPERBOLIC) {
+    return max(uMetricMinMu, (1.0 - r2) * gain);
+  }
+  return (1.0 + r2) * gain;
+}
 
 uniform bool useBoundary;
 
@@ -53,7 +106,17 @@ void main() {
     vec2 pnt = vUv;
     
     float factor = 1.;
-    if(useHMetric){
+    if(uUseOrbifoldMetric){
+      float mu = gsEvalMu(pnt);
+      factor = mu*mu;
+      // Guard explicit Euler stability on scaled/UHP/S2/Kleinian metrics
+      // (9-pt Mehrstellen max eigenvalue is 6.4; 5-pt is 8.0).
+      float eigMax = useLaplas9 ? 6.4 : 8.0;
+      float dMax = max(DiffR, DiffG);
+      if (dMax > 0. && dt > 0.) {
+        factor = min(factor, 1.85 / (dt * dMax * eigMax));
+      }
+    } else if(useHMetric){
       vec2 pp = HMetricScale*(pnt*2. - vec2(1.,1.));
       float r2 = dot(pp,pp);
       float f = max(0.,(1. - r2)); 
