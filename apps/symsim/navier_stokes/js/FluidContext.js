@@ -28,6 +28,8 @@ import {
     pushforwardVector,
     pullbackVector,
     resolveMetricParams,
+    METRIC_KIND_KLEINIAN,
+    buildKulkarniPinkallMetricField,
     fluidInkModeId,
     fluidColorLayerAlphas,
     fluidPlacementOf,
@@ -106,6 +108,11 @@ export function createFluidContext(api = {}, options = {}) {
     let mDivergenceLayers   = null; // single-sided R32F/R16F TEXTURE_2D_ARRAY (depth N)
     let mVelocityInitLayers = null; // lazy single-sided RG32F/RG16F TEXTURE_2D_ARRAY (viscosity > 0)
     let mDummyArrayTex      = null; // 1x1x1 dummy sampler2DArray when Phase 6B vel layers are inactive
+    let mGroupVersion       = 0;
+    let mMetricParams       = null;
+    let mKleinianTex        = null;
+    let mKleinianKey        = '';
+    let mDummyMetricTex     = null;
 
     // DoubleFBO-like read wrapper for the single-sided curl FBO so
     // VisualizationColormap / VisualizationBumpmap / DataPlotPanel can read it directly.
@@ -669,8 +676,176 @@ export function createFluidContext(api = {}, options = {}) {
         ensureDyeLayers();
     }
 
+    function resamplePose({ map, newSize, runResample }) {
+        if (!mGLCtx || !mGLCtx.gl || typeof runResample !== 'function') return;
+        const gl = mGLCtx.gl;
+        const { rgbaInt, rgInt, type, filter } = resolveFloatFormats(mGLCtx);
+
+        if (mVelocity) {
+            const vw = mVelocity.width, vh = mVelocity.height;
+            const dstVel = createDoubleFBO(gl, vw, vh, rgInt, gl.RG, type, filter);
+            runResample({ source: mVelocity.read, target: dstVel.read, width: vw, height: vh, map, hasGroup: false, isVector: true });
+            runResample({ source: mVelocity.read, target: dstVel.write, width: vw, height: vh, map, hasGroup: false, isVector: true });
+            disposeDoubleFBO(gl, mVelocity);
+            mVelocity = dstVel;
+            clearPressure();
+            clearSingle(mCurl);
+            clearSingle(mDivergence);
+        }
+
+        if (isColorSymActive() && mDyeLayers) {
+            const src = mDyeLayers;
+            const sideA = createArraySide(gl, newSize, newSize, src.sliceCount, rgbaInt, type, filter);
+            const sideB = createArraySide(gl, newSize, newSize, src.sliceCount, rgbaInt, type, filter);
+            for (let s = 0; s < src.sliceCount; s++) {
+                runResample({ source: src.readTex, isArray: true, srcLayer: s, target: sideA.fbos[s], width: newSize, height: newSize, map, hasGroup: false, isVector: false });
+                runResample({ source: src.readTex, isArray: true, srcLayer: s, target: sideB.fbos[s], width: newSize, height: newSize, map, hasGroup: false, isVector: false });
+            }
+            disposeDyeLayers(gl);
+            mDyeLayers = {
+                readTex:        sideA.tex,
+                writeTex:       sideB.tex,
+                readFBOs:       sideA.fbos,
+                writeFBOs:      sideB.fbos,
+                width:          newSize,
+                height:         newSize,
+                colorCount:     src.colorCount,
+                layerCount:     src.layerCount,
+                sliceCount:     src.sliceCount,
+                orbitGrid:      src.orbitGrid,
+                internalFormat: rgbaInt,
+                swap() {
+                    const t = this.readTex;   this.readTex   = this.writeTex;  this.writeTex  = t;
+                    const f = this.readFBOs;  this.readFBOs  = this.writeFBOs; this.writeFBOs = f;
+                },
+            };
+        }
+
+        if (isVelLayersActive() && mVelocityLayers) {
+            const src = mVelocityLayers;
+            const vw = src.width, vh = src.height;
+            const velA = createTypedArraySide(gl, vw, vh, src.layerCount, rgInt, gl.RG, type, filter);
+            const velB = createTypedArraySide(gl, vw, vh, src.layerCount, rgInt, gl.RG, type, filter);
+            for (let s = 0; s < src.layerCount; s++) {
+                runResample({ source: src.readTex, isArray: true, srcLayer: s, target: velA.fbos[s], width: vw, height: vh, map, hasGroup: false, isVector: true });
+                runResample({ source: src.readTex, isArray: true, srcLayer: s, target: velB.fbos[s], width: vw, height: vh, map, hasGroup: false, isVector: true });
+            }
+            disposeArrayBundle(gl, mVelocityLayers);
+            mVelocityLayers = {
+                readTex:        velA.tex,
+                writeTex:       velB.tex,
+                readFBOs:       velA.fbos,
+                writeFBOs:      velB.fbos,
+                width:          vw,
+                height:         vh,
+                layerCount:     src.layerCount,
+                internalFormat: rgInt,
+                swap() {
+                    const t = this.readTex;  this.readTex  = this.writeTex;  this.writeTex  = t;
+                    const f = this.readFBOs; this.readFBOs = this.writeFBOs; this.writeFBOs = f;
+                },
+            };
+            clearArrayBundle(mPressureLayers);
+        }
+    }
+
     function setGroup(group) {
         mGroup = group;
+        mGroupVersion++;
+        mKleinianKey = '';
+    }
+
+    function setMetricParams(mp) {
+        mMetricParams = mp || null;
+    }
+
+    function float32ToHalfArray(src) {
+        const out = new Uint16Array(src.length);
+        const f32 = new Float32Array(1);
+        const u32 = new Uint32Array(f32.buffer);
+        for (let i = 0; i < src.length; i++) {
+            f32[0] = src[i];
+            const x = u32[0];
+            const sign = (x >> 16) & 0x8000;
+            const exp  = ((x >> 23) & 0xff) - 112;
+            const mant = x & 0x7fffff;
+            if (exp <= 0) out[i] = sign;
+            else if (exp >= 31) out[i] = sign | 0x7c00;
+            else out[i] = sign | (exp << 10) | (mant >> 13);
+        }
+        return out;
+    }
+
+    function getDummyMetricTex() {
+        if (!mGLCtx || !mGLCtx.gl) return null;
+        if (!mDummyMetricTex) {
+            const gl = mGLCtx.gl;
+            const { rgbaInt, type, filter } = resolveFloatFormats(mGLCtx);
+            const data = mUseHalf
+                ? float32ToHalfArray(new Float32Array([1, 1, 0, 1]))
+                : new Float32Array([1, 1, 0, 1]);
+            const t = gl.createTexture();
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, t);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.texImage2D(gl.TEXTURE_2D, 0, rgbaInt, 1, 1, 0, gl.RGBA, type, data);
+            gl.bindTexture(gl.TEXTURE_2D, null);
+            mDummyMetricTex = t;
+        }
+        return mDummyMetricTex;
+    }
+
+    function disposeKleinianTex(gl) {
+        if (!gl || !mKleinianTex) return;
+        try { gl.deleteTexture?.(mKleinianTex); } catch (_) { /* ignore */ }
+        mKleinianTex = null;
+        mKleinianKey = '';
+    }
+
+    function getMetricTexture() {
+        if (!mGLCtx || !mGLCtx.gl) return null;
+        const mp = mMetricParams;
+        if (!mp || mp.kind !== METRIC_KIND_KLEINIAN || !mGroup) {
+            return getDummyMetricTex();
+        }
+        const safeScale = (Number.isFinite(mp.gain) && mp.gain > 1e-4)
+            ? mp.gain
+            : (1.0 / Math.max(mp.radius || 1.0, 1e-4));
+        const minMu = mp.minMu ?? 0.05;
+        const kpSize = Math.max(64, Math.min(256, (mp.kpSize | 0) || 128));
+        const key = `g${mGroupVersion}|${kpSize}|${safeScale.toFixed(4)}|${minMu.toFixed(4)}`;
+        if (mKleinianTex && mKleinianKey === key) return mKleinianTex;
+
+        const field = buildKulkarniPinkallMetricField(mGroup, {
+            size:        kpSize,
+            metricScale: safeScale,
+            minMu,
+        });
+        if (!field) {
+            disposeKleinianTex(mGLCtx.gl);
+            return getDummyMetricTex();
+        }
+
+        const gl = mGLCtx.gl;
+        const { rgbaInt, type, filter } = resolveFloatFormats(mGLCtx);
+        if (!mKleinianTex) mKleinianTex = gl.createTexture();
+        const prevFlip = gl.getParameter ? gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL) : false;
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, mKleinianTex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        const payload = mUseHalf ? float32ToHalfArray(field.data) : field.data;
+        gl.texImage2D(gl.TEXTURE_2D, 0, rgbaInt, field.width, field.height, 0, gl.RGBA, type, payload);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, !!prevFlip);
+        mKleinianKey = key;
+        return mKleinianTex;
     }
 
     function setGroupTables(tables) {
@@ -1704,7 +1879,9 @@ export function createFluidContext(api = {}, options = {}) {
             uMetricNormal: mp.normal || [0, 1],
             uMetricOffset: mp.offset || 0,
             uMetricRadius: mp.radius,
+            uMetricGain:   mp.gain ?? 1.0,
             uMetricMinMu:  mp.minMu,
+            uMetricTex:    getMetricTexture(),
             uManualFilter: mManualFilter,
         });
         prog.blit(mCurl);
@@ -1719,6 +1896,11 @@ export function createFluidContext(api = {}, options = {}) {
             try { g.deleteTexture(mDummyArrayTex); } catch (_) { /* ignore */ }
             mDummyArrayTex = null;
         }
+        disposeKleinianTex(g);
+        if (mDummyMetricTex && g.deleteTexture) {
+            try { g.deleteTexture(mDummyMetricTex); } catch (_) { /* ignore */ }
+            mDummyMetricTex = null;
+        }
         disposeDoubleFBO(g, mVelocity);
         disposeFBO(g, mVelocityInit);
         disposeFBO(g, mCurl);
@@ -1731,6 +1913,7 @@ export function createFluidContext(api = {}, options = {}) {
         // PipelineManager hooks
         init,
         onResize,
+        resamplePose,
         setGroup,
         setGroupTables,
         getPatternData,
@@ -1746,6 +1929,8 @@ export function createFluidContext(api = {}, options = {}) {
         getGLCtx:           () => mGLCtx,
         getGroup:           () => mGroup,
         getGroupTables:     () => mGroupTables,
+        setMetricParams,
+        getMetricTexture,
         getSimResolution:   () => mSimResolution,
         setSimResolution,
         usesManualFilter:   () => mManualFilter,

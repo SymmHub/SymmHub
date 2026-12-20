@@ -340,13 +340,16 @@ export function createGinzburgLandauContext(api = {}) {
         if (!mp || mp.kind !== METRIC_KIND_KLEINIAN || !mGroup) {
             return getDummyMetricTex();
         }
-        const safeScale = 1.0 / Math.max(mp.radius || 1.0, 1e-4);
+        const safeScale = (Number.isFinite(mp.gain) && mp.gain > 1e-4 && mp.kind === METRIC_KIND_KLEINIAN)
+            ? mp.gain
+            : (1.0 / Math.max(mp.radius || 1.0, 1e-4));
         const minMu = mp.minMu ?? 0.05;
-        const key = `g${mGroupVersion}|${safeScale.toFixed(4)}|${minMu.toFixed(4)}`;
+        const kpSize = Math.max(64, Math.min(256, (mp.kpSize | 0) || 128));
+        const key = `g${mGroupVersion}|${kpSize}|${safeScale.toFixed(4)}|${minMu.toFixed(4)}`;
         if (mKleinianTex && mKleinianKey === key) return mKleinianTex;
 
         const field = buildKulkarniPinkallMetricField(mGroup, {
-            size:        96,
+            size:        kpSize,
             metricScale: safeScale,
             minMu,
         });
@@ -766,7 +769,7 @@ export function createGinzburgLandauContext(api = {}) {
     function setMetricParams(mp) {
         if (!mp) return;
         const gTag = mp.kind === METRIC_KIND_KLEINIAN ? `g${mGroupVersion}` : '';
-        const key = `${mp.kind}:${gTag}:${mp.center?.[0]?.toFixed(4)},${mp.center?.[1]?.toFixed(4)}:${mp.normal?.[0]?.toFixed(4)},${mp.normal?.[1]?.toFixed(4)}:${(mp.offset || 0).toFixed(4)}:${(mp.radius || 1).toFixed(4)}:${(mp.minMu || 0.05).toFixed(4)}`;
+        const key = `${mp.kind}:${gTag}:${mp.center?.[0]?.toFixed(4)},${mp.center?.[1]?.toFixed(4)}:${mp.normal?.[0]?.toFixed(4)},${mp.normal?.[1]?.toFixed(4)}:${(mp.offset || 0).toFixed(4)}:${(mp.radius || 1).toFixed(4)}:${(mp.gain ?? 1).toFixed(4)}:${(mp.minMu || 0.05).toFixed(4)}`;
         mMetricParams = mp;
         if (key !== mMetricKey) {
             mMetricKey = key;
@@ -815,6 +818,7 @@ export function createGinzburgLandauContext(api = {}) {
             uMetricNormal:    mp.normal || [0, 1],
             uMetricOffset:    mp.offset || 0,
             uMetricRadius:    mp.radius,
+            uMetricGain:      mp.gain ?? 1.0,
             uMetricMinMu:     mp.minMu,
             uMetricTex:       getMetricTexture(),
             uManualFilter:    mManualFilter,
@@ -892,6 +896,64 @@ export function createGinzburgLandauContext(api = {}) {
             allocateLayers(mMainBuffer.width, mMainBuffer.height, mColorSym.n);
         }
         return mLayers;
+    }
+
+    function resamplePose({ map, newSize, runResample }) {
+        if (!mGLCtx || !mGLCtx.gl || !isColorSymActive() || !mLayers || typeof runResample !== 'function') return;
+        const gl = mGLCtx.gl;
+        const src = mLayers;
+        const { sliceCount, layerCount, internalFormat, type } = src;
+        const fmt = resolveFloatFormats(mGLCtx);
+        const makeTex = () => {
+            const tex = gl.createTexture();
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+            gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, fmt.filter);
+            gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, fmt.filter);
+            gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, internalFormat, newSize, newSize, sliceCount, 0, gl.RGBA, type, null);
+            gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+            return tex;
+        };
+        const makeFBOs = (tex) => {
+            const out = [];
+            for (let s = 0; s < sliceCount; s++) {
+                const fbo = gl.createFramebuffer();
+                gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+                gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, tex, 0, s);
+                out.push({ fbo, width: newSize, height: newSize });
+            }
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            return out;
+        };
+        const readTex = makeTex();
+        const writeTex = makeTex();
+        const readFBOs = makeFBOs(readTex);
+        const writeFBOs = makeFBOs(writeTex);
+        for (let s = 0; s < sliceCount; s++) {
+            runResample({ source: src.readTex, isArray: true, srcLayer: s, target: readFBOs[s], width: newSize, height: newSize, map, hasGroup: false, isVector: false });
+            runResample({ source: src.readTex, isArray: true, srcLayer: s, target: writeFBOs[s], width: newSize, height: newSize, map, hasGroup: false, isVector: false });
+        }
+        disposeLayers(gl);
+        mLayers = {
+            readTex,
+            writeTex,
+            readFBOs,
+            writeFBOs,
+            width: newSize,
+            height: newSize,
+            layerCount,
+            sliceCount,
+            internalFormat,
+            type,
+            swap() {
+                const t = this.readTex;  this.readTex  = this.writeTex;  this.writeTex  = t;
+                const f = this.readFBOs; this.readFBOs = this.writeFBOs; this.writeFBOs = f;
+            },
+        };
+        invalidateFoldLut();
+        ensureDiagBuffer(newSize, newSize);
     }
 
     function setColorSymState(nextState) {
@@ -1403,6 +1465,7 @@ export function createGinzburgLandauContext(api = {}) {
     return {
         init,
         onResize,
+        resamplePose,
         setGroup,
         setGroupTables,
         getGroup:                () => mGroup,

@@ -252,6 +252,7 @@ function GinzburgLandauWorker(options = {}) {
             uMetricNormal:    mp.normal || [0, 1],
             uMetricOffset:    mp.offset || 0,
             uMetricRadius:    mp.radius,
+            uMetricGain:      mp.gain ?? 1.0,
             uMetricMinMu:     mp.minMu,
             uManualFilter:    manualFilter,
         };
@@ -340,6 +341,7 @@ function GinzburgLandauWorker(options = {}) {
             uMetricNormal:      mp.normal || [0, 1],
             uMetricOffset:      mp.offset || 0,
             uMetricRadius:      mp.radius,
+            uMetricGain:        mp.gain ?? 1.0,
             uMetricMinMu:       mp.minMu,
             uManualFilter:      manualFilter,
             Da:                 safeDa,

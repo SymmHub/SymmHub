@@ -147,11 +147,11 @@ function approx(a, b, eps = 1e-9, msg = '') {
     assert.equal(mpKLx.kind, METRIC_KIND_HALFPLANE, 'Group_KLx auto metric must be METRIC_KIND_HALFPLANE');
     assert.equal(mpKLx.kindName, 'halfplane');
 
-    // Exact Poincaré UHP: mu(x, y) = |y| / R, gradMu = (0, 1/R) for y > minMu*R
+    // Exact Poincaré UHP (K = -4 normalization): mu(x, y) = 2 * |y| * metricScale
     const e1 = evalConformalMetric(mpKLx, [0.3, 0.75]);
-    approx(e1.mu, 0.75 / mpKLx.radius, 1e-9, 'UHP mu(0.3, 0.75)');
+    approx(e1.mu, 2.0 * 0.75, 1e-9, 'UHP mu(0.3, 0.75)');
     approx(e1.gradMu[0], 0, 1e-9, 'UHP gradMu.x');
-    approx(e1.gradMu[1], 1 / mpKLx.radius, 1e-9, 'UHP gradMu.y');
+    approx(e1.gradMu[1], 2.0, 1e-9, 'UHP gradMu.y');
 
     // Near ideal boundary y -> 0: mu clamps smoothly to minMu and gradMu -> 0
     const e0 = evalConformalMetric(mpKLx, [0.2, 0.005]);
@@ -160,8 +160,8 @@ function approx(a, b, eps = 1e-9, msg = '') {
 
     // Symmetric on lower half-plane y < 0 (supports hasR mirror across y=0)
     const eNeg = evalConformalMetric(mpKLx, [0.3, -0.6]);
-    approx(eNeg.mu, 0.6 / mpKLx.radius, 1e-9, 'UHP symmetric mu(0.3, -0.6)');
-    approx(eNeg.gradMu[1], -1 / mpKLx.radius, 1e-9, 'UHP gradMu.y on y < 0');
+    approx(eNeg.mu, 2.0 * 0.6, 1e-9, 'UHP symmetric mu(0.3, -0.6)');
+    approx(eNeg.gradMu[1], -2.0, 1e-9, 'UHP gradMu.y on y < 0');
 
     // 1b. Unbent Group_KLMN (uhp: true, bend: 0) -> auto-detected as halfplane
     const gKLMN = quiet(() => new Group_KLMN({ uhp: true, bend: 0 }).getGroup());
@@ -184,10 +184,10 @@ function approx(a, b, eps = 1e-9, msg = '') {
     const gSph = quiet(() => new Group_Spherical({ type: '*532' }).getGroup());
     assert.equal(resolveMetricParams(gSph, 'auto', 1.0).kind, METRIC_KIND_SPHERICAL);
 
-    // 1f. Manual 'halfplane' override always produces valid UHP params (y = 0 default)
+    // 1f. Manual 'halfplane' override always produces valid UHP params (y = 0 default, K = -4)
     const mpManual = resolveMetricParams(gWP, 'halfplane', 2.0);
     assert.equal(mpManual.kind, METRIC_KIND_HALFPLANE);
-    approx(evalConformalMetric(mpManual, [0, 0.5]).mu, 1.0, 1e-9, 'metricScale=2 doubles UHP mu');
+    approx(evalConformalMetric(mpManual, [0, 0.5]).mu, 2.0, 1e-9, 'metricScale=2 doubles UHP mu (2 * 2 * 0.5 = 2)');
 
     console.log('  PASS  Poincaré UHP half-plane detection, bent-Kleinian rejection, disk/spherical/Euclidean metrics');
 }
@@ -719,7 +719,7 @@ function approx(a, b, eps = 1e-9, msg = '') {
 //  9. Optional Kulkarni-Pinkall Metric Texture for Bent Kleinian Groups
 // ═════════════════════════════════════════════════════════════════════════════
 {
-    assert.equal(METRIC_MODES.includes('kleinian'), false, 'METRIC_MODES must remain unchanged for Navier-Stokes');
+    assert.equal(METRIC_MODES.includes('kleinian'), true, 'METRIC_MODES now includes kleinian for GL, NS, and Gray-Scott');
 
     // Wallpaper group has no limit set -> safe null fallback
     const gWP = quiet(() => { const m = new Group_WP(); m.params.type = '2222'; return m.getGroup(); });

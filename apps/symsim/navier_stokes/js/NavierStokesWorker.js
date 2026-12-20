@@ -367,8 +367,10 @@ function NavierStokesWorker(options = {}) {
 
         const c = mConfig;
         const mp = getMetricParams();
+        if (ctx.setMetricParams) ctx.setMetricParams(mp);
         const manualFilter = !!(ctx.usesManualFilter && ctx.usesManualFilter());
         const activeSym = !!(ctx.hasActiveSymmetrization && ctx.hasActiveSymmetrization());
+        const metricTex = ctx.getMetricTexture ? ctx.getMetricTexture() : null;
 
         const metricUni = {
             uMetricKind:   mp.kind,
@@ -376,8 +378,10 @@ function NavierStokesWorker(options = {}) {
             uMetricNormal: mp.normal || [0, 1],
             uMetricOffset: mp.offset || 0,
             uMetricRadius: mp.radius,
+            uMetricGain:   mp.gain ?? 1.0,
             uMetricMinMu:  mp.minMu,
             uManualFilter: manualFilter,
+            ...(metricTex ? { uMetricTex: metricTex } : {}),
         };
 
         const steps = Math.max(1, Math.round(c.stepsCount));

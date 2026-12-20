@@ -236,7 +236,7 @@ function makeHeadlessPipeline(extraOpts = {}) {
 // ═════════════════════════════════════════════════════════════════════════════
 {
     const { pm } = makeHeadlessPipeline();
-    assert.deepEqual(GRID_SIZES, ['256', '512', '1024', '2048']);
+    assert.deepEqual(GRID_SIZES, ['64', '128', '256', '512', '1024', '2048']);
     assert.equal(MAX_BUFFER_UNDO, 6);
     assert.equal(pm.getWorkers().length, 3);
     assert.deepEqual(pm.getWorkers().map(w => w.getId()), ['Init', 'Sim', 'Sym']);

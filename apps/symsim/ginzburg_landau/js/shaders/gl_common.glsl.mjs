@@ -5,12 +5,12 @@
  * split-step local reaction helper, and portable bilinear sampling helpers
  * for the orbifold Ginzburg-Landau solver.
  *
- * Metric kinds match OrbifoldFrame.js:
- *   0 = Euclidean  : mu(p) = 1
- *   1 = Hyperbolic : mu(p) = max(minMu, 1 - |p - c|^2 / R^2)   (Poincaré disk)
- *   2 = Spherical  : mu(p) = 1 + |p - c|^2 / R^2               (stereographic)
- *   3 = Half-Plane : mu(p) = max(minMu, |n . p - d| / R)       (Poincaré UHP)
- *   4 = Kleinian   : mu(p) = sample(uMetricTex, uv).r          (Kulkarni-Pinkall)
+ * Metric kinds match OrbifoldFrame.js (K = -4 unit-disk normalization):
+ *   0 = Euclidean  : mu(p) = gain
+ *   1 = Hyperbolic : mu(p) = max(minMu, gain * (1 - |p - c|^2 / R^2)) (Poincaré disk)
+ *   2 = Spherical  : mu(p) = gain * (1 + |p - c|^2 / R^2)             (stereographic)
+ *   3 = Half-Plane : mu(p) = max(minMu, gain * |n . p - d| / R)       (Poincaré UHP)
+ *   4 = Kleinian   : mu(p) = sample(uMetricTex, uv).r                 (Kulkarni-Pinkall)
  */
 
 export const GL_common =
@@ -29,6 +29,7 @@ uniform vec2      uMetricCenter;
 uniform vec2      uMetricNormal;
 uniform float     uMetricOffset;
 uniform float     uMetricRadius;
+uniform float     uMetricGain;
 uniform float     uMetricMinMu;
 uniform sampler2D uMetricTex;
 uniform bool      uManualFilter;
@@ -51,22 +52,23 @@ float glSampleMetricTex(vec2 uv) {
 }
 
 float glEvalMuFromPnt(vec2 pnt) {
-    if (uMetricKind == SYMGL_METRIC_EUCLIDEAN) return 1.0;
+    float gain = (uMetricGain > 0.0) ? uMetricGain : 1.0;
+    if (uMetricKind == SYMGL_METRIC_EUCLIDEAN) return gain;
     if (uMetricKind == SYMGL_METRIC_KLEINIAN) {
         return max(uMetricMinMu, glSampleMetricTex(pnt * 0.5 + vec2(0.5)));
     }
     float invR = 1.0 / max(uMetricRadius, 1e-5);
     if (uMetricKind == SYMGL_METRIC_HALFPLANE) {
         vec2 n = (dot(uMetricNormal, uMetricNormal) > 1e-6) ? normalize(uMetricNormal) : vec2(0.0, 1.0);
-        float raw = abs(dot(n, pnt) - uMetricOffset) * invR;
+        float raw = abs(dot(n, pnt) - uMetricOffset) * invR * gain;
         return max(uMetricMinMu, raw);
     }
     vec2 d = (pnt - uMetricCenter) * invR;
     float r2 = dot(d, d);
     if (uMetricKind == SYMGL_METRIC_HYPERBOLIC) {
-        return max(uMetricMinMu, 1.0 - r2);
+        return max(uMetricMinMu, (1.0 - r2) * gain);
     }
-    return 1.0 + r2;
+    return (1.0 + r2) * gain;
 }
 
 float glEvalMu(vec2 uv) {
