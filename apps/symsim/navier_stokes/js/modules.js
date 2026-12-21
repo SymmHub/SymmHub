@@ -87,7 +87,6 @@ export {
     fluidPlacementOf,
     fluidPaperRGBA,
     MAX_COLORS_COUNT,
-    MAX_ORBIT_COLORS,
     SymRenderer,
     ClassicUI,
     WorkspaceUI,

@@ -29,7 +29,6 @@ import {
     FLUID_INK_MODES,
     FLUID_INK_LIGHT,
     MAX_COLORS_COUNT,
-    MAX_ORBIT_COLORS,
     MAX_VEL_LAYERS,
     initFragments,
     NS_programs,
@@ -70,8 +69,7 @@ function rgbFloatToHex(r, g, b) {
 /**
  * Conjugate generator permutations by τ = (0 <-> s): p'[k] = τ(p[τ(k)]).
  * Matches SymChaos's placedCosets(cosets, s) and Ginzburg-Landau so class 0
- * in the home domain F is stabilized by H_s = T_s^-1 H T_s (cosets mode only;
- * orbit mode already indexes column d = perm[placement] directly).
+ * in the home domain F is stabilized by H_s = T_s^-1 H T_s.
  */
 function conjugatePermsByPlacement(perms, n, s) {
     if (!Array.isArray(perms) || !(s > 0) || s >= n) return perms;
@@ -107,11 +105,10 @@ function FluidSymmetrizationWorker(options = {}) {
         symMix:         options.symMix         ?? 1.0,
         conformalScale: options.conformalScale ?? false,
 
-        // Phase 6A subgroup color symmetry settings
+        // Phase 6A subgroup color symmetry settings (cosets-only)
         colorMode:        options.colorMode        ?? 'off',
         maxIndex:         options.maxIndex         ?? 12,
         cosets:           options.cosets           ?? '',
-        useOrbit:         options.useOrbit         ?? false,
         placement:        options.placement        ?? 0,
         inks:             options.inks             ?? FLUID_INK_LIGHT,
         paperColor:       options.paperColor       ?? '#f7f5ef',
@@ -164,7 +161,6 @@ function FluidSymmetrizationWorker(options = {}) {
                 return null;
             }
         }
-        const wantOrbit = !!mConfig.useOrbit;
         const probePerms = cosetsToFoldPerms(norm, false);
         const n = (probePerms.length > 0 && Array.isArray(probePerms[0])) ? probePerms[0].length : 0;
         if (n < 2 || n > MAX_COLORS_COUNT) {
@@ -172,17 +168,10 @@ function FluidSymmetrizationWorker(options = {}) {
             return null;
         }
 
-        // Option A seam-free orbit coloring uses an N x N cell grid (supported for 2 <= N <= MAX_ORBIT_COLORS).
-        // For N > MAX_ORBIT_COLORS, gracefully fall back to seam-free Cosets mode.
-        const orbitGrid = wantOrbit && n <= MAX_ORBIT_COLORS;
-        const effectiveUseOrbit = orbitGrid;
         const placement = ((mConfig.placement | 0) % n + n) % n;
-        const genPerms = effectiveUseOrbit
-            ? cosetsToFoldPerms(norm, true)
-            : conjugatePermsByPlacement(probePerms, n, placement);
-        const placedCosets = (!effectiveUseOrbit && placement > 0) ? formatPermWords(genPerms) : norm;
-        const sidePerms = mGroup ? sidePermutations(mGroup, genPerms, effectiveUseOrbit) : genPerms;
-        const totalLayers = orbitGrid ? (n * n) : n;
+        const genPerms = conjugatePermsByPlacement(probePerms, n, placement);
+        const placedCosets = (placement > 0) ? formatPermWords(genPerms) : norm;
+        const sidePerms = mGroup ? sidePermutations(mGroup, genPerms, false) : genPerms;
 
         mColorTiles.setCount(n);
         const raw = mColorTiles.getColors();
@@ -193,15 +182,8 @@ function FluidSymmetrizationWorker(options = {}) {
         const wantHVel = (mConfig.velocityMode === FLUID_VELOCITY_MODES[1]);
         const velLayersActive = wantHVel && n <= MAX_VEL_LAYERS;
         const coupling = Math.max(0, Number(mConfig.velocityCoupling) || 0);
-        const modeParts = [];
-        if (orbitGrid) {
-            modeParts.push(`orbits ${n}\u00D7${n}`);
-        } else if (wantOrbit && n > MAX_ORBIT_COLORS) {
-            modeParts.push(`cosets \u00B7 orbits max ${MAX_ORBIT_COLORS}`);
-        } else {
-            modeParts.push('cosets');
-        }
-        if (!effectiveUseOrbit && placement > 0) {
+        const modeParts = ['cosets'];
+        if (placement > 0) {
             modeParts.push(`p${placement}`);
         }
         if (velLayersActive) {
@@ -214,14 +196,13 @@ function FluidSymmetrizationWorker(options = {}) {
         return {
             active:           true,
             n,
-            totalLayers,
-            sliceCount:       Math.ceil(totalLayers / 4),
+            totalLayers:      n,
+            sliceCount:       Math.ceil(n / 4),
             cosets:           norm,
             placedCosets,
             generatorPerms:   genPerms,
             sidePerms,
-            useOrbit:         effectiveUseOrbit,
-            orbitGrid,
+            useOrbit:         false,
             placement,
             inks:             FLUID_INK_MODES.includes(mConfig.inks) ? mConfig.inks : FLUID_INK_LIGHT,
             colors,
@@ -247,9 +228,9 @@ function FluidSymmetrizationWorker(options = {}) {
             if (reinitOnLayoutChange && diff) {
                 if (typeof options.onColorLayoutChanged === 'function' && (diff.activeChanged || diff.layerCountChanged)) {
                     options.onColorLayoutChanged(state);
-                } else if (state && state.active && (diff.activeChanged || diff.layerCountChanged || diff.cosetsChanged || diff.velModeChanged || diff.orbitGridChanged)) {
+                } else if (state && state.active && (diff.activeChanged || diff.layerCountChanged || diff.cosetsChanged || diff.velModeChanged)) {
                     // Preserve existing dye & velocity layers (new layers start empty) and re-fold under the new subgroup
-                    const needAll = diff.velModeChanged || (state.velLayersActive && (diff.cosetsChanged || diff.orbitGridChanged || diff.layerCountChanged));
+                    const needAll = diff.velModeChanged || (state.velLayersActive && (diff.cosetsChanged || diff.layerCountChanged));
                     mSimCtx.applySymmetry?.(needAll ? 'all' : 'dye', { silent: true });
                 }
             }
@@ -473,7 +454,7 @@ function FluidSymmetrizationWorker(options = {}) {
             fastFoldPlan:   mFastFoldPlan,
             generatorPerms: cs.generatorPerms,
             permSize:       cs.n,
-            useOrbit:       !!cs.useOrbit,
+            useOrbit:       false,
         });
 
         gl.disable(gl.BLEND);
@@ -487,11 +468,9 @@ function FluidSymmetrizationWorker(options = {}) {
             uDyeLayers:       dyeLayers.readTex,
             uGroupData:       mGroupDataSampler,
             uLayerCount:      dyeLayers.layerCount,
-            uColorCount:      dyeLayers.colorCount || cs.n,
             uPermData:        permUni.uPermData,
             uPermSize:        permUni.uPermSize,
             uUseOrbit:        permUni.uUseOrbit,
-            uOrbitGrid:       !!dyeLayers.orbitGrid,
             uAnchorPerm:      permUni.uAnchorPerm,
             uFastPermEnabled: permUni.uFastPermEnabled,
             uFastPermData:    permUni.uFastPermData,
@@ -523,7 +502,7 @@ function FluidSymmetrizationWorker(options = {}) {
             fastFoldPlan:   mFastFoldPlan,
             generatorPerms: cs.generatorPerms,
             permSize:       cs.n,
-            useOrbit:       !!cs.useOrbit,
+            useOrbit:       false,
         });
 
         gl.disable(gl.BLEND);
@@ -539,7 +518,6 @@ function FluidSymmetrizationWorker(options = {}) {
             uPermData:          permUni.uPermData,
             uPermSize:          permUni.uPermSize,
             uUseOrbit:          permUni.uUseOrbit,
-            uOrbitGrid:         !!cs.orbitGrid,
             uAnchorPerm:        permUni.uAnchorPerm,
             uFastPermEnabled:   permUni.uFastPermEnabled,
             uFastPermData:      permUni.uFastPermData,
@@ -572,7 +550,7 @@ function FluidSymmetrizationWorker(options = {}) {
             fastFoldPlan:   mFastFoldPlan,
             generatorPerms: cs.generatorPerms,
             permSize:       cs.n,
-            useOrbit:       !!cs.useOrbit,
+            useOrbit:       false,
         });
 
         gl.disable(gl.BLEND);
@@ -588,7 +566,6 @@ function FluidSymmetrizationWorker(options = {}) {
             uPermData:        permUni.uPermData,
             uPermSize:        permUni.uPermSize,
             uUseOrbit:        permUni.uUseOrbit,
-            uOrbitGrid:       !!cs.orbitGrid,
             uAnchorPerm:      permUni.uAnchorPerm,
             uFastPermEnabled: permUni.uFastPermEnabled,
             uFastPermData:    permUni.uFastPermData,
@@ -705,8 +682,7 @@ function FluidSymmetrizationWorker(options = {}) {
             index:          ch.index,
             subgroup:       ch.subgroup,
             cosets:         ch.cosets,
-            useOrbit:       ParamBool({   obj: mConfig, key: 'useOrbit',       name: 'orbits',          tooltip: 'Seam-free orbit coloring (N×N grid up to 6 colors; falls back to cosets above 6)', onChange: onColorLayoutParam }),
-            placement:      ParamInt({    obj: mConfig, key: 'placement',      min: 0, max: MAX_COLORS_COUNT - 1, step: 1, name: 'placement', tooltip: 'Conjugate subgroup placement on F (cosets: p\' = τ p τ; orbits: column d = perm[placement])', onChange: onColorLayoutParam }),
+            placement:      ParamInt({    obj: mConfig, key: 'placement',      min: 0, max: MAX_COLORS_COUNT - 1, step: 1, name: 'placement', tooltip: 'Conjugate subgroup placement on F (p\' = τ p τ)', onChange: onColorLayoutParam }),
             inks:           ParamChoice({ obj: mConfig, key: 'inks',           choice: FLUID_INK_MODES, name: 'ink blend',    tooltip: 'Multi-layer ink blending mode', onChange: onColorVisualParam }),
             paperColor:     ParamColor({  obj: mConfig, key: 'paperColor',     name: 'paper color',     tooltip: 'Paper backdrop for print/mix inks', onChange: onColorVisualParam }),
             colorMask:      ParamString({ obj: mConfig, key: 'colorMask',      name: 'color mask',      tooltip: 'Per-class visibility mask string', onChange: onColorVisualParam }),
@@ -738,7 +714,6 @@ function FluidSymmetrizationWorker(options = {}) {
             velocityMode:     colorFolder.contain(p.velocityMode),
             velocityCoupling: colorFolder.contain(p.velocityCoupling),
             placement:        colorFolder.contain(p.placement),
-            useOrbit:       colorFolder.contain(p.useOrbit),
             paperColor:     colorFolder.contain(p.paperColor),
             maxIndex:       colorFolder.contain(p.maxIndex),
             _paletteFolder: paletteFolder,

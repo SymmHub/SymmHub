@@ -30,7 +30,6 @@ uniform sampler2D uGroupData;
 uniform int   uLayerIndex;
 uniform uint  uPermSize;
 uniform bool  uUseOrbit;
-uniform bool  uOrbitGrid;
 uniform int   uIterations;
 uniform float uSymMix;
 uniform bool  uUseConformalScale;
@@ -82,15 +81,8 @@ void main() {
         return;
     }
 
-    int srcLayer;
-    if (uOrbitGrid) {
-        // Option A orbit velocity: N layers indexed by tile orbit class d.
-        // Direct currentPerm obeys d(w * u) = currentPerm[d(w)] with zero seams.
-        srcLayer = int(get_perm_val(currentPerm, uint(uLayerIndex)));
-    } else {
-        uvec4 invPerm = nsInvertPerm(currentPerm, uPermSize);
-        srcLayer = int(get_perm_val(invPerm, uint(uLayerIndex)));
-    }
+    uvec4 invPerm = nsInvertPerm(currentPerm, uPermSize);
+    int srcLayer = int(get_perm_val(invPerm, uint(uLayerIndex)));
     vec2 v0 = nsSampleArray(uVelocityLayers, uv0, srcLayer).xy;
 
     // Pull back tangent vector: v_dst(p) = Q^T * v_{invPerm[dst]}(g(p))

@@ -268,10 +268,9 @@ export function createFluidSplatTool(host = {}) {
                 ringAspect:     mConfig.ringAspect,
                 mode:           mConfig.mode,
                 symmetry:       mConfig.symmetry,
-                applySym:       false,
-                layerIndex:     cs ? (i % nLayers) : 0,
-                orbitTileClass: cs ? (i % nLayers) : undefined,
-                exclusive:      mConfig.exclusive,
+                applySym:   false,
+                layerIndex: cs ? (i % nLayers) : 0,
+                exclusive:  mConfig.exclusive,
             });
         }
         if (mConfig.symmetry) simCtx.applySymmetry?.('all', { silent: true });

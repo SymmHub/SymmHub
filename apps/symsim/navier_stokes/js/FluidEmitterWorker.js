@@ -306,7 +306,6 @@ function FluidEmitterWorker(options = {}) {
 
         const ox = Number(c.originX) || 0;
         const oy = Number(c.originY) || 0;
-        const isCycle = (!c.colorClass || c.colorClass === 'cycle');
 
         // 2. Orbiting jets
         if (c.mode === MODE_ORBITING_JETS) {
@@ -330,11 +329,10 @@ function FluidEmitterWorker(options = {}) {
                     radius:         effRadius,
                     shape:          c.shape,
                     mode:           activeMode,
-                    symmetry:       true,
-                    applySym:       false,
-                    layerIndex:     cls,
-                    orbitTileClass: isCycle ? cls : undefined,
-                    exclusive:      !!c.exclusive,
+                    symmetry:   true,
+                    applySym:   false,
+                    layerIndex: cls,
+                    exclusive:  !!c.exclusive,
                 });
             }
             return;
@@ -349,19 +347,18 @@ function FluidEmitterWorker(options = {}) {
             const vy = Math.sin(aim) * effForce;
             const cls = resolveTargetClass(Math.floor((mStep - 1) / 45), layerCount);
             ctx.splat({
-                pointA:         [px, py],
+                pointA:     [px, py],
                 vx,
                 vy,
-                color:          resolveColor(0, effAlpha),
-                alpha:          effAlpha,
-                radius:         effRadius,
-                shape:          c.shape,
-                mode:           activeMode,
-                symmetry:       true,
-                applySym:       false,
-                layerIndex:     cls,
-                orbitTileClass: isCycle ? cls : undefined,
-                exclusive:      !!c.exclusive,
+                color:      resolveColor(0, effAlpha),
+                alpha:      effAlpha,
+                radius:     effRadius,
+                shape:      c.shape,
+                mode:       activeMode,
+                symmetry:   true,
+                applySym:   false,
+                layerIndex: cls,
+                exclusive:  !!c.exclusive,
             });
             return;
         }
@@ -376,19 +373,18 @@ function FluidEmitterWorker(options = {}) {
             const dir = hash01(idx * 53 + 7) * 2 * Math.PI;
             const cls = resolveTargetClass(idx - 1, layerCount);
             ctx.splat({
-                pointA:         [ox + Math.cos(ang) * r, oy + Math.sin(ang) * r],
-                vx:             Math.cos(dir) * effForce,
-                vy:             Math.sin(dir) * effForce,
-                color:          resolveColor(hash01(idx * 71 + 11), effAlpha),
-                alpha:          effAlpha,
-                radius:         effRadius,
-                shape:          c.shape,
-                mode:           activeMode,
-                symmetry:       true,
-                applySym:       false,
-                layerIndex:     cls,
-                orbitTileClass: isCycle ? cls : undefined,
-                exclusive:      !!c.exclusive,
+                pointA:     [ox + Math.cos(ang) * r, oy + Math.sin(ang) * r],
+                vx:         Math.cos(dir) * effForce,
+                vy:         Math.sin(dir) * effForce,
+                color:      resolveColor(hash01(idx * 71 + 11), effAlpha),
+                alpha:      effAlpha,
+                radius:     effRadius,
+                shape:      c.shape,
+                mode:       activeMode,
+                symmetry:   true,
+                applySym:   false,
+                layerIndex: cls,
+                exclusive:  !!c.exclusive,
             });
             return;
         }
@@ -409,7 +405,6 @@ function FluidEmitterWorker(options = {}) {
                 const px = ox + dx * nozzleStandOff;
                 const py = oy + dy * nozzleStandOff;
                 const cls = resolveTargetClass(i, layerCount);
-                // Omit orbitTileClass so custom nozzle always emits right at its dragged handle (ox, oy)
                 ctx.splat({
                     pointA:     [px, py],
                     vx:         dx * effForce,
@@ -451,19 +446,18 @@ function FluidEmitterWorker(options = {}) {
 
                 const cls = resolveTargetClass(i, layerCount);
                 ctx.splat({
-                    pointA:         [px, py],
-                    vx:             dirX * effForce,
-                    vy:             dirY * effForce,
-                    color:          resolveColor(i / count, effAlpha),
-                    alpha:          effAlpha,
-                    radius:         effRadius,
-                    shape:          c.shape,
-                    mode:           activeMode,
-                    symmetry:       true,
-                    applySym:       false,
-                    layerIndex:     cls,
-                    orbitTileClass: isCycle ? cls : undefined,
-                    exclusive:      !!c.exclusive,
+                    pointA:     [px, py],
+                    vx:         dirX * effForce,
+                    vy:         dirY * effForce,
+                    color:      resolveColor(i / count, effAlpha),
+                    alpha:      effAlpha,
+                    radius:     effRadius,
+                    shape:      c.shape,
+                    mode:       activeMode,
+                    symmetry:   true,
+                    applySym:   false,
+                    layerIndex: cls,
+                    exclusive:  !!c.exclusive,
                 });
             }
         }

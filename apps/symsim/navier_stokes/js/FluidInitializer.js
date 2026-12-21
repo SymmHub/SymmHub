@@ -168,9 +168,8 @@ function FluidInitializer(options = {}) {
                 ringAspect:     c.ringAspect,
                 mode:           'both',
                 symmetry:       true,
-                applySym:       false,
-                layerIndex:     i % layerCount,
-                orbitTileClass: i % layerCount,
+                applySym:   false,
+                layerIndex: i % layerCount,
             });
         }
     }
@@ -211,9 +210,8 @@ function FluidInitializer(options = {}) {
                 ringAspect:     c.ringAspect,
                 mode:           'both',
                 symmetry:       true,
-                applySym:       false,
-                layerIndex:     (2 * i) % layerCount,
-                orbitTileClass: (2 * i) % layerCount,
+                applySym:   false,
+                layerIndex: (2 * i) % layerCount,
             });
             ctx.splat({
                 pointA:         [cx - nx * sep, cy - ny * sep],
@@ -226,9 +224,8 @@ function FluidInitializer(options = {}) {
                 ringAspect:     c.ringAspect,
                 mode:           'both',
                 symmetry:       true,
-                applySym:       false,
-                layerIndex:     (2 * i + 1) % layerCount,
-                orbitTileClass: (2 * i + 1) % layerCount,
+                applySym:   false,
+                layerIndex: (2 * i + 1) % layerCount,
             });
         }
     }
@@ -295,8 +292,6 @@ function FluidInitializer(options = {}) {
             progLayers.setUniforms(UV_QUAD_UNI);
             progLayers.setUniforms({
                 uLayerCount: dyeLayers.layerCount,
-                uColorCount: dyeLayers.colorCount || dyeLayers.layerCount,
-                uOrbitGrid:  !!dyeLayers.orbitGrid,
                 uScale:      c.noiseScale,
                 uOffset:     offset,
                 uAlpha:      c.splatAlpha,

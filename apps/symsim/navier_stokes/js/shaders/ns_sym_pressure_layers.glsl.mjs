@@ -23,7 +23,6 @@ uniform sampler2D uGroupData;
 uniform int   uLayerIndex;
 uniform uint  uPermSize;
 uniform bool  uUseOrbit;
-uniform bool  uOrbitGrid;
 uniform int   uIterations;
 uniform float uSymMix;
 
@@ -87,13 +86,8 @@ void main() {
         return;
     }
 
-    int srcLayer;
-    if (uOrbitGrid) {
-        srcLayer = int(get_perm_val(currentPerm, uint(uLayerIndex)));
-    } else {
-        uvec4 invPerm = nsInvertPerm(currentPerm, uPermSize);
-        srcLayer = int(get_perm_val(invPerm, uint(uLayerIndex)));
-    }
+    uvec4 invPerm = nsInvertPerm(currentPerm, uPermSize);
+    int srcLayer = int(get_perm_val(invPerm, uint(uLayerIndex)));
     float p0 = nsSampleArray(uPressureLayers, uv0, srcLayer).x;
 
     outColor = vec4(mix(origVal.x, p0, uSymMix), 0.0, 0.0, 1.0);

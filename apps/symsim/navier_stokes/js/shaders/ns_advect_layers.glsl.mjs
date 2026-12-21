@@ -22,9 +22,7 @@ uniform highp sampler2DArray uVelocityLayers;
 uniform highp sampler2DArray uDyeLayers;
 uniform int   uSliceIndex;
 uniform int   uLayerCount;
-uniform int   uColorCount;
 uniform bool  uUseVelLayers;
-uniform bool  uOrbitGrid;
 uniform float uDt;
 uniform float uDissipation;
 
@@ -40,19 +38,15 @@ void main() {
         return;
     }
 
-    // Phase 6B: each dye channel j in this packed slice advects along its velocity layer.
-    // In Option A orbit grid (idx = c * N + d), all screen colors c in tile orbit class d
-    // share velocity layer v_d (vIdx = j % N).
+    // Phase 6B: each dye channel j in this packed slice advects along its own velocity layer v_j.
     int base = uSliceIndex * 4;
-    int nColors = max(1, uColorCount);
     float outCh[4];
     outCh[0] = 0.0; outCh[1] = 0.0; outCh[2] = 0.0; outCh[3] = 0.0;
 
     for (int ch = 0; ch < 4; ch++) {
         int j = base + ch;
         if (j >= uLayerCount) break;
-        int vIdx = uOrbitGrid ? (j - (j / nColors) * nColors) : j;
-        vec2 vel = nsSampleArray(uVelocityLayers, vUv, vIdx).xy;
+        vec2 vel = nsSampleArray(uVelocityLayers, vUv, j).xy;
         vec2 coord = clamp(vUv - 0.5 * uDt * mu * vel, vec2(0.0), vec2(1.0));
         vec4 s = nsSampleArray(uDyeLayers, coord, uSliceIndex);
         float val = (ch == 0) ? s.x : ((ch == 1) ? s.y : ((ch == 2) ? s.z : s.w));
