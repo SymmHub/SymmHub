@@ -14,9 +14,8 @@ Let $G$ be the parent orbifold group with fundamental domain $F$ and side pairin
 
 For a point $p$ folded into $p_0 = g(p) \in F$ via a sequence of side crossings $s_1, \dots, s_m$ with differential $Dg(p) = s_g(p) Q_g(p)$ ($Q_g \in O(2)$):
 
-- Using SymmHub's shared `Perm24FoldState` with `generatorPerms = cosetsToFoldPerms(cosets, useOrbit)` and `useOrbit`:
+- Using SymmHub's shared `Perm24FoldState` with `generatorPerms = cosetsToFoldPerms(cosets, false)` (cosets-only — `useOrbit` / `orbitGrid` was removed from Navier-Stokes so color symmetry matches Ginzburg-Landau in $O(N)$ storage up to $N = 24$, while `useOrbit` remains in SymChaos, SymDraw, and SymPix):
   - **By cosets (`useOrbit = false`):** $\pi(p) = c_{s_1} \circ \dots \circ c_{s_m} = C_w$.
-  - **By orbits (`useOrbit = true`):** $\pi(p) = c_{s_m}^{-1} \circ \dots \circ c_{s_1}^{-1} = C_w^{-1}$.
 - **Exact alignment with `ColorTiles`:** In `colorTiles.glsl.mjs`, a tile at $p$ carries screen color $\pi(p)[j]$ for home class $j$ in $F$.
 - **Separated dye boundary condition (in simulation space `[-1, 1]^2`):**
   A dye layer stored as class $j$ inside $F$ appears as class $\pi(p)[j]$ at tile $p$. Therefore, the symmetrization pass writes buffer layer $k$ at $p \notin F$ by sampling layer $j = \pi(p)^{-1}[k]$ at $p_0 = g(p) \in F$:
@@ -150,7 +149,7 @@ Where should the subgroup & palette controls live so they feel 100% native to Sy
 - Add a clean **`ColorSymConfig`** section inside **`FluidSymmetrizationWorker`** (which already owns orbifold folding and receives `setGroup` & `setGroupTables`!):
   - `colorMode`: `'off' | 'subgroup'` (default `'off'` — 100% backward compatible with Phases 1–5 presets!)
   - `SubgroupChooser` (`makeSubgroupChooser`): `maxIndex` (default `12`, up to `24`), `index`, `subgroup`, `cosets`, `status` (validation feedback via `cosetTableProblems`), menu (`Load table…`, `Use group's table`, `Copy presentation`, `Recalculate`).
-  - `useOrbit`: `ParamBool` (`false` = cosets, `true` = orbits — exact match with `Color Tiles` & `SymChaos`).
+- `FluidSymmetrizationWorker` runs cosets-only (matching `GLSymmetrizationWorker`); `useOrbit` stays in `ColorTiles`, SymChaos, SymDraw, and SymPix.
   - `placement`: `ParamInt` (`0 .. N-1`, swaps color `0` and `s` live without restarting!).
   - `inks`: `ParamChoice` (`'light' | 'mix' | 'print'`, default `'light'`).
   - `paperColor`: `ParamColor` (used by `'print'` and `'mix'`, default `'#0B0F1800'` / `'#FAF8F2FF'` for print).

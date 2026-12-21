@@ -333,9 +333,7 @@ function NavierStokesWorker(options = {}) {
                 uVelocityLayers: velLayers.readTex,
                 uDyeLayers:      dyeLayers.readTex,
                 uLayerCount:     dyeLayers.layerCount,
-                uColorCount:     dyeLayers.colorCount || dyeLayers.layerCount,
                 uUseVelLayers:   true,
-                uOrbitGrid:      !!dyeLayers.orbitGrid,
                 uDt:             c.deltaT,
                 uDissipation:    c.densityDissipation,
             });
@@ -541,9 +539,7 @@ function NavierStokesWorker(options = {}) {
                     uVelocityLayers: ctx.ensureDummyArrayTex ? ctx.ensureDummyArrayTex() : dyeLayers.readTex,
                     uDyeLayers:      dyeLayers.readTex,
                     uLayerCount:     dyeLayers.layerCount,
-                    uColorCount:     dyeLayers.colorCount || dyeLayers.layerCount,
                     uUseVelLayers:   false,
-                    uOrbitGrid:      !!dyeLayers.orbitGrid,
                     uDt:             c.deltaT,
                     uDissipation:    c.densityDissipation,
                 });

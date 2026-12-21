@@ -26,7 +26,6 @@ import {
     FLUID_COLOR_MODES,
     FLUID_VELOCITY_MODES,
     MAX_VEL_LAYERS,
-    MAX_ORBIT_COLORS,
     NavierStokesWorker,
     FluidInitializer,
     FluidEmitterWorker,
@@ -1076,329 +1075,9 @@ test('Phase 6B curated presets (wp_s632_3color_Hvel, wp_s442_4color_Hvel) run fu
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 7. Option A: Seam-Free N x N Orbit Coloring (2 <= N <= 6)
+// 7. Variable Emitting Sources (Custom Nozzle, Wandering Plumes, Noise Field, Pulsing & Handles)
 // ─────────────────────────────────────────────────────────────────────────────
-console.log('\n7. Option A: Seam-free N x N orbit coloring (wall continuity, N<=6 packing, transitions, H-vel)');
-
-test('Option A orbit folding produces 0 dye seams and 0 velocity seams across ALL walls & placements on non-abelian groups', () => {
-    const cases = [
-        { type: '2222', cosets: 'ba ba ba ba',    n: 2 },
-        { type: '442',  cosets: 'ba ba ba',       n: 2 },
-        { type: '632',  cosets: 'bca cab abc',    n: 3 },
-        { type: '*632', cosets: 'acb acb bac',    n: 3 },
-        { type: '*442', cosets: 'abdc bacd cdab', n: 4 },
-    ];
-
-    for (const tc of cases) {
-        const maker = new Group_WP({ type: tc.type, a: 0.55, b: 0.55, c: 0, angle_a: 0, angle_b: 90 });
-        const group = maker.getGroup();
-        const genPerms = cosetsToFoldPerms(tc.cosets, true);
-        const sidePerms = sidePermutations(group, genPerms, true);
-        const trs = group.getTransforms();
-        const n = tc.n;
-
-        // Deterministic distinct synthetic dye values u[c, d] and per-orbit-class velocities v[d] inside F
-        const dyeCell = (c, d) => 0.1 + 0.07 * c + 0.19 * d;
-        const velCell = (d) => [Math.cos(0.9 * d + 0.3), Math.sin(0.9 * d + 0.3)];
-
-        // Test home tile e and all 1-step & 2-step neighbor tiles around F
-        const fdCenter = [0.05, 0.04];
-        const sampleTiles = [fdCenter];
-        for (let g = 0; g < trs.length; g++) {
-            const p1 = transformWithFrame(trs[g], fdCenter).pnt;
-            sampleTiles.push(p1);
-            for (let h = 0; h < Math.min(2, trs.length); h++) {
-                sampleTiles.push(transformWithFrame(trs[h], p1).pnt);
-            }
-        }
-
-        let dyeSeams = 0;
-        let velSeams = 0;
-
-        for (const basePt of sampleTiles) {
-            const wFold = foldPointWithFrameAndPerm(group, basePt, sidePerms, true, 80);
-            for (let g = 0; g < trs.length; g++) {
-                // Local ghost point across side g of F, transported into tile w's neighborhood:
-                // ghostPt = trs[g](p0), worldPt = w_inv(ghostPt)
-                const ghostRes = transformWithFrame(trs[g], wFold.pnt);
-                const ghostFold = foldPointWithFrameAndPerm(group, ghostRes.pnt, sidePerms, true, 40);
-
-                // In tile w, world point across wall g folds with:
-                //   perm(w * u) = compose(ghostFold.perm, wFold.perm)  (verified Option A homomorphism!)
-                for (let placement = 0; placement < n; placement++) {
-                    const dTile = wFold.perm[placement];
-                    // Orbit class seen by fluidColorLayers on the neighbor tile w * u:
-                    const dNeighborScreen = ghostFold.perm[wFold.perm[placement]];
-                    // Orbit class pulled into layer dTile by nsSymDyeLayers / nsSymVelocityLayers (direct currentPerm!):
-                    const dGhostPull = ghostFold.perm[dTile];
-                    if (dNeighborScreen !== dGhostPull) dyeSeams++;
-
-                    for (let c = 0; c < n; c++) {
-                        if (Math.abs(dyeCell(c, dNeighborScreen) - dyeCell(c, dGhostPull)) > 1e-12) dyeSeams++;
-                    }
-
-                    // Velocity continuity: ghost pullback Q_ghost^T * v_{dGhostPull} matches neighbor tile velocity
-                    const vGhost = pullbackVector(ghostFold.Q, velCell(dGhostPull));
-                    const vNeighbor = pullbackVector(ghostFold.Q, velCell(dNeighborScreen));
-                    if (Math.hypot(vGhost[0] - vNeighbor[0], vGhost[1] - vNeighbor[1]) > 1e-10) velSeams++;
-                }
-            }
-        }
-
-        assert.equal(dyeSeams, 0, `${tc.type} Option A orbit mode must have 0 dye seams (got ${dyeSeams})`);
-        assert.equal(velSeams, 0, `${tc.type} Option A orbit mode must have 0 velocity seams (got ${velSeams})`);
-    }
-});
-
-test('Option A orbit packing (N*N up to N=6), N>6 cosets fallback, & lossless Cosets <-> Orbits preservation', () => {
-    const mock = sharedMock;
-    const dye = { width: 8, height: 8, read: { fbo: mock.gl.createFramebuffer(), attach() {} }, write: { fbo: mock.gl.createFramebuffer(), attach() {} }, swap() {} };
-    const ctx = createFluidContext({}, { simResolution: 8 });
-    ctx.init(mock, dye);
-
-    // Verify N x N packing for N = 2, 3, 4, 6
-    for (const [n, expectedLayers, expectedSlices] of [[2, 4, 1], [3, 9, 3], [4, 16, 4], [6, 36, 9]]) {
-        ctx.setColorSymState({ active: true, n, orbitGrid: true, useOrbit: true, cosets: 'dummy', generatorPerms: [], sidePerms: [] });
-        const dl = ctx.getDyeLayersBuffer();
-        assert.equal(dl.orbitGrid, true);
-        assert.equal(dl.colorCount, n);
-        assert.equal(dl.layerCount, expectedLayers, `N=${n} orbits must allocate ${expectedLayers} layers`);
-        assert.equal(dl.sliceCount, expectedSlices, `N=${n} orbits must pack into ${expectedSlices} slices`);
-        assert.equal(ctx.getDyeLayerCount(), n, 'getDyeLayerCount() must return screen color count N');
-        assert.ok(ctx.getStatusSuffix().includes('orbits'), 'status suffix must indicate orbits');
-    }
-
-    // Verify N > MAX_ORBIT_COLORS (6) gracefully falls back to Cosets in both FluidContext & FluidSymmetrizationWorker
-    assert.equal(MAX_ORBIT_COLORS, 6);
-    ctx.setColorSymState({ active: true, n: 8, orbitGrid: true, useOrbit: true, cosets: 'dummy', generatorPerms: [], sidePerms: [] });
-    assert.equal(ctx.getDyeLayersBuffer().orbitGrid, false, 'N=8 must fall back to Cosets');
-    assert.equal(ctx.getDyeLayersBuffer().layerCount, 8);
-    assert.equal(ctx.getDyeLayersBuffer().sliceCount, 2);
-
-    const maker = new Group_WP({ type: '*442', a: 0.55, b: 0.55, c: 0, angle_a: 0, angle_b: 90 });
-    const group = maker.getGroup();
-    const tbl8 = subgroupTable(maker.getPresentation(), { maxIndex: 8 });
-    const sub8 = tbl8.subgroups.find(s => s.index === 8);
-    assert.ok(sub8, '*442 must have an index-8 subgroup');
-    const symW = FluidSymmetrizationWorker({ colorMode: 'subgroup', cosets: sub8.cosets, useOrbit: true });
-    symW.init(mock, ctx);
-    symW.setGroup(group);
-    const st8 = symW.syncColorContext(false);
-    assert.equal(st8.n, 8);
-    assert.equal(st8.orbitGrid, false, 'worker must disable orbitGrid for N > 6');
-    assert.equal(st8.useOrbit, false, 'worker must fall back to effectiveUseOrbit=false for N > 6');
-    assert.ok(symW.getParams().colorStatus.getValue().includes('orbits max 6'),
-        `status must report max 6 fallback, got "${symW.getParams().colorStatus.getValue()}"`);
-
-    // Verify lossless Cosets -> Orbits -> Cosets round-trip preservation
-    ctx.setColorSymState({ active: true, n: 3, orbitGrid: false, useOrbit: false, placement: 1, cosets: 'acb acb bac', generatorPerms: [], sidePerms: [] });
-    let dl = ctx.getDyeLayersBuffer();
-    const p = 3 * 4;
-    mock.texStore.get(dl.readTex).slices[0][p + 0] = 0.21;
-    mock.texStore.get(dl.readTex).slices[0][p + 1] = 0.54;
-    mock.texStore.get(dl.readTex).slices[0][p + 2] = 0.87;
-
-    // Cosets (placement=1) -> Orbits (3x3, placement=1):
-    // j=0 -> screen color swapHome(0,1)=1 -> diag (1,1) = idx 4 (slice 1, ch 0)
-    // j=1 -> screen color swapHome(1,1)=0 -> diag (0,0) = idx 0 (slice 0, ch 0)
-    // j=2 -> screen color swapHome(2,1)=2 -> diag (2,2) = idx 8 (slice 2, ch 0)
-    ctx.setColorSymState({ active: true, n: 3, orbitGrid: true, useOrbit: true, placement: 1, cosets: 'acb acb bac', generatorPerms: [], sidePerms: [] });
-    dl = ctx.getDyeLayersBuffer();
-    let info = mock.texStore.get(dl.readTex);
-    assert.ok(Math.abs(info.slices[0][p + 0] - 0.54) < 1e-6, 'diag (0,0) gets coset home-0 color');
-    assert.ok(Math.abs(info.slices[1][p + 0] - 0.21) < 1e-6, 'diag (1,1) gets coset home-1 color');
-    assert.ok(Math.abs(info.slices[2][p + 0] - 0.87) < 1e-6, 'diag (2,2) gets coset home-2 color');
-    assert.equal(info.slices[0][p + 1], 0, 'off-diagonal (0,1) starts empty');
-
-    // Orbits (3x3) -> Cosets (3, placement=1): exact lossless round-trip!
-    ctx.setColorSymState({ active: true, n: 3, orbitGrid: false, useOrbit: false, placement: 1, cosets: 'acb acb bac', generatorPerms: [], sidePerms: [] });
-    dl = ctx.getDyeLayersBuffer();
-    info = mock.texStore.get(dl.readTex);
-    assert.ok(Math.abs(info.slices[0][p + 0] - 0.21) < 1e-6, 'round-trip coset layer 0 preserved');
-    assert.ok(Math.abs(info.slices[0][p + 1] - 0.54) < 1e-6, 'round-trip coset layer 1 preserved');
-    assert.ok(Math.abs(info.slices[0][p + 2] - 0.87) < 1e-6, 'round-trip coset layer 2 preserved');
-
-    // Orbits 3x3 -> Orbits 4x4: overlapping (c, d) preserved, new color/tile cells empty
-    ctx.setColorSymState({ active: true, n: 3, orbitGrid: true, useOrbit: true, placement: 0, cosets: 'acb acb bac', generatorPerms: [], sidePerms: [] });
-    dl = ctx.getDyeLayersBuffer();
-    // Seed off-diagonal cell (c=2, d=1) -> idx = 2*3+1 = 7 -> slice 1, ch 3
-    mock.texStore.get(dl.readTex).slices[1][p + 3] = 0.63;
-    ctx.setColorSymState({ active: true, n: 4, orbitGrid: true, useOrbit: true, placement: 0, cosets: 'abdc bacd cdab', generatorPerms: [], sidePerms: [] });
-    dl = ctx.getDyeLayersBuffer();
-    info = mock.texStore.get(dl.readTex);
-    // In 4x4, (c=2, d=1) -> idx = 2*4+1 = 9 -> slice 2, ch 1
-    assert.ok(Math.abs(info.slices[2][p + 1] - 0.63) < 1e-6, 'off-diagonal (2,1) remapped accurately on 3x3 -> 4x4');
-    // New color c=3, d=3 -> idx = 15 -> slice 3, ch 3 must be 0
-    assert.equal(info.slices[3][p + 3], 0, 'new cell (3,3) must start empty on 3x3 -> 4x4');
-});
-
-test('Option A orbit carve mask, fluidColorCompositeCPU, sampleDyeLayersAt, & sampleVelocityAt pullbackVector', () => {
-    const mock = sharedMock;
-    const maker = new Group_WP({ type: '*632', a: 0.55, b: 0.55, c: 0, angle_a: 0, angle_b: 90 });
-    const group = maker.getGroup();
-    const cosets = 'acb acb bac';
-    const genPerms = cosetsToFoldPerms(cosets, true);
-    const sidePerms = sidePermutations(group, genPerms, true);
-
-    const dye = { width: 16, height: 16, read: { fbo: mock.gl.createFramebuffer(), attach() {} }, write: { fbo: mock.gl.createFramebuffer(), attach() {} }, swap() {} };
-    const ctx = createFluidContext({}, { simResolution: 16 });
-    ctx.init(mock, dye);
-    ctx.setGroup(group);
-    ctx.setColorSymState({
-        active: true,
-        n: 3,
-        orbitGrid: true,
-        useOrbit: true,
-        velLayersActive: true,
-        placement: 1,
-        cosets,
-        generatorPerms: genPerms,
-        sidePerms,
-        inks: FLUID_INK_MIX,
-    });
-
-    // Exclusive Carve splat into screenClass=1, orbitTileClass=2 -> idx = 1*3 + 2 = 5 (slice 1, ch 1)
-    // Competing screen colors in SAME orbit tile class d=2 are (c=0,d=2)=idx 2 (slice 0, ch 2) and (c=2,d=2)=idx 8 (slice 2, ch 0).
-    // All d=0 and d=1 channels MUST have uCarveMask === 0!
-    mock.drawLog.length = 0;
-    ctx.splat({
-        pointA: [0.05, 0.04],
-        vx: 1, vy: 0,
-        alpha: 0.9,
-        mode: 'dye',
-        layerIndex: 1,
-        orbitTileClass: 2,
-        symmetry: false,
-        applySym: false,
-        exclusive: true,
-    });
-    const splats = mock.drawLog.filter(d => d.tag === 'nsSplatLayer');
-    assert.equal(splats.length, 3, '3x3 orbit grid draws all 3 slices');
-    assert.deepEqual(splats[0].uniforms.uCarveMask, [0, 0, 1, 0], 'slice 0 carves only (c=0, d=2) = ch 2');
-    assert.deepEqual(splats[1].uniforms.uChannelMask, [0, 1, 0, 0], 'slice 1 targets (c=1, d=2) = ch 1');
-    assert.deepEqual(splats[1].uniforms.uCarveMask, [0, 0, 0, 0], 'slice 1 has no other d=2 cells to carve');
-    assert.deepEqual(splats[2].uniforms.uCarveMask, [1, 0, 0, 0], 'slice 2 carves only (c=2, d=2) = ch 0');
-
-    // Seed all 9 cells in dyeLayers and 3 velocity slices, then test sampleDyeLayersAt & sampleVelocityAt
-    // at an exterior point whose fold Q is a 60/120 deg rotation (Q != Q^T) to verify exact pullbackVector!
-    const testPnt = [0.48, 0.37];
-    const folded = foldPointWithFrameAndPerm(group, testPnt, sidePerms, true, 80);
-    const dAtPt = folded.perm[1]; // placement = 1
-
-    const dl = ctx.getDyeLayersBuffer();
-    const dSlices = mock.texStore.get(dl.readTex).slices;
-    const gridConc = [0.11, 0.12, 0.13, 0.21, 0.22, 0.23, 0.31, 0.32, 0.33];
-    for (let idx = 0; idx < 9; idx++) {
-        const s = idx >> 2, ch = idx & 3;
-        for (let i = 0; i < dl.width * dl.height; i++) dSlices[s][i * 4 + ch] = gridConc[idx];
-    }
-    const sampledDye = ctx.sampleDyeLayersAt(testPnt);
-    assert.equal(sampledDye.length, 3);
-    for (let c = 0; c < 3; c++) {
-        assert.ok(Math.abs(sampledDye[c] - gridConc[c * 3 + dAtPt]) < 1e-6,
-            `orbit sampleDyeLayersAt screen color ${c} must equal cell (${c},${dAtPt})`);
-    }
-
-    const vl = ctx.getVelocityLayersBuffer();
-    const vSlices = mock.texStore.get(vl.readTex).slices;
-    const vByD = [[1.2, -0.5], [-0.7, 1.4], [0.9, 0.8]];
-    for (let d = 0; d < 3; d++) {
-        for (let i = 0; i < vl.width * vl.height; i++) {
-            vSlices[d][i * 4 + 0] = vByD[d][0];
-            vSlices[d][i * 4 + 1] = vByD[d][1];
-        }
-    }
-    const sampledVel = ctx.sampleVelocityAt(testPnt);
-    const expectedVel = pullbackVector(folded.Q, vByD[dAtPt]);
-    assert.ok(Math.hypot(sampledVel[0] - expectedVel[0], sampledVel[1] - expectedVel[1]) < 1e-6,
-        `orbit sampleVelocityAt must equal pullbackVector(Q, v[${dAtPt}])`);
-
-    // Verify fluidColorCompositeCPU with orbitGrid=true matches reading column d=perm[placement]
-    const colors = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-    const resOrbit = fluidColorCompositeCPU(gridConc, folded.perm, { orbitGrid: true, n: 3, placement: 1, colors, inks: FLUID_INK_LIGHT });
-    const colD = [gridConc[0 * 3 + dAtPt], gridConc[1 * 3 + dAtPt], gridConc[2 * 3 + dAtPt]];
-    const resDirect = fluidColorCompositeCPU(colD, [0, 1, 2], { placement: 0, colors, inks: FLUID_INK_LIGHT });
-    for (let ch = 0; ch < 4; ch++) {
-        assert.ok(Math.abs(resOrbit[ch] - resDirect[ch]) < 1e-12, `orbit CPU composite ch ${ch}`);
-    }
-});
-
-test('PipelineManager steps cleanly with useOrbit=true in BOTH shared (G) and per-class (H) modes on *632 & *442', () => {
-    const mock = sharedMock;
-    const pm = PipelineManager({
-        bufferFormat:  'RGBA32F',
-        gridSize:      64,
-        createContext: (api) => createFluidContext(api, { simResolution: 32 }),
-        createUITool:  (host) => createFluidSplatTool(host),
-        workerFactory: makeNSWorkerFactory,
-        defaultWorkers: (factory) => [
-            factory.getObject('FluidInitializer'),
-            factory.getObject('NavierStokesWorker'),
-            factory.getObject('FluidSymmetrizationWorker'),
-        ],
-    });
-    pm.init(mock);
-    const simCtx = pm.getSimContext();
-
-    const configs = [
-        { type: '*632', cosets: 'acb acb bac',    n: 3, velMode: FLUID_VELOCITY_MODES[0] },
-        { type: '*632', cosets: 'acb acb bac',    n: 3, velMode: FLUID_VELOCITY_MODES[1] },
-        { type: '*442', cosets: 'abdc bacd cdab', n: 4, velMode: FLUID_VELOCITY_MODES[0] },
-        { type: '*442', cosets: 'abdc bacd cdab', n: 4, velMode: FLUID_VELOCITY_MODES[1] },
-    ];
-
-    for (const cfg of configs) {
-        const maker = new Group_WP({ type: cfg.type, a: 0.55, b: 0.55, c: 0, angle_a: 0, angle_b: 90 });
-        const group = maker.getGroup();
-        const tables = makeGroupTables({
-            getPresentation: () => maker.getPresentation(),
-            makeWorker:      () => null,
-            makeNamesWorker: () => null,
-        });
-        tables.update();
-        pm.setGroupTables(tables);
-        pm.setGroup(group);
-
-        const symW = pm.getWorkers().find(w => w.getClassName() === 'FluidSymmetrizationWorker');
-        symW.getParams().colorMode.setValue('subgroup');
-        symW.getParams().cosets.setValue(cfg.cosets);
-        symW.getParams().useOrbit.setValue(true);
-        symW.getParams().velocityMode.setValue(cfg.velMode);
-
-        assert.equal(simCtx.isColorSymActive(), true);
-        const desc = pm.getPatternData().getFluidColorLayers();
-        assert.equal(desc.orbitGrid, true, `${cfg.type} ${cfg.velMode} exposes orbitGrid=true`);
-        assert.equal(desc.n, cfg.n);
-        assert.equal(desc.sliceCount, Math.ceil((cfg.n * cfg.n) / 4));
-
-        mock.drawLog.length = 0;
-        pm.singleStep();
-
-        const symDye = mock.drawLog.find(d => d.tag === 'nsSymDyeLayers');
-        assert.ok(symDye && symDye.uniforms.uOrbitGrid === true && symDye.uniforms.uColorCount === cfg.n && symDye.uniforms.uLayerCount === cfg.n * cfg.n,
-            `${cfg.type} ${cfg.velMode} nsSymDyeLayers must pass uOrbitGrid=true, uColorCount=${cfg.n}, uLayerCount=${cfg.n * cfg.n}`);
-
-        const advDye = mock.drawLog.find(d => d.tag === 'nsAdvectLayers');
-        assert.ok(advDye && advDye.uniforms.uOrbitGrid === true && advDye.uniforms.uColorCount === cfg.n,
-            `${cfg.type} ${cfg.velMode} nsAdvectLayers must pass uOrbitGrid=true, uColorCount=${cfg.n}`);
-
-        const prevComp = mock.drawLog.find(d => d.tag === 'nsPreviewComposite');
-        assert.ok(prevComp && prevComp.uniforms.uOrbitGrid === true && prevComp.uniforms.uColorCount === cfg.n,
-            `${cfg.type} ${cfg.velMode} nsPreviewComposite must pass uOrbitGrid=true, uColorCount=${cfg.n}`);
-
-        if (cfg.velMode === FLUID_VELOCITY_MODES[1]) {
-            const symVel = mock.drawLog.find(d => d.tag === 'nsSymVelocityLayers');
-            const symPres = mock.drawLog.find(d => d.tag === 'nsSymPressureLayers');
-            assert.ok(symVel && symVel.uniforms.uOrbitGrid === true, `${cfg.type} H-vel nsSymVelocityLayers uOrbitGrid=true`);
-            assert.ok(symPres && symPres.uniforms.uOrbitGrid === true, `${cfg.type} H-vel nsSymPressureLayers uOrbitGrid=true`);
-        }
-    }
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
-// 8. Variable Emitting Sources (Custom Nozzle, Wandering Plumes, Noise Field, Pulsing & Handles)
-// ─────────────────────────────────────────────────────────────────────────────
-console.log('\n8. Variable emitting sources (custom nozzle, wandering plumes, noise field, pulsing, handles)');
+console.log('\n7. Variable emitting sources (custom nozzle, wandering plumes, noise field, pulsing, handles)');
 
 test('all 3 noise-field emission shaders compile cleanly as GLSL ES 3.00', () => {
     const mock = sharedMock;
@@ -1413,8 +1092,8 @@ test('all 3 noise-field emission shaders compile cleanly as GLSL ES 3.00', () =>
             assert.ok(fs.includes('sampler2DArray'));
         }
         if (name === 'nsEmitNoiseLayers') {
-            assert.ok(fs.includes('uOrbitGrid'));
             assert.ok(fs.includes('uTargetClass'));
+            assert.equal(fs.includes('uOrbitGrid'), false, 'nsEmitNoiseLayers must not reference removed uOrbitGrid');
         }
     }
 });
@@ -1455,8 +1134,8 @@ test('FluidEmitterWorker defaults enabled=true, supports all 6 modes, pulse gati
     const maker = new Group_WP({ type: '*632', a: 0.55, b: 0.55, c: 0, angle_a: 0, angle_b: 90 });
     const group = maker.getGroup();
     const cosets = 'acb acb bac';
-    const genPerms = cosetsToFoldPerms(cosets, true);
-    const sidePerms = sidePermutations(group, genPerms, true);
+    const genPerms = cosetsToFoldPerms(cosets, false);
+    const sidePerms = sidePermutations(group, genPerms, false);
     const dye = { width: 16, height: 16, read: { fbo: mock.gl.createFramebuffer(), attach() {} }, write: { fbo: mock.gl.createFramebuffer(), attach() {} }, swap() {} };
     const ctx = createFluidContext({}, { simResolution: 16 });
     ctx.init(mock, dye);
@@ -1464,8 +1143,6 @@ test('FluidEmitterWorker defaults enabled=true, supports all 6 modes, pulse gati
     ctx.setColorSymState({
         active: true,
         n: 3,
-        orbitGrid: true,
-        useOrbit: true,
         velLayersActive: true,
         cosets,
         generatorPerms: genPerms,
@@ -1513,7 +1190,7 @@ test('FluidEmitterWorker defaults enabled=true, supports all 6 modes, pulse gati
     assert.ok(mock.drawLog.some(d => d.tag === 'nsSplatVelLayer'), 'velocity-only wandering plume must draw velocity');
     assert.equal(mock.drawLog.some(d => d.tag === 'nsSplatLayer'), false, 'velocity-only emitter must NOT draw dye');
 
-    // 3. Noise field mode in Option A Orbits + H-vel
+    // 3. Noise field mode in Cosets + H-vel
     const noiseField = FluidEmitterWorker({
         mode: 'noise field',
         emitMode: 'both',
@@ -1533,8 +1210,7 @@ test('FluidEmitterWorker defaults enabled=true, supports all 6 modes, pulse gati
     const emitVel = mock.drawLog.filter(d => d.tag === 'nsEmitNoiseVelLayer');
     const emitDye = mock.drawLog.filter(d => d.tag === 'nsEmitNoiseLayers');
     assert.equal(emitVel.length, 3, 'noise field H-vel must update all 3 velocity slices');
-    assert.equal(emitDye.length, 3, 'noise field 3x3 orbit dye must update all 3 packed dye slices');
-    assert.equal(emitDye[0].uniforms.uOrbitGrid, true);
+    assert.equal(emitDye.length, 1, 'noise field cosets 3-color dye must update 1 packed dye slice');
     assert.equal(emitDye[0].uniforms.uTargetClass, 2, 'colorClass "3" maps to 0-based targetClass 2');
     assert.equal(emitDye[0].uniforms.uExclusive, true);
 
@@ -1643,7 +1319,8 @@ test('new variable-source presets (wp_s632_3color_sources, wp_632_3color_noise) 
 
         assert.equal(simCtx.isColorSymActive(), true, `${file} color sym active`);
         assert.equal(simCtx.isVelLayersActive(), true, `${file} H-vel active`);
-        assert.equal(simCtx.getDyeLayersBuffer().orbitGrid, true, `${file} seam-free orbits active`);
+        assert.equal(simCtx.getDyeLayersBuffer().layerCount, 3, `${file} uses 3 coset layers`);
+        assert.equal(simCtx.getDyeLayersBuffer().sliceCount, 1, `${file} packs 3 coset layers into 1 slice`);
 
         mock.drawLog.length = 0;
         pm.singleStep();
@@ -1670,7 +1347,7 @@ test('new variable-source presets (wp_s632_3color_sources, wp_632_3color_noise) 
     assert.equal('saveSimData' in savedOff, false, 'saveSimData itself is not serialized');
 });
 
-test('SymChaos-compatible placement conjugation in NS cosets mode (632/632[3]) and untouched orbit mode', () => {
+test('SymChaos-compatible placement conjugation in NS cosets-only mode (632/632[3])', () => {
     const maker = new Group_WP({ type: '632', domainShape: '6-2-3-2 kite', a: 0.55, b: 0.55, c: 0, angle_a: 0, angle_b: 60 });
     const group = maker.getGroup();
     const rawCosets = 'acb bca cab acb';
@@ -1688,8 +1365,7 @@ test('SymChaos-compatible placement conjugation in NS cosets mode (632/632[3]) a
             return {
                 activeChanged: Boolean(prev?.active) !== Boolean(st?.active),
                 layerCountChanged: (prev?.n || 1) !== (st?.n || 1),
-                cosetsChanged: prevKey !== nextKey || Boolean(prev?.useOrbit) !== Boolean(st?.useOrbit),
-                orbitGridChanged: Boolean(prev?.orbitGrid) !== Boolean(st?.orbitGrid),
+                cosetsChanged: prevKey !== nextKey,
                 velModeChanged: Boolean(prev?.velLayersActive) !== Boolean(st?.velLayersActive),
             };
         },
@@ -1732,15 +1408,11 @@ test('SymChaos-compatible placement conjugation in NS cosets mode (632/632[3]) a
     p.placement.setValue(1);
     assert.deepEqual(symCalls, ['all'], 'H-vel placement switch must re-fold dye + velocity + pressure');
 
-    // Orbit mode (useOrbit=true) must NOT conjugate genPerms (already indexes d = perm[placement])
-    p.useOrbit.setValue(true);
-    p.placement.setValue(2);
-    assert.equal(lastState.orbitGrid, true);
-    assert.equal(lastState.placedCosets, rawCosets, 'orbit mode must keep raw unconjugated cosets');
-    assert.deepEqual(lastState.generatorPerms, cosetsToFoldPerms(rawCosets, true));
-    assert.equal(p.colorStatus.getValue().includes('p2'), false, 'orbit status must not emit coset conjugation tag');
+    // FluidSymmetrizationWorker is cosets-only (no useOrbit param exposed)
+    assert.equal('useOrbit' in p, false, 'NS FluidSymmetrizationWorker must not expose useOrbit');
+    assert.equal(lastState.useOrbit, false);
 
     assert.equal(reinitCalls, 0, 'placement switch must never call requestReinit()');
 });
 
-console.log(`\nAll ${passed} Phase 6A + 6B + Option A + Variable Emitter tests passed!\n`);
+console.log(`\nAll ${passed} Phase 6A + 6B + Variable Emitter tests passed!\n`);

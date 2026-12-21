@@ -36,7 +36,6 @@ import {
     fluidPaperRGBA,
     defaultLayerColors,
     MAX_COLORS_COUNT,
-    MAX_ORBIT_COLORS,
     saveBufferData,
     loadBufferData,
     fa2str,
@@ -390,22 +389,6 @@ export function createFluidContext(api = {}, options = {}) {
         }
     }
 
-    function uploadDyeSlices(gl, target, packedData, sliceCountOverride = null) {
-        const w = target.width, h = target.height;
-        const sliceLen = w * h * 4;
-        const count = Math.min(sliceCountOverride ?? target.sliceCount, target.sliceCount);
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-        for (let s = 0; s < count; s++) {
-            const sub = packedData.subarray(s * sliceLen, (s + 1) * sliceLen);
-            for (const tex of [target.readTex, target.writeTex]) {
-                gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
-                gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, s, w, h, 1, gl.RGBA, gl.FLOAT, sub);
-            }
-        }
-        gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    }
-
     function ensureDyeLayers() {
         if (!mGLCtx || !mGLCtx.gl) return null;
         const gl = mGLCtx.gl;
@@ -417,19 +400,14 @@ export function createFluidContext(api = {}, options = {}) {
         const w = dye ? dye.width : 512;
         const h = dye ? dye.height : 512;
         const n = Math.min(MAX_COLORS_COUNT, mColorSym.n | 0);
-        const orbitGrid = !!(mColorSym.orbitGrid && n <= MAX_ORBIT_COLORS);
-        const totalLayers = orbitGrid ? (n * n) : n;
-        const sliceCount = Math.max(1, Math.ceil(totalLayers / 4));
-        const nextPlacement = fluidPlacementOf(mColorSym);
+        const sliceCount = Math.max(1, Math.ceil(n / 4));
 
         if (mDyeLayers && mDyeLayers.width === w && mDyeLayers.height === h
-            && mDyeLayers.colorCount === n && mDyeLayers.layerCount === totalLayers
-            && mDyeLayers.sliceCount === sliceCount && !!mDyeLayers.orbitGrid === orbitGrid) {
+            && mDyeLayers.layerCount === n && mDyeLayers.sliceCount === sliceCount) {
             return mDyeLayers;
         }
 
-        // Preserve existing dye layers across color-count and Cosets <-> Orbits transitions;
-        // newly added color classes or orbit cells stay empty (0.0).
+        // Preserve existing dye layers across color-count changes; newly added classes stay empty (0.0).
         let prevLayers = null;
         let prevPlainSlice0 = null;
         if (mDyeLayers && mDyeLayers.width === w && mDyeLayers.height === h) {
@@ -450,10 +428,8 @@ export function createFluidContext(api = {}, options = {}) {
             writeFBOs:      sideB.fbos,
             width:          w,
             height:         h,
-            colorCount:     n,
-            layerCount:     totalLayers,
+            layerCount:     n,
             sliceCount,
-            orbitGrid,
             internalFormat: rgbaInt,
             swap() {
                 const t = this.readTex;   this.readTex   = this.writeTex;  this.writeTex  = t;
@@ -466,103 +442,35 @@ export function createFluidContext(api = {}, options = {}) {
         const pixCount = w * h;
         const sliceLen = pixCount * 4;
         if (prevLayers && prevLayers.data) {
-            const prevN = prevLayers.colorCount || prevLayers.layerCount;
-            const prevOrbit = !!prevLayers.orbitGrid;
-            const prevPlacement = ((prevLayers.placement | 0) % Math.max(1, prevN) + Math.max(1, prevN)) % Math.max(1, prevN);
-
-            if (!prevOrbit && !orbitGrid) {
-                // Cosets -> Cosets: fast slice copy for 0..min(prevN, n)-1
-                const keepN = Math.min(prevN, n);
-                const copySlices = Math.min(prevLayers.sliceCount, sliceCount, Math.ceil(keepN / 4));
-                if (copySlices > 0) {
-                    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-                    for (let s = 0; s < copySlices; s++) {
-                        const sub = new Float32Array(prevLayers.data.subarray(s * sliceLen, (s + 1) * sliceLen));
-                        const validCh = Math.min(4, keepN - s * 4);
-                        if (validCh < 4) {
-                            for (let i = 0; i < pixCount; i++) {
-                                const base = i * 4;
-                                for (let ch = validCh; ch < 4; ch++) sub[base + ch] = 0;
-                            }
-                        }
-                        for (const tex of [mDyeLayers.readTex, mDyeLayers.writeTex]) {
-                            gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
-                            gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, s, w, h, 1, gl.RGBA, gl.FLOAT, sub);
-                        }
-                    }
-                    gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
-                    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-                }
-            } else {
-                const dstData = new Float32Array(sliceLen * sliceCount);
-                const srcData = prevLayers.data;
-                const copyChannel = (srcIdx, dstIdx) => {
-                    const ss = srcIdx >> 2, sc = srcIdx & 3;
-                    const ds = dstIdx >> 2, dc = dstIdx & 3;
-                    const srcOff = ss * sliceLen + sc;
-                    const dstOff = ds * sliceLen + dc;
-                    for (let p = 0; p < pixCount; p++) {
-                        dstData[dstOff + 4 * p] = srcData[srcOff + 4 * p];
-                    }
-                };
-                const keepN = Math.min(prevN, n);
-                if (prevOrbit && orbitGrid) {
-                    // Orbits -> Orbits: preserve overlapping (c, d) cells
-                    for (let c = 0; c < keepN; c++) {
-                        for (let d = 0; d < keepN; d++) {
-                            copyChannel(c * prevN + d, c * n + d);
-                        }
-                    }
-                } else if (!prevOrbit && orbitGrid) {
-                    // Cosets -> Orbits: place each coset color c onto diagonal cell (c, c)
-                    for (let j = 0; j < prevN; j++) {
-                        const c = swapHome(j, prevPlacement);
-                        if (c < n) copyChannel(j, c * n + c);
-                    }
-                } else {
-                    // Orbits -> Cosets: preserve diagonal (c, c) and any home-tile (c, prevPlacement) ink
-                    for (let c = 0; c < keepN; c++) {
-                        const dstLayer = swapHome(c, nextPlacement);
-                        const ds = dstLayer >> 2, dc = dstLayer & 3;
-                        const dstOff = ds * sliceLen + dc;
-                        const diagIdx = c * prevN + c;
-                        const homeIdx = c * prevN + prevPlacement;
-                        const s1 = (diagIdx >> 2) * sliceLen + (diagIdx & 3);
-                        const s2 = (homeIdx >> 2) * sliceLen + (homeIdx & 3);
-                        if (diagIdx === homeIdx) {
-                            for (let p = 0; p < pixCount; p++) {
-                                dstData[dstOff + 4 * p] = srcData[s1 + 4 * p];
-                            }
-                        } else {
-                            for (let p = 0; p < pixCount; p++) {
-                                const a = srcData[s1 + 4 * p];
-                                const b = srcData[s2 + 4 * p];
-                                dstData[dstOff + 4 * p] = a > b ? a : b;
-                            }
-                        }
-                    }
-                }
-                uploadDyeSlices(gl, mDyeLayers, dstData);
-            }
-        } else if (prevPlainSlice0) {
-            if (orbitGrid) {
-                const dstData = new Float32Array(sliceLen * sliceCount);
-                const idx = nextPlacement * n + nextPlacement;
-                const ds = idx >> 2, dc = idx & 3;
-                const dstOff = ds * sliceLen + dc;
-                for (let p = 0; p < pixCount; p++) {
-                    dstData[dstOff + 4 * p] = prevPlainSlice0[4 * p];
-                }
-                uploadDyeSlices(gl, mDyeLayers, dstData);
-            } else {
+            const keepN = Math.min(prevLayers.layerCount, n);
+            const copySlices = Math.min(prevLayers.sliceCount, sliceCount, Math.ceil(keepN / 4));
+            if (copySlices > 0) {
                 gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-                for (const tex of [mDyeLayers.readTex, mDyeLayers.writeTex]) {
-                    gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
-                    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0, w, h, 1, gl.RGBA, gl.FLOAT, prevPlainSlice0);
+                for (let s = 0; s < copySlices; s++) {
+                    const sub = new Float32Array(prevLayers.data.subarray(s * sliceLen, (s + 1) * sliceLen));
+                    const validCh = Math.min(4, keepN - s * 4);
+                    if (validCh < 4) {
+                        for (let i = 0; i < pixCount; i++) {
+                            const base = i * 4;
+                            for (let ch = validCh; ch < 4; ch++) sub[base + ch] = 0;
+                        }
+                    }
+                    for (const tex of [mDyeLayers.readTex, mDyeLayers.writeTex]) {
+                        gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+                        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, s, w, h, 1, gl.RGBA, gl.FLOAT, sub);
+                    }
                 }
                 gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
                 gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
             }
+        } else if (prevPlainSlice0) {
+            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+            for (const tex of [mDyeLayers.readTex, mDyeLayers.writeTex]) {
+                gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+                gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0, w, h, 1, gl.RGBA, gl.FLOAT, prevPlainSlice0);
+            }
+            gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
         }
 
         return mDyeLayers;
@@ -709,10 +617,8 @@ export function createFluidContext(api = {}, options = {}) {
                 writeFBOs:      sideB.fbos,
                 width:          newSize,
                 height:         newSize,
-                colorCount:     src.colorCount,
                 layerCount:     src.layerCount,
                 sliceCount:     src.sliceCount,
-                orbitGrid:      src.orbitGrid,
                 internalFormat: rgbaInt,
                 swap() {
                     const t = this.readTex;   this.readTex   = this.writeTex;  this.writeTex  = t;
@@ -870,8 +776,6 @@ export function createFluidContext(api = {}, options = {}) {
         const prevActive     = !!(mColorSym && mColorSym.active);
         const prevN          = prevActive ? (mColorSym.n | 0) : 1;
         const prevCosets     = prevActive ? String(mColorSym.placedCosets || mColorSym.cosets || '') : '';
-        const prevUseOrbit   = prevActive ? !!mColorSym.useOrbit : false;
-        const prevOrbitGrid  = prevActive ? !!mColorSym.orbitGrid : false;
         const prevVelLayers  = !!(prevActive && mColorSym.velLayersActive);
         const nextDesc       = (desc && desc.active && (desc.n | 0) >= 2) ? desc : null;
         const nextVelLayers  = !!(nextDesc && nextDesc.velLayersActive && (nextDesc.n | 0) <= MAX_VEL_LAYERS);
@@ -888,8 +792,6 @@ export function createFluidContext(api = {}, options = {}) {
         const nextActive    = !!mColorSym;
         const nextN         = nextActive ? (mColorSym.n | 0) : 1;
         const nextCosets    = nextActive ? String(mColorSym.placedCosets || mColorSym.cosets || '') : '';
-        const nextUseOrbit  = nextActive ? !!mColorSym.useOrbit : false;
-        const nextOrbitGrid = nextActive ? !!mColorSym.orbitGrid : false;
 
         ensureDyeLayers();
         ensureVelLayers();
@@ -903,14 +805,13 @@ export function createFluidContext(api = {}, options = {}) {
         return {
             activeChanged:     prevActive !== nextActive,
             layerCountChanged: prevN !== nextN,
-            cosetsChanged:     (prevCosets !== nextCosets) || (prevUseOrbit !== nextUseOrbit),
-            orbitGridChanged:  prevOrbitGrid !== nextOrbitGrid,
+            cosetsChanged:     prevCosets !== nextCosets,
             velModeChanged:    prevVelLayers !== nextVelLayers,
         };
     }
 
     function isColorSymActive() {
-        return !!(mColorSym && mColorSym.active && mDyeLayers && mDyeLayers.colorCount >= 2);
+        return !!(mColorSym && mColorSym.active && mDyeLayers && mDyeLayers.layerCount >= 2);
     }
 
     function isVelLayersActive() {
@@ -943,7 +844,7 @@ export function createFluidContext(api = {}, options = {}) {
     }
 
     function getDyeLayerCount() {
-        return isColorSymActive() ? mDyeLayers.colorCount : 1;
+        return isColorSymActive() ? mDyeLayers.layerCount : 1;
     }
 
     function forEachDyeLayer(fn) {
@@ -969,7 +870,7 @@ export function createFluidContext(api = {}, options = {}) {
         const gl = mGLCtx.gl;
         const prog = NS_programs.getProgram(gl, 'nsPreviewComposite');
         const cs = mColorSym;
-        const n = mDyeLayers.colorCount;
+        const n = mDyeLayers.layerCount;
         const colorsFlat = new Float32Array(3 * MAX_COLORS_COUNT);
         const def = defaultLayerColors(Math.max(1, n));
         for (let c = 0; c < n; c++) {
@@ -984,12 +885,10 @@ export function createFluidContext(api = {}, options = {}) {
         prog.setUniforms(UV_QUAD_UNI);
         prog.setUniforms({
             uDyeLayers:   mDyeLayers.readTex,
-            uLayerCount:  mDyeLayers.layerCount,
-            uColorCount:  n,
+            uLayerCount:  n,
             uSliceCount:  mDyeLayers.sliceCount,
             uPlacement:   fluidPlacementOf(cs),
             uInkMode:     fluidInkModeId(cs.inks),
-            uOrbitGrid:   !!mDyeLayers.orbitGrid,
             uPaperColor:  new Float32Array(fluidPaperRGBA(cs.paper)),
             uLayerColors: colorsFlat,
             uLayerAlpha:  fluidColorLayerAlphas(cs),
@@ -1004,12 +903,10 @@ export function createFluidContext(api = {}, options = {}) {
         const cs = mColorSym;
         return {
             texture:        mDyeLayers.readTex,
-            n:              mDyeLayers.colorCount,
+            n:              mDyeLayers.layerCount,
             sliceCount:     mDyeLayers.sliceCount,
             generatorPerms: cs.generatorPerms,
             sidePerms:      cs.sidePerms,
-            useOrbit:       !!cs.useOrbit,
-            orbitGrid:      !!mDyeLayers.orbitGrid,
             placement:      fluidPlacementOf(cs),
             inks:           cs.inks || 'light',
             colors:         cs.colors,
@@ -1043,12 +940,11 @@ export function createFluidContext(api = {}, options = {}) {
     }
 
     function getStatusSuffix() {
-        const orbTag = (isColorSymActive() && mDyeLayers.orbitGrid) ? ' orbits' : '';
         if (isVelLayersActive()) {
-            return `vel ${mSimResolution}\u00B2\u00D7${mVelocityLayers.layerCount} (H) \u00B7 ${mDyeLayers.colorCount} colors${orbTag}`;
+            return `vel ${mSimResolution}\u00B2\u00D7${mVelocityLayers.layerCount} (H) \u00B7 ${mDyeLayers.layerCount} colors`;
         }
         if (isColorSymActive()) {
-            return `vel ${mSimResolution}\u00B2 \u00B7 ${mDyeLayers.colorCount} colors${orbTag}`;
+            return `vel ${mSimResolution}\u00B2 \u00B7 ${mDyeLayers.layerCount} colors`;
         }
         return `vel ${mSimResolution}\u00B2`;
     }
@@ -1114,12 +1010,9 @@ export function createFluidContext(api = {}, options = {}) {
         const gl = mGLCtx.gl;
         const prog = NS_programs.getProgram(gl, 'nsSplatLayer');
         const totalLayers = mDyeLayers.layerCount;
-        const colorCount = mDyeLayers.colorCount || totalLayers;
-        const isOrbit = !!mDyeLayers.orbitGrid;
         const safeIdx = ((layerIdx | 0) % totalLayers + totalLayers) % totalLayers;
         const targetSlice = Math.floor(safeIdx / 4);
         const targetCh = safeIdx - targetSlice * 4;
-        const targetOrbitClass = isOrbit ? (safeIdx % colorCount) : -1;
         const mask = [
             targetCh === 0 ? 1 : 0,
             targetCh === 1 ? 1 : 0,
@@ -1141,8 +1034,6 @@ export function createFluidContext(api = {}, options = {}) {
         });
 
         // Update ALL slices before swapping so non-target slices never go stale.
-        // In Option A orbit mode, Carve only attenuates competing screen colors inside
-        // the SAME orbit tile class `targetOrbitClass`, leaving other tiles untouched!
         for (let s = 0; s < mDyeLayers.sliceCount; s++) {
             const isTarget = (s === targetSlice);
             const carveMask = [0, 0, 0, 0];
@@ -1151,10 +1042,8 @@ export function createFluidContext(api = {}, options = {}) {
                 for (let ch = 0; ch < 4; ch++) {
                     const idx = s * 4 + ch;
                     if (idx >= totalLayers || idx === safeIdx) continue;
-                    if (!isOrbit || (idx % colorCount) === targetOrbitClass) {
-                        carveMask[ch] = 1;
-                        hasCarve = true;
-                    }
+                    carveMask[ch] = 1;
+                    hasCarve = true;
                 }
             }
             prog.setUniforms({
@@ -1207,49 +1096,13 @@ export function createFluidContext(api = {}, options = {}) {
         const stamps = [];
         if (colorActive) {
             const cs = mColorSym;
-            const n = mDyeLayers.colorCount;
-            const isOrbit = !!mDyeLayers.orbitGrid;
+            const n = mDyeLayers.layerCount;
             const placement = fluidPlacementOf(cs);
             const screenClass = ((opt.layerIndex ?? 0) % n + n) % n;
             const unswappedScreen = swapHome(screenClass, placement);
             const sidePerms = cs.sidePerms || [];
 
-            if (isOrbit) {
-                // Option A seam-free orbit grid: dye cell = screenClass * N + d, vel layer = d.
-                if (useSym) {
-                    const folded = foldPointWithFrameAndPerm(mGroup, pA, sidePerms, true, 80);
-                    const pA0 = folded.pnt;
-                    const pB0 = (pB === pA) ? pA0 : transformWithFrame(folded.refs, pB).pnt;
-                    const v0  = pushforwardVector(folded.Q, [vx, vy]);
-                    const dHome = Number.isInteger(opt.orbitTileClass)
-                        ? (((opt.orbitTileClass % n) + n) % n)
-                        : ((folded.perm && folded.perm.length === n) ? folded.perm[placement] : placement);
-                    stamps.push({ pA: pA0, pB: pB0, v: v0, dyeLayer: screenClass * n + dHome, velLayer: dHome });
-
-                    // Immediate crown neighbors across each side g of F:
-                    // A neighbor brush centered at nbA = tr(pA0) spills back into F where
-                    // nsSymDyeLayers pulls (c, dHome) from (c, nbFold.invPerm[dHome]).
-                    const directTrs = (typeof mGroup.getTransforms === 'function') ? mGroup.getTransforms() : [];
-                    const bound = 1.0 + 2.5 * radius;
-                    for (let g = 0; g < directTrs.length; g++) {
-                        const tr = directTrs[g];
-                        const nbA = transformWithFrame(tr, pA0);
-                        if (Math.max(Math.abs(nbA.pnt[0]), Math.abs(nbA.pnt[1])) > bound) continue;
-                        const nbB = (pB === pA) ? nbA.pnt : transformWithFrame(tr, pB0).pnt;
-                        const nbV = pushforwardVector(nbA.Q, v0);
-                        const nbFold = foldPointWithFrameAndPerm(mGroup, nbA.pnt, sidePerms, true, 20);
-                        const dNb = (nbFold.invPerm && nbFold.invPerm.length === n)
-                            ? nbFold.invPerm[dHome]
-                            : dHome;
-                        stamps.push({ pA: nbA.pnt, pB: nbB, v: nbV, dyeLayer: screenClass * n + dNb, velLayer: dNb });
-                    }
-                } else {
-                    const dHome = Number.isInteger(opt.orbitTileClass)
-                        ? (((opt.orbitTileClass % n) + n) % n)
-                        : placement;
-                    stamps.push({ pA, pB, v: [vx, vy], dyeLayer: screenClass * n + dHome, velLayer: dHome });
-                }
-            } else if (useSym) {
+            if (useSym) {
                 const folded = foldPointWithFrameAndPerm(mGroup, pA, sidePerms, false, 80);
                 const pA0 = folded.pnt;
                 const pB0 = (pB === pA) ? pA0 : transformWithFrame(folded.refs, pB).pnt;
@@ -1338,7 +1191,7 @@ export function createFluidContext(api = {}, options = {}) {
     /**
      * Inject continuous drifting curl-noise velocity forcing and/or organic
      * simplex dye clouds (used by FluidEmitterWorker's `noise field` mode).
-     * Supports plain RGBA, Phase 6A Cosets, Phase 6B H-velocity, and Option A Orbits.
+     * Supports plain RGBA, Phase 6A Cosets, and Phase 6B H-velocity.
      */
     function emitNoiseField(opt = {}) {
         if (!mGLCtx || !mGLCtx.gl) return;
@@ -1421,8 +1274,6 @@ export function createFluidContext(api = {}, options = {}) {
                     prog.setUniforms({
                         uDyeLayers:   mDyeLayers.readTex,
                         uLayerCount:  mDyeLayers.layerCount,
-                        uColorCount:  mDyeLayers.colorCount || mDyeLayers.layerCount,
-                        uOrbitGrid:   !!mDyeLayers.orbitGrid,
                         uTargetClass: targetClass,
                         uPlacement:   fluidPlacementOf(mColorSym),
                         uScale:       scale,
@@ -1505,7 +1356,7 @@ export function createFluidContext(api = {}, options = {}) {
     function readDyeLayers() {
         if (!mGLCtx || !mGLCtx.gl || !isColorSymActive()) return null;
         const gl = mGLCtx.gl;
-        const { width: w, height: h, colorCount, layerCount, sliceCount, orbitGrid, readFBOs } = mDyeLayers;
+        const { width: w, height: h, layerCount, sliceCount, readFBOs } = mDyeLayers;
         const sliceLen = 4 * w * h;
         const data = new Float32Array(sliceLen * sliceCount);
         const tmp = new Float32Array(sliceLen);
@@ -1518,10 +1369,8 @@ export function createFluidContext(api = {}, options = {}) {
         return {
             width:      w,
             height:     h,
-            colorCount,
             layerCount,
             sliceCount,
-            orbitGrid:  !!orbitGrid,
             placement:  fluidPlacementOf(mColorSym),
             data,
         };
@@ -1652,10 +1501,8 @@ export function createFluidContext(api = {}, options = {}) {
             const dl = readDyeLayers();
             if (dl) {
                 out.dyeLayers = {
-                    colorCount: dl.colorCount,
                     layerCount: dl.layerCount,
                     sliceCount: dl.sliceCount,
-                    orbitGrid:  !!dl.orbitGrid,
                     width:      dl.width,
                     height:     dl.height,
                     packed: saveBufferData({
@@ -1742,35 +1589,27 @@ export function createFluidContext(api = {}, options = {}) {
         if (isVelLayersActive()) {
             const cs = mColorSym;
             const n = mVelocityLayers.layerCount;
-            const isOrbit = !!(mDyeLayers && mDyeLayers.orbitGrid);
             const placement = fluidPlacementOf(cs);
             let folded = null;
             let samplePnt = simPnt;
             if (mGroup && cs.sidePerms) {
-                folded = foldPointWithFrameAndPerm(mGroup, simPnt, cs.sidePerms, !!cs.useOrbit, 80);
+                folded = foldPointWithFrameAndPerm(mGroup, simPnt, cs.sidePerms, false, 80);
                 samplePnt = folded.pnt;
             }
-            let velSlice;
-            if (isOrbit) {
-                // Option A orbit velocity: slice d = perm[placement] directly
-                velSlice = (folded && folded.perm && folded.perm.length === n)
-                    ? folded.perm[placement] : placement;
-            } else {
-                let screenClass = Number.isInteger(screenClassHint) ? ((screenClassHint % n) + n) % n : null;
-                if (screenClass === null) {
-                    const classes = sampleDyeLayersAt(simPnt);
-                    if (Array.isArray(classes) && classes.length > 0) {
-                        let best = 0;
-                        for (let i = 1; i < classes.length; i++) if (classes[i] > classes[best]) best = i;
-                        screenClass = best;
-                    } else {
-                        screenClass = 0;
-                    }
+            let screenClass = Number.isInteger(screenClassHint) ? ((screenClassHint % n) + n) % n : null;
+            if (screenClass === null) {
+                const classes = sampleDyeLayersAt(simPnt);
+                if (Array.isArray(classes) && classes.length > 0) {
+                    let best = 0;
+                    for (let i = 1; i < classes.length; i++) if (classes[i] > classes[best]) best = i;
+                    screenClass = best;
+                } else {
+                    screenClass = 0;
                 }
-                const unswapped = swapHome(screenClass, placement);
-                velSlice = (folded && folded.invPerm && folded.invPerm.length === n)
-                    ? folded.invPerm[unswapped] : unswapped;
             }
+            const unswapped = swapHome(screenClass, placement);
+            const velSlice = (folded && folded.invPerm && folded.invPerm.length === n)
+                ? folded.invPerm[unswapped] : unswapped;
             const w = mVelocityLayers.width, h = mVelocityLayers.height;
             const px = Math.max(0, Math.min(w - 1, Math.floor((0.5 * samplePnt[0] + 0.5) * w)));
             const py = Math.max(0, Math.min(h - 1, Math.floor((0.5 * samplePnt[1] + 0.5) * h)));
@@ -1804,14 +1643,13 @@ export function createFluidContext(api = {}, options = {}) {
         if (!mGLCtx || !mGLCtx.gl || !isColorSymActive() || !simPnt) return null;
         const gl = mGLCtx.gl;
         const cs = mColorSym;
-        const n = mDyeLayers.colorCount;
-        const isOrbit = !!mDyeLayers.orbitGrid;
+        const n = mDyeLayers.layerCount;
         const placement = fluidPlacementOf(cs);
 
         let samplePnt = simPnt;
         let perm = null;
         if (mGroup && cs.sidePerms) {
-            const folded = foldPointWithFrameAndPerm(mGroup, simPnt, cs.sidePerms, !!cs.useOrbit, 80);
+            const folded = foldPointWithFrameAndPerm(mGroup, simPnt, cs.sidePerms, false, 80);
             samplePnt = folded.pnt;
             perm = folded.perm;
         }
@@ -1819,27 +1657,6 @@ export function createFluidContext(api = {}, options = {}) {
         const w = mDyeLayers.width, h = mDyeLayers.height;
         const px = Math.max(0, Math.min(w - 1, Math.floor((0.5 * samplePnt[0] + 0.5) * w)));
         const py = Math.max(0, Math.min(h - 1, Math.floor((0.5 * samplePnt[1] + 0.5) * h)));
-
-        if (isOrbit) {
-            // Option A orbit grid: tile orbit class d = perm[placement]; screen color c reads idx = c * N + d
-            const d = (perm && perm.length === n) ? perm[placement] : placement;
-            const byScreen = new Array(n).fill(0);
-            const tmp = new Float32Array(4);
-            let cachedSlice = -1;
-            for (let c = 0; c < n; c++) {
-                const idx = c * n + d;
-                const s = idx >> 2;
-                const ch = idx & 3;
-                if (s !== cachedSlice) {
-                    cachedSlice = s;
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, mDyeLayers.readFBOs[s].fbo);
-                    gl.readPixels(px, py, 1, 1, gl.RGBA, gl.FLOAT, tmp);
-                }
-                byScreen[c] = tmp[ch];
-            }
-            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-            return byScreen;
-        }
 
         const rawByHome = new Float32Array(n);
         const tmp = new Float32Array(4);
