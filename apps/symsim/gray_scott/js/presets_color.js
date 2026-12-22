@@ -16,4 +16,5 @@ wp_632_3color_02.json
 wp_632_3color_dihedral_d3.json
 wp_632_4color.json
 wp_2222_3color_d3.json
+wp_2222_2color_loops.json
 `;

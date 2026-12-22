@@ -122,7 +122,9 @@ function GrayScottWorker(options = {}) {
                 : autoMp;
             return { mp, useOrb: true };
         }
-        return { mp: resolveMetricParams(mGroup, 'euclidean', 1.0), useOrb: false };
+        const gScale = Number.isFinite(Number(c.metricScale)) ? Number(c.metricScale) : 1.0;
+        const useScaledEuc = Math.abs(gScale - 1.0) > 1e-6;
+        return { mp: resolveMetricParams(mGroup, 'euclidean', useScaledEuc ? gScale : 1.0), useOrb: useScaledEuc };
     }
 
     function getMetricParams() {

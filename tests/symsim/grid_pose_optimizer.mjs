@@ -89,6 +89,7 @@ const {
     analyzeGridPose,
     optimizeGridPose,
     recommendGridResolution,
+    scaleWorkersForGridResize,
     poseResampleMatrix,
     posesMatch,
     formatGridStats,
@@ -580,6 +581,101 @@ const sharedGLCtx = makeMockWebGL2();
     // Clipping tight oldPose steps up (capped at 1024 when starting at 512)
     const up = recommendGridResolution({ oldStats: { muMin: 3.0, stiffness: 1.5 }, newStats: { muMin: 0.5, stiffness: 1.2 }, oldSize: 512 });
     assert.equal(up.newSize, 1024, 'automatic upsize from 512 should cap at 1024');
+
+    // Multiple-of-16 alignment (no forced power-of-2 jump 256 -> 512)
+    const m16 = recommendGridResolution({ oldStats: { muMin: 1.0, stiffness: 1.0 }, newStats: { muMin: 1.4, stiffness: 1.0 }, oldSize: 512 });
+    assert.equal(m16.newSize, 368, 'nReq=365.7 should round up to multiple-of-16 (368)');
+    assert.equal(m16.newSize % 16, 0);
+    const m16Exact = recommendGridResolution({ oldStats: { muMin: 1.0, stiffness: 1.0 }, newStats: { muMin: 1.6, stiffness: 1.0 }, oldSize: 512 });
+    assert.equal(m16Exact.newSize, 320, 'nReq=320 should stay 320');
+
+    // scaleWorkersForGridResize: exact physical invariance & reversible dt/steps across 256 -> 384 -> 512 -> 256
+    const mkParam = (val) => { let v = val; return { getValue: () => v, setValue: (x) => { v = x; } }; };
+    const wp = {
+        useHMetric:   mkParam(false),
+        metric:       mkParam('auto'),
+        metricScale:  mkParam(1.0),
+        HMetricScale: mkParam(1.0),
+        DiffR:        mkParam(0.2097),
+        DiffG:        mkParam(0.105),
+        alphaDisp:    mkParam(0.0),
+        useLaplas9:   mkParam(true),
+        deltaT:       mkParam(0.8),
+        stepsCount:   mkParam(8),
+    };
+    const spf = mkParam(1);
+    const fakePattern = { getParams: () => ({ stepsPerFrame: spf }) };
+    const fakeGS = { getClassName: () => 'GrayScottWorker', getParams: () => wp };
+    // 256 -> 384 (r = 1.5) with real Group_WP & Group_KLM (exercises resolveMetricParams/analyzeGridPose)
+    const gWP = quiet(() => { const m = new Group_WP(); m.params.type = '333'; return m.getGroup(); });
+    scaleWorkersForGridResize({ pattern: fakePattern, workers: [fakeGS], oldSize: 256, newSize: 384, oldGroup: gWP });
+    approx(wp.metricScale.getValue(), 1.5, 1e-9, 'metricScale 256->384');
+    assert.ok(wp.deltaT.getValue() < 0.8 && wp.stepsCount.getValue() > 8, 'dt clamps & steps rise on 256->384');
+    const physTime384 = spf.getValue() * wp.stepsCount.getValue() * wp.deltaT.getValue();
+    approx(physTime384, 6.4, 0.35, 'physical time per frame preserved 256->384');
+    // 384 -> 512 (total r = 2.0)
+    scaleWorkersForGridResize({ pattern: fakePattern, workers: [fakeGS], oldSize: 384, newSize: 512, oldGroup: gWP });
+    approx(wp.metricScale.getValue(), 2.0, 1e-9, 'metricScale 384->512');
+    const physTime512 = spf.getValue() * wp.stepsCount.getValue() * wp.deltaT.getValue();
+    approx(physTime512, 6.4, 0.35, 'physical time per frame preserved 384->512');
+    // 512 -> 256 (round-trip back to original!)
+    scaleWorkersForGridResize({ pattern: fakePattern, workers: [fakeGS], oldSize: 512, newSize: 256, oldGroup: gWP });
+    approx(wp.metricScale.getValue(), 1.0, 1e-9, 'metricScale round-trip 512->256');
+    approx(wp.deltaT.getValue(), 0.8, 1e-9, 'deltaT relaxes cleanly back to 0.8 on 512->256');
+    assert.equal(wp.stepsCount.getValue(), 8, 'stepsCount relaxes cleanly back to 8 on 512->256');
+    assert.equal(spf.getValue(), 1, 'stepsPerFrame returns to 1');
+    // Non-Euclidean oldGroup path (exercises analyzeGridPose inside resolveMuMax)
+    const gDisk = quiet(() => { const m = new Group_KLM(); Object.assign(m.params, { K: 4, L: 4, M: 4 }); return m.getGroup(); });
+    scaleWorkersForGridResize({ pattern: fakePattern, workers: [fakeGS], oldSize: 256, newSize: 320, oldGroup: gDisk });
+    approx(wp.metricScale.getValue(), 320 / 256, 1e-9, 'metricScale non-Euclidean 256->320');
+
+    // Regression: Euclidean auto-fit (wp_2222_2color_mazes: 512 -> 192 with pose.scale 1.0 -> ~0.3628)
+    // must multiply metricScale by oldPose.scale / newPose.scale and use muMax=1.0 for CFL (not newStats.muMax).
+    const g2222 = quiet(() => new Group_WP({ type: '2222', a: 0.65, b: 0.65, c: 0, angle_a: 0, angle_b: 90 }).getGroup());
+    const idPose = { centerX: 0, centerY: 0, scale: 1, angle: 0, bendX: 0, bendY: 0 };
+    const opt2222 = optimizeGridPose({ worldGroup: g2222, metricMode: 'auto', oldPose: idPose, gridSize: 512, gridSizes: null, gridAlign: 16, minAutoSize: 128 });
+    assert.equal(opt2222.resolution.newSize, 192, 'wp_2222_2color_mazes auto-fit should pick 192');
+    const wpMaze = {
+        useHMetric:   mkParam(false),
+        metric:       mkParam('auto'),
+        metricScale:  mkParam(1.0),
+        HMetricScale: mkParam(1.0),
+        DiffR:        mkParam(0.2097),
+        DiffG:        mkParam(0.105),
+        alphaDisp:    mkParam(0.0),
+        useLaplas9:   mkParam(true),
+        deltaT:       mkParam(0.8),
+        stepsCount:   mkParam(8),
+    };
+    const fakeMazeGS = { getClassName: () => 'GrayScottWorker', getParams: () => wpMaze };
+    scaleWorkersForGridResize({
+        pattern: { getParams: () => ({ stepsPerFrame: mkParam(1) }) },
+        workers: [fakeMazeGS],
+        oldSize: 512,
+        newSize: opt2222.resolution.newSize,
+        oldPose: idPose,
+        newPose: opt2222.pose,
+        oldGroup: g2222,
+        oldStats: opt2222.oldStats,
+        newStats: opt2222.stats,
+    });
+    approx((wpMaze.metricScale.getValue() * opt2222.pose.scale) / 192, 1.0 / 512, 1e-9, 'wp_2222_2color_mazes world diffusion invariance');
+    assert.ok(wpMaze.metricScale.getValue() > 1.0, `Expected metricScale > 1 on wp_2222_2color_mazes auto-fit, got ${wpMaze.metricScale.getValue()}`);
+    approx(wpMaze.deltaT.getValue(), 0.8, 1e-9, 'wp_2222_2color_mazes deltaT must not be over-clamped by newStats.muMax');
+    assert.equal(wpMaze.stepsCount.getValue(), 8, 'wp_2222_2color_mazes stepsCount should remain 8');
+
+    // Same-size Euclidean pose zoom (e.g. oldSize === newSize === 192, pose.scale 1.0 -> 0.5) must still scale metricScale
+    wpMaze.metricScale.setValue(1.0);
+    scaleWorkersForGridResize({
+        pattern: { getParams: () => ({ stepsPerFrame: mkParam(1) }) },
+        workers: [fakeMazeGS],
+        oldSize: 192,
+        newSize: 192,
+        oldPose: idPose,
+        newPose: { ...idPose, scale: 0.5 },
+        oldGroup: g2222,
+    });
+    approx(wpMaze.metricScale.getValue(), 2.0, 1e-9, 'same-size Euclidean pose zoom doubles metricScale');
 
     // Tolerance test: exact boundary & idempotency
     const same = recommendGridResolution({ oldStats: { muMin: 1.2, stiffness: 1.4 }, newStats: { muMin: 1.2, stiffness: 1.4 }, oldSize: 512 });
