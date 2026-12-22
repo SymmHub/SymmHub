@@ -310,7 +310,7 @@ function GinzburgLandauWorker(options = {}) {
         const safeDa = Math.max(0.0, Number.isFinite(Number(par.Da)) ? Number(par.Da) : 2.0);
         const safeDb = Math.max(0.0, Number.isFinite(Number(par.Db)) ? Number(par.Db) : 2.0);
         const activeSym = !!(ctx && ctx.hasActiveSymmetrization && ctx.hasActiveSymmetrization());
-        const useOrbMetric = (mp.kind !== METRIC_KIND_EUCLIDEAN) || (par.metric !== 'auto');
+        const useOrbMetric = (mp.kind !== METRIC_KIND_EUCLIDEAN) || (par.metric !== 'auto') || (Math.abs((mp.gain ?? 1.0) - 1.0) > 1e-6);
         const manualFilter = !!(ctx && ctx.usesManualFilter && ctx.usesManualFilter());
         const twistState = (ctx && typeof ctx.isPhaseTwistActive === 'function' && ctx.isPhaseTwistActive())
             ? ctx.getColorSymState()

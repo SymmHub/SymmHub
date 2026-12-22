@@ -350,10 +350,19 @@ function makeHeadlessPipeline(extraOpts = {}) {
     await asUserGesture(() => {
         params.gridSize.setValue('1024');
     });
-    assert.equal(params.gridSize.getValue(), '1024');
+    assert.equal(params.gridSize.getValue(), 1024);
     assert.equal(pm.getGridSize(), 1024);
     pm.undo();
-    assert.equal(params.gridSize.getValue(), '512');
+    assert.equal(params.gridSize.getValue(), 512);
+
+    // Arbitrary non-POT integer gridSize (e.g. 300) supported directly
+    await asUserGesture(() => {
+        params.gridSize.setValue(300);
+    });
+    assert.equal(params.gridSize.getValue(), 300);
+    assert.equal(pm.getGridSize(), 300);
+    pm.undo();
+    assert.equal(params.gridSize.getValue(), 512);
 
     // 2f. External pushUndo & addUndoFlush
     let flushed = 0;
