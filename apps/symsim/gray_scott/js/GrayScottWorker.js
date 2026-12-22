@@ -51,11 +51,13 @@ const MAX_UNSYM_STEPS = 24;
 function GrayScottWorker(options = {}) {
 
     let mGLCtx          = null;
+    let mSimCtx         = options.simCtx || null;
     let mGroup          = null;
     let mGroupVersion   = 0;
     let mParams         = null;
     let mOnChange       = options.onChange || null;
     let mOnIdChange     = null;
+    let mOnDiagramToggle = null;
     let mKleinianTex    = null;
     let mKleinianKey    = '';
     let mDummyMetricTex = null;
@@ -79,6 +81,17 @@ function GrayScottWorker(options = {}) {
         metricScale:  options.metricScale  ?? 1.0,
         useLaplas9:   options.useLaplas9   ?? true,
         stepsCount:   options.stepsCount   ?? 8,
+        // Color-symmetry coupling parameters (Family 1 + optional Family 3 RPS)
+        miscibility:  options.miscibility  ?? 0.0,
+        crossInhib:   options.crossInhib   ?? 0.0,
+        cyclicAsym:   options.cyclicAsym   ?? 0.0,
+        symInterval:  options.symInterval  ?? 1,
+        // Phase 3: 1-buffer Complex / Signed Z_2 / Dihedral D_N phase-twist parameters
+        resonanceAmp: options.resonanceAmp ?? 0.012,
+        resonanceEps: options.resonanceEps ?? 0.08,
+        alphaDisp:    options.alphaDisp    ?? 0.0,
+        betaDisp:     options.betaDisp     ?? 0.0,
+        detuning:     options.detuning     ?? 0.0,
         boundary: {
             useBoundary: false,
             boundaryR:   0,
@@ -281,9 +294,10 @@ function GrayScottWorker(options = {}) {
 
     // ── lifecycle ─────────────────────────────────────────────────────────────
 
-    function init(glCtx) {
+    function init(glCtx, simCtx) {
         if (DEBUG) console.log(`${MYNAME}.init()`);
         mGLCtx = glCtx;
+        if (simCtx) mSimCtx = simCtx;
         if (glCtx?.gl) getMetricFormat(glCtx.gl);
         initFragments(gsFragments);
 
@@ -297,28 +311,239 @@ function GrayScottWorker(options = {}) {
         mGroup = group;
         mGroupVersion++;
         mKleinianKey = '';
+        if (mSimCtx && typeof mSimCtx.setMetricParams === 'function') {
+            mSimCtx.setMetricParams(resolveMetric().mp);
+        }
     }
 
     function getRequiredPrograms() {
         if (!mConfig.enabled) return [];
-        return [{
+        const list = [{
             builder:    GS_programs,
             name:       'gsSimulation',
             label:      'Gray-Scott PDE',
             weight:     1,
             expectedMs: 180,
         }];
+        if (mSimCtx && typeof mSimCtx.isColorSymActive === 'function' && mSimCtx.isColorSymActive()) {
+            list.push(
+                { builder: GS_programs, name: 'gsStepULayers', label: 'Color Gray-Scott Substrate', weight: 1, expectedMs: 140 },
+                { builder: GS_programs, name: 'gsStepVLayers', label: 'Color Gray-Scott Activators', weight: 1, expectedMs: 220 },
+            );
+        } else if (mSimCtx && typeof mSimCtx.isPhaseTwistActive === 'function' && mSimCtx.isPhaseTwistActive()) {
+            list.push(
+                { builder: GS_programs, name: 'gsStepPhaseTwist', label: 'Complex Phase-Twist Gray-Scott', weight: 1, expectedMs: 180 },
+            );
+        }
+        return list;
     }
 
     // ── processing ────────────────────────────────────────────────────────────
 
+    function processLayers(ctx) {
+        const uBuf = ctx.getSubstrateBuffer ? ctx.getSubstrateBuffer() : null;
+        const vLayers = ctx.getLayersBuffer ? ctx.getLayersBuffer() : null;
+        const cs = ctx.getColorSymState ? ctx.getColorSymState() : null;
+        if (!uBuf || !vLayers || !cs || !cs.active) return;
+
+        const gl = mGLCtx.gl;
+        const progU = GS_programs.getProgram(gl, 'gsStepULayers');
+        const progV = GS_programs.getProgram(gl, 'gsStepVLayers');
+        if (!progU || !progV) return;
+
+        const c = mConfig;
+        const b = c.boundary;
+        const { mp, useOrb } = resolveMetric();
+        if (typeof ctx.setMetricParams === 'function') ctx.setMetricParams(mp);
+        const metricTex = getMetricTexture(mp);
+        const stepsCount = Math.max(1, Math.round(c.stepsCount));
+        const symEvery = Math.max(0, Math.round(c.symInterval));
+        const activeSym = !!(ctx.hasActiveSymmetrization && ctx.hasActiveSymmetrization());
+        // Cyclic RPS chasing is strictly gated on cyclic shift groups (pi(G) <= Z_N, N >= 3)
+        const effAsym = (cs.isCyclic && vLayers.layerCount >= 3) ? (Number(c.cyclicAsym) || 0) : 0.0;
+        const effMisc = Math.max(0.0, Number.isFinite(Number(c.miscibility)) ? Number(c.miscibility) : 0.0);
+        const effInhib = Math.max(0.0, Number.isFinite(Number(c.crossInhib)) ? Number(c.crossInhib) : 0.0);
+
+        const sharedUni = {
+            u_aspect:           vLayers.height / vLayers.width,
+            u_scale:            0.5,
+            u_rotation:         0,
+            u_center:           [0.5, 0.5],
+            uLayerCount:        vLayers.layerCount,
+            uSliceCount:        vLayers.sliceCount,
+            killCoeff:          c.killCoeff,
+            feedCoeff:          c.feedCoeff,
+            killGradient:       c.killGradient,
+            feedGradient:       c.feedGradient,
+            deltaT:             c.deltaT,
+            DiffR:              c.DiffR,
+            DiffG:              c.DiffG,
+            useLaplas9:         !!c.useLaplas9,
+            useHMetric:         !!c.useHMetric,
+            HMetricScale:       c.HMetricScale,
+            uUseOrbifoldMetric: useOrb,
+            uMetricKind:        mp.kind,
+            uMetricCenter:      mp.center,
+            uMetricNormal:      mp.normal || [0, 1],
+            uMetricOffset:      mp.offset || 0,
+            uMetricRadius:      mp.radius,
+            uMetricGain:        mp.gain ?? 1.0,
+            uMetricMinMu:       mp.minMu,
+            uManualFilter:      mManualFilter,
+            ...(metricTex ? { uMetricTex: metricTex } : {}),
+            uMiscibility:       effMisc,
+            useBoundary:        b.useBoundary,
+            boundaryR:          b.boundaryR,
+            boundaryG:          b.boundaryG,
+            useDisk:            b.useDisk,
+            diskX:              b.diskX,
+            diskY:              b.diskY,
+            diskR:              b.diskR,
+        };
+
+        for (let i = 0; i < stepsCount; i++) {
+            gl.disable(gl.BLEND);
+            gl.viewport(0, 0, vLayers.width, vLayers.height);
+
+            // Step shared substrate U reading step-start U & V slices
+            progU.bind();
+            progU.setUniforms(sharedUni);
+            progU.setUniforms({
+                uSubstrate: uBuf.read,
+                uVLayers:   vLayers.readTex,
+                ...(metricTex ? { uMetricTex: metricTex } : {}),
+            });
+            progU.blit(uBuf.write);
+
+            // Step all packed V slices reading step-start U & V slices
+            progV.bind();
+            progV.setUniforms(sharedUni);
+            progV.setUniforms({
+                uCrossInhib: effInhib,
+                uCyclicAsym: effAsym,
+            });
+            for (let s = 0; s < vLayers.sliceCount; s++) {
+                progV.setUniforms({
+                    uSubstrate:  uBuf.read,
+                    uVLayers:    vLayers.readTex,
+                    uSliceIndex: s,
+                    ...(metricTex ? { uMetricTex: metricTex } : {}),
+                });
+                progV.blit(vLayers.writeFBOs[s]);
+            }
+
+            // Synchronous swap guarantees exact S_N symmetry across slices
+            uBuf.swap();
+            vLayers.swap();
+
+            if (activeSym && symEvery > 0 && ((i + 1) % symEvery === 0) && (i + 1) < stepsCount) {
+                ctx.applySymmetry('substep', { silent: true });
+            }
+        }
+
+        ctx.syncPreviewBuffer?.();
+    }
+
+    function processPhaseTwist(ctx) {
+        const pb = ctx.getPhaseBuffer ? ctx.getPhaseBuffer() : null;
+        const cs = ctx.getColorSymState ? ctx.getColorSymState() : null;
+        if (!pb || !cs || !cs.active) return;
+
+        const gl = mGLCtx.gl;
+        const prog = GS_programs.getProgram(gl, 'gsStepPhaseTwist');
+        if (!prog) return;
+
+        const c = mConfig;
+        const b = c.boundary;
+        const { mp, useOrb } = resolveMetric();
+        if (typeof ctx.setMetricParams === 'function') ctx.setMetricParams(mp);
+        const metricTex = getMetricTexture(mp);
+        const stepsCount = Math.max(1, Math.round(c.stepsCount));
+        const symEvery = Math.max(0, Math.round(c.symInterval));
+        const activeSym = !!(ctx.hasActiveSymmetrization && ctx.hasActiveSymmetrization());
+        const isDih = !!cs.isDihedral;
+        // Odd reflections in D_N conjugate Z -> conj(Z), which requires real diffusion & real detuning=0
+        const effAlphaDisp = isDih ? 0.0 : (Number(c.alphaDisp) || 0.0);
+        const effBetaDisp  = isDih ? 0.0 : (Number(c.betaDisp)  || 0.0);
+        const effDetuning  = isDih ? 0.0 : (Number(c.detuning)  || 0.0);
+        const effResAmp    = Number.isFinite(Number(c.resonanceAmp)) ? Number(c.resonanceAmp) : 0.0;
+        const effResEps    = Math.max(0.005, Number.isFinite(Number(c.resonanceEps)) ? Number(c.resonanceEps) : 0.08);
+
+        const stepUni = {
+            u_aspect:           pb.height / pb.width,
+            u_scale:            0.5,
+            u_rotation:         0,
+            u_center:           [0.5, 0.5],
+            killCoeff:          c.killCoeff,
+            feedCoeff:          c.feedCoeff,
+            killGradient:       c.killGradient,
+            feedGradient:       c.feedGradient,
+            deltaT:             c.deltaT,
+            DiffR:              c.DiffR,
+            DiffG:              c.DiffG,
+            useLaplas9:         !!c.useLaplas9,
+            useHMetric:         !!c.useHMetric,
+            HMetricScale:       c.HMetricScale,
+            uUseOrbifoldMetric: useOrb,
+            uMetricKind:        mp.kind,
+            uMetricCenter:      mp.center,
+            uMetricNormal:      mp.normal || [0, 1],
+            uMetricOffset:      mp.offset || 0,
+            uMetricRadius:      mp.radius,
+            uMetricGain:        mp.gain ?? 1.0,
+            uMetricMinMu:       mp.minMu,
+            uManualFilter:      mManualFilter,
+            uResonanceOrder:    cs.n,
+            uResonanceAmp:      effResAmp,
+            uResonanceEps:      effResEps,
+            uAlphaDisp:         effAlphaDisp,
+            uBetaDisp:          effBetaDisp,
+            uDetuning:          effDetuning,
+            useBoundary:        b.useBoundary,
+            boundaryR:          b.boundaryR,
+            boundaryG:          b.boundaryG,
+            useDisk:            b.useDisk,
+            diskX:              b.diskX,
+            diskY:              b.diskY,
+            diskR:              b.diskR,
+        };
+
+        for (let i = 0; i < stepsCount; i++) {
+            gl.disable(gl.BLEND);
+            gl.viewport(0, 0, pb.width, pb.height);
+            prog.bind();
+            prog.setUniforms(stepUni);
+            prog.setUniforms({
+                uPhaseBuffer: pb.read,
+                ...(metricTex ? { uMetricTex: metricTex } : {}),
+            });
+            prog.blit(pb.write);
+            pb.swap();
+
+            if (activeSym && symEvery > 0 && ((i + 1) % symEvery === 0) && (i + 1) < stepsCount) {
+                ctx.applySymmetry('substep', { silent: true });
+            }
+        }
+
+        ctx.syncPreviewBuffer?.();
+    }
+
     /**
-     * Run `stepsCount` Gray-Scott PDE steps on the shared buffer.
+     * Run `stepsCount` Gray-Scott PDE steps on the shared buffer (or color layers / phase-twist).
      * @param {DoubleFBO} buffer
      * @param {number}    time   — unused (kept for interface conformance)
      */
     function process(buffer, time, simContext) {
         if (!mConfig.enabled || !mGLCtx) return;
+        const ctx = simContext || mSimCtx;
+        if (ctx && typeof ctx.isPhaseTwistActive === 'function' && ctx.isPhaseTwistActive()) {
+            processPhaseTwist(ctx);
+            return;
+        }
+        if (ctx && typeof ctx.isColorSymActive === 'function' && ctx.isColorSymActive()) {
+            processLayers(ctx);
+            return;
+        }
 
         const gl      = mGLCtx.gl;
         const program = GS_programs.getProgram(gl, 'gsSimulation');
@@ -416,6 +641,15 @@ function GrayScottWorker(options = {}) {
             metric:       ParamChoice({ obj: c, key: 'metric',       choice: ['auto', 'legacy', ...METRIC_MODES.filter(m => m !== 'auto')], name: 'metric', tooltip: 'Conformal orbifold metric (follows pattern box bend; legacy preserves pre-2026 unbent H-metric presets)', onChange: notifyChange }),
             metricScale:  ParamFloat({  obj: c, key: 'metricScale',  min: 0.01, max: 10, step: 0.01,       name: 'metric scale', tooltip: 'Conformal metric diffusion scale', onChange: notifyChange }),
             useLaplas9:   ParamBool({   obj: c, key: 'useLaplas9',                                         name: '9-pt Laplacian', tooltip: 'Isotropic 9-point stencil', onChange: notifyChange }),
+            miscibility:  ParamFloat({  obj: c, key: 'miscibility',  min: 0.0, max: 2.0, step: 0.05,       name: 'miscibility (λ)', tooltip: '0 = winner-take-all territories, 1 = exact neutral Manakov, >1 = homogenizing blend', onChange: notifyChange }),
+            crossInhib:   ParamFloat({  obj: c, key: 'crossInhib',   min: 0.0, max: 10.0, step: 0.1,       name: 'cross inhib (κ)', tooltip: 'Extra cubic competition -κ V_k (Q - V_k^2) sharpening color walls', onChange: notifyChange }),
+            cyclicAsym:   ParamFloat({  obj: c, key: 'cyclicAsym',   min: -1.0, max: 1.0, step: 0.02,      name: 'RPS asym (γ)', tooltip: 'Conservative cyclic invasion +γ V_k (V_{k-1} - V_{k+1}) (cyclic Z_N, N>=3 only)', onChange: notifyChange }),
+            symInterval:  ParamInt({    obj: c, key: 'symInterval',  min: 0, max: 32, step: 1,             name: 'sym interval', tooltip: 'Substeps between Fold-LUT halo symmetrization in color mode (0 = end only)', onChange: notifyChange }),
+            resonanceAmp: ParamFloat({  obj: c, key: 'resonanceAmp', min: -0.1, max: 0.1, step: 0.001,     name: 'forcing (γ)', tooltip: 'Regularized N:1 resonant phase-locking (scale O(F+k), e.g. 0.005–0.03)', onChange: notifyChange }),
+            resonanceEps: ParamFloat({  obj: c, key: 'resonanceEps', min: 0.005, max: 0.5, step: 0.005,    name: 'forcing ε', tooltip: 'Regularization floor preventing blow-up for N >= 3', onChange: notifyChange }),
+            alphaDisp:    ParamFloat({  obj: c, key: 'alphaDisp',    min: -0.2, max: 0.2, step: 0.005,     name: 'disp α', tooltip: 'Diffusive phase dispersion (cyclic Z_N only; zeroed for dihedral D_N)', onChange: notifyChange }),
+            betaDisp:     ParamFloat({  obj: c, key: 'betaDisp',     min: -1.0, max: 1.0, step: 0.02,      name: 'disp β', tooltip: 'Nonlinear phase dispersion (cyclic Z_N only; zeroed for dihedral D_N)', onChange: notifyChange }),
+            detuning:     ParamFloat({  obj: c, key: 'detuning',     min: -0.2, max: 0.2, step: 0.005,     name: 'detuning (ω)', tooltip: 'Bulk phase rotation frequency (cyclic Z_N only; zeroed for dihedral D_N)', onChange: notifyChange }),
         };
         if (mPresetsPlot) {
             params.presetsPlot = ParamObj({ name: 'presets', obj: mPresetsPlot, serializable: false });
@@ -430,8 +664,12 @@ function GrayScottWorker(options = {}) {
 
     function getPanelParams() {
         const p = getParams();
+        const colorActive = !!(mSimCtx && typeof mSimCtx.isColorSymActive === 'function' && mSimCtx.isColorSymActive());
+        const twistActive = !!(mSimCtx && typeof mSimCtx.isPhaseTwistActive === 'function' && mSimCtx.isPhaseTwistActive());
+        const coupleFolder = ParamUiFolder({ name: 'color coupling', open: colorActive });
+        const twistFolder  = ParamUiFolder({ name: 'phase-twist (Z_N / D_N)', open: twistActive });
         const advFolder = ParamUiFolder({ name: 'diffusion & metric', open: false });
-        const gradRow   = ParamUiRow({ name: 'grad', tooltip: 'Spatial Feed / Kill gradient' });
+        const gradRow   = ParamUiRow({ name: 'grad', tooltip: 'Spatial Feed / Kill gradient (note: nonzero breaks color symmetry)' });
         const diffRow   = ParamUiRow({ name: 'diff', tooltip: 'Diffusion rates (Diff U, Diff V)' });
         const metricRow = ParamUiRow({ name: 'metric', tooltip: 'Hyperbolic metric & Laplacian stencil' });
         return {
@@ -439,6 +677,17 @@ function GrayScottWorker(options = {}) {
             feedCoeff:  p.feedCoeff,
             killCoeff:  p.killCoeff,
             stepsCount: p.stepsCount,
+            _coupleFolder: coupleFolder,
+            miscibility:   coupleFolder.contain(p.miscibility),
+            crossInhib:    coupleFolder.contain(p.crossInhib),
+            cyclicAsym:    coupleFolder.contain(p.cyclicAsym),
+            symInterval:   coupleFolder.contain(p.symInterval),
+            _twistFolder:  twistFolder,
+            resonanceAmp:  twistFolder.contain(p.resonanceAmp),
+            resonanceEps:  twistFolder.contain(p.resonanceEps),
+            alphaDisp:     twistFolder.contain(p.alphaDisp),
+            betaDisp:      twistFolder.contain(p.betaDisp),
+            detuning:      twistFolder.contain(p.detuning),
             _advFolder: advFolder,
             deltaT:     advFolder.contain(p.deltaT),
             _diffRow:   advFolder.contain(diffRow),
@@ -461,6 +710,49 @@ function GrayScottWorker(options = {}) {
             channels: 2,
             labels:   ['U', 'V'],
             strengthLabel: 'Strength',
+            drawToolName:  'pattern.gsColorBrush',
+            drawToolLabel: 'Use in Color Seed (D)',
+            onPick: (sample) => {
+                const anyColor = mSimCtx?.isAnyColorSymActive?.() ?? mSimCtx?.isColorSymActive?.();
+                if (!anyColor || !sample?.pnt) return;
+                const res = mSimCtx.sampleColorLayersAt?.(sample.pnt);
+                if (!res || !Array.isArray(res.classes) || res.classes.length === 0) return;
+                let bestIdx = Number.isInteger(res.dominantClass) ? res.dominantClass : 0;
+                if (!Number.isInteger(res.dominantClass)) {
+                    for (let i = 1; i < res.classes.length; i++) {
+                        if (res.classes[i] > res.classes[bestIdx]) bestIdx = i;
+                    }
+                }
+                if ((res.amp ?? res.classes[bestIdx]) > 0.005) {
+                    mSimCtx.setActiveClass?.(bestIdx);
+                }
+            },
+            formatSample: (vals, sample) => {
+                if (mSimCtx?.isPhaseTwistActive?.() && sample?.pnt) {
+                    const res = mSimCtx.sampleColorLayersAt?.(sample.pnt);
+                    if (res && Number.isFinite(res.amp)) {
+                        return `U:${res.u.toFixed(3)}  \u00B7  |Z|:${res.amp.toFixed(3)}  \u00B7  \u03C6:${res.phiDeg.toFixed(0)}\u00B0  \u00B7  Class ${(res.dominantClass | 0) + 1}`;
+                    }
+                }
+                if (mSimCtx?.isColorSymActive?.() && sample?.pnt) {
+                    const res = mSimCtx.sampleColorLayersAt?.(sample.pnt);
+                    if (res && Array.isArray(res.classes) && res.classes.length > 0) {
+                        let bestIdx = 0;
+                        for (let i = 1; i < res.classes.length; i++) {
+                            if (res.classes[i] > res.classes[bestIdx]) bestIdx = i;
+                        }
+                        const ranked = res.classes
+                            .map((v, i) => ({ i, v }))
+                            .filter(x => x.v > 0.005)
+                            .sort((a, b) => b.v - a.v)
+                            .slice(0, 3)
+                            .map(x => `c${x.i + 1}:${x.v.toFixed(2)}`)
+                            .join(' ');
+                        return `U:${res.u.toFixed(3)}  \u00B7  Class ${bestIdx + 1} [${ranked || '0.00'}]`;
+                    }
+                }
+                return null;
+            },
             presets: [
                 { label: 'Seed (0.5, 0.25)',  values: [0.5, 0.25, 0, 1] },
                 { label: 'Clear (1, 0)',      values: [1.0, 0.0,  0, 1] },
@@ -492,6 +784,8 @@ function GrayScottWorker(options = {}) {
         getParams,
         getPanelParams,
         getPresetsPlot: () => mPresetsPlot,
+        hasInlineDiagramButton: !!mPresetsPlot,
+        setOnDiagramToggle:     (fn) => { mOnDiagramToggle = fn; },
         getFeedKill:    () => [mConfig.feedCoeff, mConfig.killCoeff],
         getBrushInfo,
         getStepsCount:  () => mConfig.stepsCount,

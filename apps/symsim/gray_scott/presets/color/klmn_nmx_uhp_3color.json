@@ -1,0 +1,130 @@
+{
+  "name": "klmn_nmx_uhp_3color",
+  "appInfo": {
+    "appName": "SymRenderer.Group_KLx.PipelineManager.InversiveNavigator_v1",
+    "fileFormatRelease": 1
+  },
+  "params": {
+    "display": { "backgroundColor": "#0B0F18FF" },
+    "pattern": {
+      "patternParams": {
+        "className": "PipelineManager",
+        "params": {
+          "enabled": true,
+          "stepsPerFrame": 1,
+          "gridSize": "512",
+          "workers": {
+            "className": "ObjArray",
+            "params": {
+              "id": "workers",
+              "children": [
+                {
+                  "className": "GrayScottInitializer",
+                  "params": {
+                    "id": "GS initialization",
+                    "enabled": true,
+                    "initType": "noise",
+                    "colorInitType": "color patches",
+                    "seed": 53,
+                    "syncFeedKill": true,
+                    "noiseParams": { "noiseCell": 0.14, "noiseFactor": 0.45 }
+                  }
+                },
+                {
+                  "className": "GrayScottWorker",
+                  "params": {
+                    "id": "GS simulation",
+                    "enabled": true,
+                    "preset": "Mazes",
+                    "feedCoeff": 0.029,
+                    "killCoeff": 0.057,
+                    "feedGradient": 0,
+                    "killGradient": 0,
+                    "stepsCount": 8,
+                    "deltaT": 0.8,
+                    "DiffR": 0.2097,
+                    "DiffG": 0.105,
+                    "useHMetric": true,
+                    "metric": "auto",
+                    "metricScale": 1.5,
+                    "useLaplas9": true,
+                    "miscibility": 0.0,
+                    "crossInhib": 0.0,
+                    "cyclicAsym": 0.10,
+                    "symInterval": 1
+                  }
+                },
+                {
+                  "className": "GSSymmetrizationWorker",
+                  "params": {
+                    "id": "GS symmetrization",
+                    "enabled": true,
+                    "symIterations": 24,
+                    "symMix": 1.0,
+                    "colorMode": "subgroup",
+                    "maxIndex": 12,
+                    "cosets": "bca cab cab bca",
+                    "placement": 0,
+                    "inks": "light",
+                    "valueGain": 3.0,
+                    "paperColor": "#0b0f18",
+                    "colorMask": "",
+                    "palette": {
+                      "className": "ColorTiles",
+                      "params": {
+                        "palette": "custom",
+                        "edited": { "0": "#ff5f6d", "1": "#29d3c3", "2": "#ffd166" },
+                        "alphas": {}
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "patternTransform": { "centerX": 0, "centerY": 0, "scale": 1.5, "angle": 0 }
+    },
+    "visualization": {
+      "className": "VisualizationManager",
+      "params": {
+        "layers": {
+          "className": "ObjArray",
+          "params": {
+            "id": "layers",
+            "children": [
+              {
+                "className": "VisualizationImage",
+                "params": {
+                  "id": "image", "enabled": true, "useSymmetry": true, "opacity": 1,
+                  "frame": "fit", "interpolation": "linear", "dataSource": "rgba",
+                  "useMipmap": false, "imageId": "gs"
+                }
+              },
+              {
+                "className": "VisualizationColormap",
+                "params": {
+                  "id": "colormap", "enabled": false, "useSymmetry": true, "opacity": 1,
+                  "bufferSource": "gs", "dataSource": "u"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "symmetry": {
+      "groupType": "KLx",
+      "group": {
+        "className": "Group_KLx",
+        "params": {
+          "K": 3, "L": 2, "aspect": 0.5, "twist": 0, "shift": 0, "bend": 0,
+          "uhp": true, "s": false, "n35": 2, "n45": 2, "a3": 0, "a4": 180,
+          "use_n35": false, "use_n45": false, "s1": true, "s2": true, "s3": true, "s4": true, "s5": false
+        }
+      },
+      "options": { "iterations": 48 }
+    }
+  }
+}
