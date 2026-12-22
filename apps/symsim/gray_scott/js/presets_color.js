@@ -1,0 +1,14 @@
+export const presets=`
+wp_2222_2color_mazes.json
+wp_s632_3color_kaleidoscope.json
+wp_632_3color_rps_mazes.json
+wp_333_3color_manakov.json
+wp_s442_4color_print_coral.json
+wp_442_2color_uskate.json
+klm_444_2color_disk.json
+klmn_nmx_uhp_3color.json
+wp_2222_2color_signed_z2.json
+wp_632_3color_phase_twist.json
+wp_s632_3color_dihedral_d3.json
+wp_632_3color_phase_print.json
+`;

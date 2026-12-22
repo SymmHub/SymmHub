@@ -128,6 +128,7 @@ const { GinzburgLandauUpgradeData } = await import('../../apps/symsim/ginzburg_l
         { app: 'gray_scott',      js: 'apps/symsim/gray_scott/js/presets_wp_inv.js',      dir: 'apps/symsim/gray_scott/presets/wp_inv',      upgrader: GrayScottUpgradeData },
         { app: 'gray_scott',      js: 'apps/symsim/gray_scott/js/presets_klm.js',         dir: 'apps/symsim/gray_scott/presets/klm',         upgrader: GrayScottUpgradeData },
         { app: 'gray_scott',      js: 'apps/symsim/gray_scott/js/presets_klmn.js',        dir: 'apps/symsim/gray_scott/presets/klmn',        upgrader: GrayScottUpgradeData },
+        { app: 'gray_scott',      js: 'apps/symsim/gray_scott/js/presets_color.js',       dir: 'apps/symsim/gray_scott/presets/color',       upgrader: GrayScottUpgradeData },
         { app: 'ginzburg_landau', js: 'apps/symsim/ginzburg_landau/js/presets_wp.js',     dir: 'apps/symsim/ginzburg_landau/presets/wp',     upgrader: GinzburgLandauUpgradeData },
         { app: 'ginzburg_landau', js: 'apps/symsim/ginzburg_landau/js/presets_klm.js',    dir: 'apps/symsim/ginzburg_landau/presets/klm',    upgrader: GinzburgLandauUpgradeData },
         { app: 'ginzburg_landau', js: 'apps/symsim/ginzburg_landau/js/presets_klmn.js',   dir: 'apps/symsim/ginzburg_landau/presets/klmn',   upgrader: GinzburgLandauUpgradeData },
@@ -251,7 +252,20 @@ const { GinzburgLandauUpgradeData } = await import('../../apps/symsim/ginzburg_l
 // ═════════════════════════════════════════════════════════════════════════════
 {
     const gsShaders = readdirSync(join(ROOT, 'apps/symsim/gray_scott/js/shaders')).sort();
-    assert.deepEqual(gsShaders, ['grayScottShader.glsl.mjs', 'gsNoise1Shader.glsl.mjs', 'modules.js']);
+    assert.deepEqual(gsShaders, [
+        'grayScottShader.glsl.mjs',
+        'gsNoise1Shader.glsl.mjs',
+        'gs_common.glsl.mjs',
+        'gs_fold_lut.glsl.mjs',
+        'gs_init_layers.glsl.mjs',
+        'gs_phase_twist.glsl.mjs',
+        'gs_preview_composite.glsl.mjs',
+        'gs_splat_layer.glsl.mjs',
+        'gs_step_layers.glsl.mjs',
+        'gs_sym_layers.glsl.mjs',
+        'gs_sym_layers_direct.glsl.mjs',
+        'modules.js',
+    ]);
 
     const glShaders = readdirSync(join(ROOT, 'apps/symsim/ginzburg_landau/js/shaders')).sort();
     assert.deepEqual(glShaders, [
