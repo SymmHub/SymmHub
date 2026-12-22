@@ -174,7 +174,7 @@ function makeMockWebGL2() {
         attachShader: (p, sh) => { p.shaders.push(sh); },
         linkProgram: (p) => {
             const seen = new Set();
-            const re = /\buniform\s+(float|int|bool|vec2|vec3|vec4|sampler2D)\s+([A-Za-z_][A-Za-z0-9_]*)\s*;/g;
+            const re = /\buniform\s+(float|int|bool|vec2|vec3|vec4|sampler2D|sampler2DArray)\s+([A-Za-z_][A-Za-z0-9_]*)\s*;/g;
             for (const sh of p.shaders) {
                 let m;
                 while ((m = re.exec(sh.source)) !== null) {
@@ -187,6 +187,7 @@ function makeMockWebGL2() {
                         : typ === 'vec2' ? gl.FLOAT_VEC2
                         : typ === 'vec3' ? gl.FLOAT_VEC3
                         : typ === 'vec4' ? gl.FLOAT_VEC4
+                        : typ === 'sampler2DArray' ? 0x8DC1
                         : gl.SAMPLER_2D;
                     p.uniforms.push({ name, size: 1, type: glType });
                 }
@@ -612,7 +613,38 @@ const sharedGLCtx = makeMockWebGL2();
     assert.ok(lastResample && Array.isArray(lastResample.uniforms.uMapA), 'gridResample should bind uMapA');
     assert.equal(lastResample.uniforms.uHasGroup, true, 'gridResample should fold using oldGroup');
 
-    console.log(`  5. PASS  Grid resolution (${opt.resolution.oldSize}²->${opt.resolution.newSize}², ${opt.resolution.precisionGain.toFixed(1)}x finer, ${opt.resolution.totalSpeedup.toFixed(1)}x eff), poseResampleMatrix & PipelineManager.resampleToPose`);
+    // Regression check: gridResampleArray (isArray=true path used by multi-layer color-symmetry contexts)
+    let arrCalled = false;
+    const pmArr = PipelineManager({
+        workerFactory: () => ObjectFactory({ infoArray: [] }),
+        bufferFormat: 'RG32F',
+        gridSize: 64,
+        createContext: () => ({
+            resamplePose({ runResample, newSize, map }) {
+                const dummyTarget = { fbo: {}, width: newSize, height: newSize };
+                arrCalled = runResample({
+                    source: { __id: 999 },
+                    isArray: true,
+                    srcLayer: 0,
+                    target: dummyTarget,
+                    width: newSize,
+                    height: newSize,
+                    map,
+                    hasGroup: false,
+                    isVector: false,
+                });
+            },
+        }),
+    });
+    pmArr.init(sharedGLCtx);
+    pmArr.setGroup(gKlmn);
+    const okArr = pmArr.resampleToPose({ oldPose, newPose: opt.pose, newSize: 32, oldGroup: gKlmn, recordUndo: false });
+    assert.equal(okArr, true, 'PipelineManager.resampleToPose with array context should succeed');
+    assert.equal(arrCalled, true, 'gridResampleArray should compile and run cleanly with #define RESAMPLE_ARRAY 1');
+    const arrResample = sharedGLCtx.gl.__drawLog[sharedGLCtx.gl.__drawLog.length - 1];
+    assert.equal(arrResample.uniforms.uSrcLayer, 0, 'gridResampleArray should bind uSrcLayer');
+
+    console.log(`  5. PASS  Grid resolution (${opt.resolution.oldSize}²->${opt.resolution.newSize}², ${opt.resolution.precisionGain.toFixed(1)}x finer, ${opt.resolution.totalSpeedup.toFixed(1)}x eff), poseResampleMatrix, gridResample & gridResampleArray`);
 }
 
 console.log('ALL PHASE 1+2 GRID POSE & METRIC INVARIANCE TESTS PASSED!');
