@@ -580,18 +580,11 @@ console.log('=== Gray-Scott Color Symmetry Verification Suite ===\n');
     const s4 = resolveDihedralCharacter([[1, 0, 2, 3], [1, 2, 3, 0]], 4);
     assert.equal(s4, null, 'S_4 (order 24 > 8) must be rejected');
 
-    // Twist forward/inverse round-trip exactness T_pi(T_{pi^-1}(Z)) = Z and resonance equivariance
+    // Twist homomorphism & round-trip exactness T_pi(T_{pi^-1}(Z)) = Z for ALL elements of D_3 (incl. 3-cycles!)
     const fwdTwist = ([zx, zy], perm, n, allowDihedral) => {
         const s = perm[0];
         const y = (allowDihedral && n >= 3 && ((perm[1] - s + n) % n) === n - 1) ? -zy : zy;
         const a = (2 * Math.PI * s) / n;
-        return [zx * Math.cos(a) - y * Math.sin(a), zx * Math.sin(a) + y * Math.cos(a)];
-    };
-    const invTwist = ([zx, zy], invPerm, n, allowDihedral) => {
-        const s = invPerm[0];
-        const isRefl = allowDihedral && n >= 3 && ((invPerm[1] - s + n) % n) === n - 1;
-        const a = (isRefl ? 2 : -2) * Math.PI * s / n;
-        const y = isRefl ? -zy : zy;
         return [zx * Math.cos(a) - y * Math.sin(a), zx * Math.sin(a) + y * Math.cos(a)];
     };
     const invertPerm = (p) => { const q = new Array(p.length); for (let i = 0; i < p.length; i++) q[p[i]] = i; return q; };
@@ -601,9 +594,11 @@ console.log('=== Gray-Scott Color Symmetry Verification Suite ===\n');
         return [rx, ry];
     };
     const z0 = [0.37, -0.21];
-    for (const perm of d3.canonicalize(d3Perms)) {
+    const allD3 = [[0, 1, 2], [1, 2, 0], [2, 0, 1], [0, 2, 1], [1, 0, 2], [2, 1, 0]];
+    for (const perm of allD3) {
         const invP = invertPerm(perm);
-        const rt = fwdTwist(invTwist(z0, invP, 3, true), perm, 3, true);
+        // Brush formula: homeZ = T_{invPerm}(screenZ), displayed as T_perm(homeZ)
+        const rt = fwdTwist(fwdTwist(z0, invP, 3, true), perm, 3, true);
         approx(rt[0], z0[0], 1e-12, `D_3 round-trip re for ${perm}`);
         approx(rt[1], z0[1], 1e-12, `D_3 round-trip im for ${perm}`);
         // Equivariance of resonant force F(Z) = conj(Z)^(N-1) under real gamma
@@ -612,6 +607,14 @@ console.log('=== Gray-Scott Color Symmetry Verification Suite ===\n');
         approx(fTz[0], tFz[0], 1e-12, `D_3 resonance equivariance re for ${perm}`);
         approx(fTz[1], tFz[1], 1e-12, `D_3 resonance equivariance im for ${perm}`);
     }
+    // Verify GrayScottContext.splatPhaseTwist uses T_{invPerm} (not double-inverted) and getTransforms()
+    const ctxSrc = readFileSync(join(ROOT, 'apps/symsim/gray_scott/js/GrayScottContext.js'), 'utf8');
+    assert.ok(!ctxSrc.includes('applyInvDihedralTwistVec'),
+        'GrayScottContext must not double-invert via applyInvDihedralTwistVec');
+    assert.ok(!ctxSrc.includes('mGroup.getReverseITransforms'),
+        'GrayScottContext neighbor stamps must use direct mGroup.getTransforms()');
+    assert.ok(ctxSrc.includes('applyDihedralTwistVec(screenZ, folded.invPerm, n, allowDih)'),
+        'splatPhaseTwist must map screenZ to homeZ via T_{invPerm}');
 
     const cclSrc = readFileSync(join(ROOT, 'lib/shaders/complexColorLayers.glsl.mjs'), 'utf8');
     assert.ok(cclSrc.includes('uPhaseChannelOffset') && cclSrc.includes('uAllowDihedral'),

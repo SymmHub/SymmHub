@@ -191,6 +191,11 @@ export function resolveDihedralCharacter(perms, n) {
     };
 }
 
+/**
+ * Apply canonical dihedral/cyclic character twist T_q(Z) = exp(+i 2pi q[0]/N) * Z^(r_q).
+ * This is an exact homomorphism D_N -> O(2) (for both rotations r=+1 and reflections r=-1),
+ * so the inverse of T_perm is simply T_invPerm = applyDihedralTwistVec(z, invPerm, n, allowDihedral).
+ */
 function applyDihedralTwistVec(z, perm, n, allowDihedral) {
     if (!Array.isArray(perm) || perm.length < n || n < 2) return [z[0], z[1]];
     const s = perm[0] | 0;
@@ -201,21 +206,6 @@ function applyDihedralTwistVec(z, perm, n, allowDihedral) {
     const ang = (2 * Math.PI * s) / n;
     const cs = Math.cos(ang), sn = Math.sin(ang);
     return [z[0] * cs - zy * sn, z[0] * sn + zy * cs];
-}
-
-function applyInvDihedralTwistVec(z, invPerm, n, allowDihedral) {
-    if (!Array.isArray(invPerm) || invPerm.length < n || n < 2) return [z[0], z[1]];
-    const s = invPerm[0] | 0;
-    const isRefl = allowDihedral && n >= 3 && ((invPerm[1] - s + n) % n) === (n - 1);
-    if (isRefl) {
-        const ang = (2 * Math.PI * s) / n;
-        const cs = Math.cos(ang), sn = Math.sin(ang);
-        const zy = -z[1];
-        return [z[0] * cs - zy * sn, z[0] * sn + zy * cs];
-    }
-    const ang = (-2 * Math.PI * s) / n;
-    const cs = Math.cos(ang), sn = Math.sin(ang);
-    return [z[0] * cs - z[1] * sn, z[0] * sn + z[1] * cs];
 }
 
 /**
@@ -1337,13 +1327,13 @@ export function createGrayScottContext(api = {}) {
         if (mGroup && Array.isArray(cs.sidePerms) && cs.sidePerms.length > 0) {
             const folded = foldPointWithFrameAndPerm(mGroup, rawPt, cs.sidePerms, false);
             if (!folded.inDomain) return false;
-            const homeZ = applyInvDihedralTwistVec(screenZ, folded.invPerm, n, allowDih);
+            const homeZ = applyDihedralTwistVec(screenZ, folded.invPerm, n, allowDih);
             stamps.push({ pt: folded.pnt, z: homeZ });
 
-            const revTrs = (typeof mGroup.getReverseITransforms === 'function')
-                ? mGroup.getReverseITransforms() : [];
-            for (let g = 0; g < revTrs.length && g < cs.sidePerms.length; g++) {
-                const nb = transformWithFrame(revTrs[g], folded.pnt);
+            const dirTrs = (typeof mGroup.getTransforms === 'function')
+                ? mGroup.getTransforms() : [];
+            for (let g = 0; g < dirTrs.length && g < cs.sidePerms.length; g++) {
+                const nb = transformWithFrame(dirTrs[g], folded.pnt);
                 if (Math.abs(nb.pnt[0]) <= 1.25 && Math.abs(nb.pnt[1]) <= 1.25) {
                     stamps.push({ pt: nb.pnt, z: applyDihedralTwistVec(homeZ, cs.sidePerms[g], n, allowDih) });
                 }
@@ -1403,10 +1393,10 @@ export function createGrayScottContext(api = {}) {
                 ? folded.invPerm[unswapped] : unswapped;
             stamps.push({ pt: folded.pnt, layer: homeLayer });
 
-            const revTrs = (typeof mGroup.getReverseITransforms === 'function')
-                ? mGroup.getReverseITransforms() : [];
-            for (let g = 0; g < revTrs.length && g < cs.sidePerms.length; g++) {
-                const nb = transformWithFrame(revTrs[g], folded.pnt);
+            const dirTrs = (typeof mGroup.getTransforms === 'function')
+                ? mGroup.getTransforms() : [];
+            for (let g = 0; g < dirTrs.length && g < cs.sidePerms.length; g++) {
+                const nb = transformWithFrame(dirTrs[g], folded.pnt);
                 if (Math.abs(nb.pnt[0]) <= 1.25 && Math.abs(nb.pnt[1]) <= 1.25) {
                     stamps.push({ pt: nb.pnt, layer: cs.sidePerms[g][homeLayer] });
                 }
