@@ -714,8 +714,9 @@ function makeHeadlessPipeline(extraOpts = {}) {
     assert.equal(existsSync(join(symsimDir, 'css/boot-loader.css')), true, 'apps/symsim/css/boot-loader.css exists');
 
     // Verify all published HTML pages under apps/symsim (excluding local/ scratch dirs)
+    // (1 root + 12 gray_scott + 11 ginzburg_landau + 3 navier_stokes = 27)
     const htmlFiles = allFiles.filter(f => f.endsWith('.html'));
-    assert.equal(htmlFiles.length, 25, `Expected 25 published SymSim HTML pages, found ${htmlFiles.length}`);
+    assert.equal(htmlFiles.length, 27, `Expected 27 published SymSim HTML pages, found ${htmlFiles.length}`);
 
     for (const file of htmlFiles) {
         const html = readFileSync(file, 'utf8');

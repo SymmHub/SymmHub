@@ -37,6 +37,7 @@ import {
     evalPulseEnvelope,
     createFluidSplatTool,
     makeNSWorkerFactory,
+    FluidUpgradeData,
     PipelineManager,
     Group_WP,
     initFragments,
@@ -799,6 +800,12 @@ test('all 5 curated WP color presets load, validate, initialize, step, and expos
             'utf8'
         );
         const doc = JSON.parse(raw);
+        FluidUpgradeData.upgrade(doc);
+        const migratedField = doc.params.visualization?.params?.layers?.params?.children?.find(l => l.className === 'VisualizationField');
+        assert.ok(migratedField, `${pf.file} must migrate to VisualizationField`);
+        assert.equal(migratedField.params.inks, pf.inks, `${pf.file} migrated VisualizationField ink mode === ${pf.inks}`);
+        simCtx.setColorStyleGetter(() => ({ inks: migratedField.params.inks, valueGain: 1.0, paper: [0, 0, 0, 0], colors: null, paletteHex: null, alphas: null, mask: '' }));
+
         const wpCfg = doc.params.symmetry.group.params;
         const maker = new Group_WP(wpCfg);
         const group = maker.getGroup();
@@ -829,6 +836,11 @@ test('all 5 curated WP color presets load, validate, initialize, step, and expos
         assert.equal(desc.n, pf.n, `${pf.file} n === ${pf.n}`);
         assert.equal(desc.sliceCount, Math.ceil(pf.n / 4));
         assert.equal(desc.inks, pf.inks, `${pf.file} ink mode === ${pf.inks}`);
+        assert.equal(desc.hasExternalStyle, true, `${pf.file} descriptor reads external VisualizationField style`);
+        const symParamKeys = Object.keys(symWorker.getParams());
+        for (const movedKey of ['inks', 'paperColor', 'colorMask', 'palette']) {
+            assert.ok(!symParamKeys.includes(movedKey), `FluidSymmetrizationWorker must no longer own '${movedKey}'`);
+        }
 
         // Single step runs nsAdvectLayers, nsSymDyeLayers, and nsPreviewComposite
         mock.drawLog.length = 0;

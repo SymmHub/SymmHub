@@ -19,16 +19,12 @@ import {
     packFastFoldFloatData,
     createPerm24FoldState,
     makeSubgroupChooser,
-    ColorTiles,
     cosetsToFoldPerms,
     sidePermutations,
     cosetTableProblems,
     normalizeCosets,
-    hexToColor,
-    FLUID_INK_MODES,
-    FLUID_INK_LIGHT,
-    COMPLEX_WAVE_MODES,
-    COMPLEX_WAVE_AMPLITUDE,
+    conjugatePermsByPlacement,
+    formatPermWords,
     MAX_COLORS_COUNT,
     initFragments,
     GS_programs,
@@ -37,10 +33,8 @@ import {
     resolveDihedralCharacter,
     ParamBool,
     ParamChoice,
-    ParamColor,
     ParamFloat,
     ParamInt,
-    ParamObj,
     ParamString,
     ParamUiFolder,
 } from './modules.js';
@@ -56,27 +50,6 @@ const WORLD_QUAD_UNI = {
     u_rotation: 0.0,
     u_center:   [0.0, 0.0],
 };
-
-function parsePaperColor(hex, inkMode) {
-    if (inkMode === FLUID_INK_LIGHT) return [0, 0, 0, 0];
-    const c = hexToColor(hex || '#f7f5ef');
-    return [c.r, c.g, c.b, c.a];
-}
-
-function rgbFloatToHex(r, g, b) {
-    const ch = (v) => Math.max(0, Math.min(255, Math.round((+v || 0) * 255))).toString(16).padStart(2, '0');
-    return `#${ch(r)}${ch(g)}${ch(b)}`;
-}
-
-function conjugatePermsByPlacement(perms, n, s) {
-    if (!Array.isArray(perms) || !(s > 0) || s >= n) return perms;
-    const swap = (k) => (k === 0 ? s : (k === s ? 0 : k));
-    return perms.map(p => p.map((_, k) => swap(p[swap(k)])));
-}
-
-function formatPermWords(perms) {
-    return perms.map(p => String.fromCharCode(...p.map(k => 97 + k))).join(' ');
-}
 
 function GSSymmetrizationWorker(options = {}) {
 
@@ -102,37 +75,12 @@ function GSSymmetrizationWorker(options = {}) {
         symIterations: options.symIterations ?? 12,
         symMix:        options.symMix        ?? 1.0,
 
-        // Color symmetry (Family 1: subgroup, Family 4: phase-twist Z_N / D_N)
+        // Color symmetry algebra (visual styling now lives in VisualizationField)
         colorMode:     options.colorMode     ?? 'off',
         maxIndex:      options.maxIndex      ?? 12,
         cosets:        options.cosets        ?? '',
         placement:     options.placement     ?? 0,
-        waveMode:      options.waveMode      ?? COMPLEX_WAVE_AMPLITUDE,
-        waveFreq:      options.waveFreq      ?? 1.0,
-        phaseOffset:   options.phaseOffset   ?? 0.0,
-        inks:          options.inks          ?? FLUID_INK_LIGHT,
-        valueGain:     options.valueGain     ?? 2.8,
-        paperColor:    options.paperColor    ?? '#f7f5ef',
-        colorMask:     options.colorMask     ?? '',
     };
-
-    const mColorTiles = ColorTiles({
-        saveCount: false,
-        mask: {
-            get: () => mConfig.colorMask,
-            set: (v) => {
-                mConfig.colorMask = String(v || '');
-                mParams?.colorMask?.updateDisplay?.();
-                mColorTiles.updateStrip();
-                syncColorContext(false);
-                notifyChange();
-            },
-        },
-        onChange: () => {
-            syncColorContext(false);
-            notifyChange();
-        },
-    });
 
     function notifyChange() {
         if (mOnChange) mOnChange();
@@ -185,12 +133,6 @@ function GSSymmetrizationWorker(options = {}) {
             const canonSidePerms = mGroup ? sidePermutations(mGroup, canonGenPerms, false) : charInfo.canonicalize(rawSidePerms);
             const canonicalCosets = formatPermWords(canonGenPerms);
 
-            mColorTiles.setCount(n);
-            const raw = mColorTiles.getColors();
-            const colors = Array.from({ length: n }, (_, c) => [raw[4 * c], raw[4 * c + 1], raw[4 * c + 2]]);
-            const paletteHex = colors.map(([r, g, b]) => rgbFloatToHex(r, g, b));
-            const alphas = mColorTiles.getAlphas ? mColorTiles.getAlphas(n) : new Array(n).fill(1);
-
             const grpLabel = charInfo.isDihedral ? `D_${n}` : `Z_${n}`;
             mStatusRef.status = `${grpLabel} twist (1-buf \u00B7 ${n} colors)`;
 
@@ -207,16 +149,6 @@ function GSSymmetrizationWorker(options = {}) {
                 isCyclic:        !charInfo.isDihedral,
                 isDihedral:      charInfo.isDihedral,
                 placement:       0,
-                inks:            FLUID_INK_MODES.includes(mConfig.inks) ? mConfig.inks : FLUID_INK_LIGHT,
-                waveMode:        COMPLEX_WAVE_MODES.includes(mConfig.waveMode) ? mConfig.waveMode : COMPLEX_WAVE_AMPLITUDE,
-                waveFreq:        Math.max(0.5, Number(mConfig.waveFreq) || 1.0),
-                phaseOffset:     charInfo.isDihedral ? 0.0 : (Number(mConfig.phaseOffset) || 0.0),
-                valueGain:       Math.max(0.1, Number(mConfig.valueGain) || 2.8),
-                colors,
-                paletteHex,
-                alphas,
-                mask:            String(mConfig.colorMask || ''),
-                paper:           parsePaperColor(mConfig.paperColor, mConfig.inks),
             };
         }
 
@@ -225,12 +157,6 @@ function GSSymmetrizationWorker(options = {}) {
         const placedCosets = (placement > 0) ? formatPermWords(genPerms) : norm;
         const sidePerms = mGroup ? sidePermutations(mGroup, genPerms, false) : genPerms;
         const cyclic = isCyclicShiftGroup(sidePerms, n);
-
-        mColorTiles.setCount(n);
-        const raw = mColorTiles.getColors();
-        const colors = Array.from({ length: n }, (_, c) => [raw[4 * c], raw[4 * c + 1], raw[4 * c + 2]]);
-        const paletteHex = colors.map(([r, g, b]) => rgbFloatToHex(r, g, b));
-        const alphas = mColorTiles.getAlphas ? mColorTiles.getAlphas(n) : new Array(n).fill(1);
 
         const tags = ['cosets'];
         if (cyclic) tags.push('cyclic');
@@ -249,27 +175,22 @@ function GSSymmetrizationWorker(options = {}) {
             isCyclic:       cyclic,
             isDihedral:     false,
             placement,
-            inks:           FLUID_INK_MODES.includes(mConfig.inks) ? mConfig.inks : FLUID_INK_LIGHT,
-            valueGain:      Math.max(0.1, Number(mConfig.valueGain) || 2.8),
-            colors,
-            paletteHex,
-            alphas,
-            mask:           String(mConfig.colorMask || ''),
-            paper:          parsePaperColor(mConfig.paperColor, mConfig.inks),
         };
     }
 
     function syncColorContext(reinitOnLayoutChange = false) {
         const state = resolveSubgroupState();
-        mColorTiles.updateStrip();
         if (mParams?.colorStatus?.updateDisplay) mParams.colorStatus.updateDisplay();
         if (mParams?.placement && state && state.n >= 2) {
             if (typeof mParams.placement.setMax === 'function') mParams.placement.setMax(state.n - 1);
         }
         if (mSimCtx && typeof mSimCtx.setColorSymState === 'function') {
             const diff = mSimCtx.setColorSymState(state);
+            if (typeof options.onColorStateChanged === 'function' && state && state.active) {
+                options.onColorStateChanged(state);
+            }
             const loading = !!(mSimCtx.isLoading && mSimCtx.isLoading());
-            if (!loading && diff && diff.activeChanged && typeof options.onColorModeChanged === 'function') {
+            if (!loading && diff && (diff.activeChanged || diff.modeChanged || diff.layerCountChanged) && typeof options.onColorModeChanged === 'function') {
                 options.onColorModeChanged(!!(state && state.active), state);
             }
             if (reinitOnLayoutChange && !loading && diff && (diff.activeChanged || diff.modeChanged || diff.layerCountChanged || diff.cosetsChanged)) {
@@ -617,11 +538,6 @@ function GSSymmetrizationWorker(options = {}) {
         notifyChange();
     }
 
-    function onColorVisualParam() {
-        syncColorContext(false);
-        notifyChange();
-    }
-
     function makeParams() {
         const oc = notifyChange;
         mChooser = makeSubgroupChooser({
@@ -642,22 +558,14 @@ function GSSymmetrizationWorker(options = {}) {
             symIterations: ParamInt({    obj: mConfig, key: 'symIterations', min: 0, max: 100, step: 1, name: 'iterations', tooltip: 'Orbifold folding iterations', onChange: () => { mSimCtx?.invalidateFoldLut?.(); oc(); } }),
             symMix:        ParamFloat({  obj: mConfig, key: 'symMix',        min: 0, max: 1, step: 0.01, name: 'mix', tooltip: 'Symmetrization blend factor', onChange: oc }),
 
-            // Color symmetry parameters (Family 1: shared substrate U + N activators V_k)
+            // Color symmetry algebra (visual styling lives in VisualizationField)
             colorMode:     ParamChoice({ obj: mConfig, key: 'colorMode',   choice: GS_COLOR_MODES,     name: 'color sym',   tooltip: 'off (classic U/V), subgroup (shared U + N V_k layers), or phase-twist (1-buffer Z_N / dihedral D_N complex activator)', onChange: onColorModeChanged }),
             maxIndex:      ch.maxIndex,
             index:         ch.index,
             subgroup:      ch.subgroup,
             cosets:        ch.cosets,
             placement:     ParamInt({    obj: mConfig, key: 'placement',   min: 0, max: MAX_COLORS_COUNT - 1, step: 1, name: 'placement', tooltip: 'Conjugate subgroup placement on F (p\' = τ p τ)', onChange: onColorLayoutParam }),
-            waveMode:      ParamChoice({ obj: mConfig, key: 'waveMode',    choice: COMPLEX_WAVE_MODES, name: 'wave render', tooltip: 'Phase-twist wave extractor (amplitude recommended for Gray-Scott)', onChange: onColorVisualParam }),
-            waveFreq:      ParamFloat({  obj: mConfig, key: 'waveFreq',    min: 1.0, max: 8.0, step: 1.0, name: 'wave bands', tooltip: 'Harmonic multiplier for wave bands (phase-twist mode)', onChange: onColorVisualParam }),
-            phaseOffset:   ParamFloat({  obj: mConfig, key: 'phaseOffset', min: -180, max: 180, step: 1, name: 'phase shift', tooltip: 'Global phase rotation in degrees (cyclic Z_N only)', onChange: onColorVisualParam }),
-            inks:          ParamChoice({ obj: mConfig, key: 'inks',        choice: FLUID_INK_MODES,    name: 'ink blend',   tooltip: 'Commutative multi-layer ink blending mode', onChange: onColorVisualParam }),
-            valueGain:     ParamFloat({  obj: mConfig, key: 'valueGain',   min: 0.2, max: 8.0, step: 0.05, name: 'intensity', tooltip: 'Activator display gain (Gray-Scott V peaks ~0.25-0.45)', onChange: onColorVisualParam }),
-            paperColor:    ParamColor({  obj: mConfig, key: 'paperColor',  name: 'paper color', tooltip: 'Paper backdrop for print/mix inks', onChange: onColorVisualParam }),
-            colorMask:     ParamString({ obj: mConfig, key: 'colorMask',   name: 'color mask',  tooltip: 'Per-class visibility mask string', onChange: onColorVisualParam }),
             colorStatus:   ParamString({ obj: mStatusRef, key: 'status',   name: 'status',      tooltip: 'Active color symmetry status', readOnly: true, serializable: false }),
-            palette:       ParamObj({    name: 'palette', obj: mColorTiles }),
         };
     }
 
@@ -668,29 +576,18 @@ function GSSymmetrizationWorker(options = {}) {
 
     function getPanelParams() {
         const p = getParams();
-        const colorFolder   = ParamUiFolder({ name: 'color symmetry', open: isColorOn() });
-        const inkFolder     = ParamUiFolder({ name: 'ink rendering',  open: isColorOn() });
-        const paletteFolder = ParamUiFolder({ name: 'color palette',  open: false });
+        const colorFolder = ParamUiFolder({ name: 'color symmetry', open: isColorOn() });
         return {
-            symIterations:  p.symIterations,
-            symMix:         p.symMix,
-            _colorFolder:   colorFolder,
-            colorMode:      colorFolder.contain(p.colorMode),
-            colorStatus:    colorFolder.contain(p.colorStatus),
-            index:          colorFolder.contain(p.index),
-            subgroup:       colorFolder.contain(p.subgroup),
-            cosets:         colorFolder.contain(p.cosets),
-            placement:      colorFolder.contain(p.placement),
-            maxIndex:       colorFolder.contain(p.maxIndex),
-            _inkFolder:     inkFolder,
-            inks:           inkFolder.contain(p.inks),
-            valueGain:      inkFolder.contain(p.valueGain),
-            waveMode:       inkFolder.contain(p.waveMode),
-            waveFreq:       inkFolder.contain(p.waveFreq),
-            phaseOffset:    inkFolder.contain(p.phaseOffset),
-            paperColor:     inkFolder.contain(p.paperColor),
-            _paletteFolder: paletteFolder,
-            palette:        paletteFolder.contain(p.palette),
+            symIterations: p.symIterations,
+            symMix:        p.symMix,
+            _colorFolder:  colorFolder,
+            colorMode:     colorFolder.contain(p.colorMode),
+            colorStatus:   colorFolder.contain(p.colorStatus),
+            index:         colorFolder.contain(p.index),
+            subgroup:      colorFolder.contain(p.subgroup),
+            cosets:        colorFolder.contain(p.cosets),
+            placement:     colorFolder.contain(p.placement),
+            maxIndex:      colorFolder.contain(p.maxIndex),
         };
     }
 
@@ -711,7 +608,6 @@ function GSSymmetrizationWorker(options = {}) {
         setGroupTables,
         onPresentationChanged,
         syncColorContext,
-        getColorTiles: () => mColorTiles,
         get enabled()  { return !!mConfig.enabled; },
         process,
     };

@@ -14,6 +14,7 @@
 import {
     ObjectFactory,
     VisualizationManager,
+    VisualizationField,
     VisualizationColormap,
     VisualizationImage,
     VisualizationColorTiles,
@@ -27,6 +28,7 @@ import {
 } from './modules.js';
 
 export const SYMSIM_UPGRADE_MAPPING = [
+    { key: 'field',         cls: 'VisualizationField'      },
     { key: 'colormap',      cls: 'VisualizationColormap'   },
     { key: 'colormap2',     cls: 'VisualizationColormap'   },
     { key: 'texmap',        cls: 'VisualizationTexmap'     },
@@ -66,6 +68,7 @@ export function createSymSimLayerFactory(factoryOpt = {}) {
         return ObjectFactory({
             defaultName,
             infoArray: [
+                { name: 'VisualizationField',      label: 'Field',        creator: make(VisualizationField,      'field') },
                 { name: 'VisualizationColormap',   label: 'Colormap',     creator: make(VisualizationColormap,   'colormap') },
                 { name: 'VisualizationImage',      label: 'Image',        creator: make(VisualizationImage,      'image',       {},                           imgPar) },
                 { name: 'VisualizationColorTiles', label: 'Color Tiles',  creator: make(VisualizationColorTiles, 'colorTiles') },

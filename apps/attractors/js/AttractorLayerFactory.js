@@ -1,5 +1,6 @@
 import {
     VisualizationImage,
+    VisualizationField,
     VisualizationColorTiles,
     VisualizationColorSym,
     VisualizationOverlay,
@@ -42,6 +43,7 @@ function AttractorLayerFactory(getGLCtx, getOnChange, getChildren, getInitPar) {
         defaultName: 'VisualizationImage',
         infoArray: [
             { name: 'VisualizationImage',      label: 'Image',        creator: make(VisualizationImage,      'image',       {},                           { imageLabel: 'Attractor' }) },
+            { name: 'VisualizationField',      label: 'Field',        creator: make(VisualizationField,      'field') },
             { name: 'VisualizationColorTiles', label: 'Color Tiles',  creator: make(VisualizationColorTiles, 'colorTiles' ) },
             { name: 'VisualizationColorSym',   label: 'Color Images', creator: make(VisualizationColorSym,   'colorImages', { coloringType: 'hueShift' }, { imageLabel: 'Attractor' }) },
             { name: 'VisualizationOverlay',    label: 'Overlay',      creator: make(VisualizationOverlay,    'overlay'    ) },

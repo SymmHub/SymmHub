@@ -718,7 +718,7 @@ export function createAttractorPanel(host) {
             if (col.invert) {
                 uiTree.invert = toneFolder.contain(toneModeRow.contain(col.invert, {
                     label:   'invert (dark bg)',
-                    tooltip: 'Invert luminance for dark-background glow rendering (not with the inks of colour symmetry: their paper is light or dark)',
+                    tooltip: 'Invert luminance for dark-background glow rendering (not with the inks of color symmetry: their paper is light or dark)',
                 }));
             }
 
@@ -882,7 +882,7 @@ export function createAttractorPanel(host) {
                 const chooser = (pattern && pattern.getSubgroupChooser) ? pattern.getSubgroupChooser() : null;
                 colorRows.subgroup = ParamUiRow({
                     name: 'subgroup', labelWidth: COLOR_LABEL_WIDTH,
-                    tooltip: 'the subgroup whose classes colour the points',
+                    tooltip: 'the subgroup whose classes color the points',
                     menu: () => [
                         {
                             label:   'Max index and cosets',
@@ -916,25 +916,25 @@ export function createAttractorPanel(host) {
             // and the colouring by the orbits of the subgroup instead of its cosets
             if (sym.permIndex && sym.useOrbit) {
                 colorRows.placement = ParamUiRow({ name: 'placement', labelWidth: COLOR_LABEL_WIDTH,
-                    tooltip: 'the class of the fundamental domain: which conjugate of the subgroup colours the points' });
+                    tooltip: 'the class of the fundamental domain: which conjugate of the subgroup colors the points' });
                 uiTree._symPlacementRow = symFolder.contain(colorRows.placement);
                 uiTree.symPermIndex = symFolder.contain(colorRows.placement.contain(sym.permIndex, {
                     tooltip: 'the class of the fundamental domain, from 0 to the index less one' }));
                 uiTree.symUseOrbit = symFolder.contain(colorRows.placement.contain(sym.useOrbit, {
-                    label: 'orbits', tooltip: 'colour by the orbits of the subgroup instead of its cosets' }));
+                    label: 'orbits', tooltip: 'color by the orbits of the subgroup instead of its cosets' }));
             }
             // the rule 'last fold' looks back k folds (plan 18): shown with that rule
             if (sym.lastFolds) {
                 colorRows.lastFolds = ParamUiRow({ name: 'last folds', labelWidth: COLOR_LABEL_WIDTH,
-                    tooltip: 'the colour of a hit: the class its last k folds walk from the fundamental domain (1: the last fold only; by cosets)' });
+                    tooltip: 'the color of a hit: the class its last k folds walk from the fundamental domain (1: the last fold only; by cosets)' });
                 uiTree._symLastFoldsRow = symFolder.contain(colorRows.lastFolds);
                 uiTree.symLastFolds = symFolder.contain(colorRows.lastFolds.contain(sym.lastFolds, {
-                    tooltip: 'how many folds back the colour of a hit looks: the more, the greyer' }));
+                    tooltip: 'how many folds back the color of a hit looks: the more, the greyer' }));
             }
             const ctParams = pp.coloring?.classPalette?.getObj?.().getParams?.() || null;
             if (pp.coloring && pp.coloring.classColoring) {
-                colorRows.colours = ParamUiRow({ name: 'colours', labelWidth: COLOR_LABEL_WIDTH,
-                    tooltip: 'palette: a colour per class (ColorTiles); hue shift: the points\' colours turned by the class' });
+                colorRows.colours = ParamUiRow({ name: 'colors', labelWidth: COLOR_LABEL_WIDTH,
+                    tooltip: 'palette: a color per class (ColorTiles); hue shift: the points\' colors turned by the class' });
                 uiTree._symColoursRow = symFolder.contain(colorRows.colours);
                 uiTree.symClassColoring = symFolder.contain(colorRows.colours.contain(pp.coloring.classColoring));
                 if (ctParams && ctParams.palette) {
@@ -963,14 +963,14 @@ export function createAttractorPanel(host) {
             }
             if (pp.coloring && pp.coloring.classMask) {
                 colorRows.mask = ParamUiRow({ name: 'mask', labelWidth: COLOR_LABEL_WIDTH, visible: false,
-                    tooltip: 'visibility per class: 0 hides that colour, 1 shows it (the eyes under the swatches toggle it)' });
+                    tooltip: 'visibility per class: 0 hides that color, 1 shows it (the eyes under the swatches toggle it)' });
                 uiTree._symMaskRow = symFolder.contain(colorRows.mask);
                 uiTree.symClassMask = symFolder.contain(colorRows.mask.contain(pp.coloring.classMask));
             }
             // the inks (the picture only): each class paints with its colour on the paper
             if (pp.coloring && pp.coloring.classInks) {
                 colorRows.inks = ParamUiRow({ name: 'inks', labelWidth: COLOR_LABEL_WIDTH,
-                    tooltip: 'off: the density sets the lightness and the colours tint it; mix: each class paints with its colour as an ink on the paper, inks that meet mix; print: inks that meet darken, as printing inks; light: they add, as lights' });
+                    tooltip: 'off: the density sets the lightness and the colors tint it; mix: each class paints with its color as an ink on the paper, inks that meet mix; print: inks that meet darken, as printing inks; light: they add, as lights' });
                 uiTree._symInksRow = symFolder.contain(colorRows.inks);
                 uiTree.symClassInks = symFolder.contain(colorRows.inks.contain(pp.coloring.classInks));
                 if (pp.coloring.paperColor) {
@@ -1202,18 +1202,21 @@ export function createAttractorPanel(host) {
     function syncColorRows() {
         const info = pattern && pattern.getColorClasses ? pattern.getColorClasses() : null;
         const on = !!(info && info.on);
+        const visLayers = host.getVisualization?.()?.getLayers?.() || [];
+        const fieldOwnsStyle = visLayers.some(l => l && l.getClassName?.() === 'VisualizationField' && l.enabled);
+        const showStyleHere = on && !fieldOwnsStyle;
         colorRows.subgroup?.setVisible(on);
         colorRows.maxIndex?.setVisible(on && colorRows.textShown);
         colorRows.cosets?.setVisible(on && colorRows.textShown);
         colorRows.placement?.setVisible(on);
         colorRows.lastFolds?.setVisible(on && info.rule === COLOR_RULE_LAST_FOLD);
-        colorRows.colours?.setVisible(on);
-        const showPalette = on && info.coloring === 'palette' && info.n > 1;
+        colorRows.colours?.setVisible(showStyleHere);
+        const showPalette = showStyleHere && info.coloring === 'palette' && info.n > 1;
         colorRows.palette?.setVisible(showPalette);
         colorRows.paletteFolder?.setVisible(showPalette);
-        colorRows.mask?.setVisible(on && (colorRows.textShown || !!info.mask));
-        colorRows.inks?.setVisible(on);
-        colorRows.paper?.setVisible(on && info.inks !== DENSITY_INKS_OFF);
+        colorRows.mask?.setVisible(showStyleHere && (colorRows.textShown || !!info.mask));
+        colorRows.inks?.setVisible(showStyleHere);
+        colorRows.paper?.setVisible(showStyleHere && info.inks !== DENSITY_INKS_OFF);
         colorRows.status?.setVisible(on);
         if (colorRows.strip) {
             colorRows.strip.setVisible(showPalette);

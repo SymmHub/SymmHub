@@ -23,6 +23,7 @@ import {
     GinzburgLandauUpgradeData,
     createGLBrushTool,
     createSymSimVisualizationManager,
+    VisualizationField,
     VisualizationImage,
     VisualizationColormap,
     VisualizationColorTiles,
@@ -34,18 +35,34 @@ import {
 
 // ── Default visualization stack for Ginzburg-Landau ──────────────────────────
 //
-// Plain scalar mode uses `colormap` (enabled by default).
-// Subgroup color-symmetry mode uses `image` (ComplexColorLayers complex-to-ink
-// renderer), which is toggled on automatically when switching colorMode -> 'subgroup'.
+// `field` (VisualizationField) is the primary unified layer:
+//   - Plain mode maps `gl` via `colormap`.
+//   - Color-symmetry modes (`subgroup` / `phase-twist`) render `a_layers` / `gl_phase`
+//     via `ink`, owning all visual styling controls.
 
 export function makeGLVisualizationManager() {
     return createSymSimVisualizationManager({
         imageLabel:   'Ginzburg-Landau',
-        defaultLayer: 'VisualizationColormap',
+        defaultLayer: 'VisualizationField',
         visLayers: [
             {
+                name: 'field',
+                visLayer: VisualizationField({
+                    config: {
+                        enabled:     true,
+                        fieldId:     'auto',
+                        mapper:      'auto',
+                        styleSource: 'layer',
+                        inks:        'light',
+                        valueGain:   1.15,
+                        waveMode:    'wave crest',
+                        paperColor:  '#090d16',
+                    },
+                }),
+            },
+            {
                 name: 'colormap',
-                visLayer: VisualizationColormap({ config: { enabled: true } }),
+                visLayer: VisualizationColormap({ config: { enabled: false } }),
             },
             {
                 name: 'image',
@@ -114,27 +131,32 @@ export function runGinzburgLandau({ presets, presetsPath, groupName, gridSize = 
         const visualization = rendererOpts.visualization || makeGLVisualizationManager();
         let appRef = null;
 
-        function syncVisLayersForColorMode(active) {
-            if (!visualization || typeof visualization.getLayers !== 'function') return;
+        function findFieldLayer() {
+            if (!visualization || typeof visualization.getLayers !== 'function') return null;
             const layers = visualization.getLayers() || [];
-            const imgLayer = layers.find(l => l && l.getClassName?.() === 'VisualizationImage');
-            const cmLayer  = layers.find(l => l && l.getClassName?.() === 'VisualizationColormap');
-            if (active) {
-                if (imgLayer && !imgLayer.enabled) imgLayer.getParams()?.enabled?.setValue(true);
-                if (cmLayer  &&  cmLayer.enabled)  cmLayer.getParams()?.enabled?.setValue(false);
-            } else {
-                if (imgLayer &&  imgLayer.enabled) imgLayer.getParams()?.enabled?.setValue(false);
-                if (cmLayer  && !cmLayer.enabled)  cmLayer.getParams()?.enabled?.setValue(true);
-            }
+            return layers.find(l => l && l.getClassName?.() === 'VisualizationField' && l.enabled)
+                || layers.find(l => l && l.getClassName?.() === 'VisualizationField')
+                || null;
+        }
+
+        function syncFieldLayerForColorState(state) {
+            const fl = findFieldLayer();
+            if (!fl) return;
+            if (state && state.n >= 2) fl.setPaletteCount?.(state.n);
+            fl.refreshFieldChoices?.();
         }
 
         const creator = makePipelineManagerCreator({
             gridSize,
-            createContext: (api) => createGinzburgLandauContext(api),
+            createContext: (api) => createGinzburgLandauContext({
+                ...api,
+                getColorStyle: (n) => findFieldLayer()?.getColorStyle?.(n) || null,
+            }),
             createUITool:  (host) => createGLBrushTool(host),
             workerFactory: (getGLCtx, getBuffer, getGroup, getChildren, getSimCtx) =>
                 makeGLWorkerFactory(getGLCtx, getBuffer, getGroup, getChildren, getSimCtx, {
-                    onColorModeChanged: syncVisLayersForColorMode,
+                    onColorStateChanged: syncFieldLayerForColorState,
+                    onColorModeChanged:  (_active, state) => syncFieldLayerForColorState(state),
                 }),
             defaultWorkers: (factory) => [
                 factory.getObject('GinzburgLandauInitializer'),

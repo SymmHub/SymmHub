@@ -88,6 +88,7 @@ const {
     estimateDomainBounds,
     makeGSWorkerFactory,
     makeGSVisualizationManager,
+    GrayScottUpgradeData,
 } = await import('../../apps/symsim/gray_scott/js/modules.js');
 
 const origLog = console.log;
@@ -278,12 +279,24 @@ console.log('=== Gray-Scott Color Symmetry Verification Suite ===\n');
     assert.equal(ctx.getLayerCount(), 1);
     assert.equal(pm.usesFluidColorLayers(), false);
 
-    // Visualization manager exposes colormap + image (gs) + colorTiles
+    // Visualization manager defaults to unified VisualizationField (+ colormap/image available)
     const vm = makeGSVisualizationManager();
     const layerClasses = vm.getLayers().map(l => l.getClassName());
+    assert.ok(layerClasses.includes('VisualizationField'));
     assert.ok(layerClasses.includes('VisualizationColormap'));
     assert.ok(layerClasses.includes('VisualizationImage'));
     assert.ok(layerClasses.includes('VisualizationColorTiles'));
+    assert.equal(vm.getLayer('field').enabled, true);
+
+    // Phase 5: visual styling params live on VisualizationField, not GSSymmetrizationWorker
+    const symParamKeys = Object.keys(symW.getParams());
+    for (const movedKey of ['inks', 'valueGain', 'waveMode', 'waveFreq', 'phaseOffset', 'paperColor', 'colorMask', 'palette']) {
+        assert.ok(!symParamKeys.includes(movedKey), `GSSymmetrizationWorker must no longer own '${movedKey}'`);
+    }
+    const fieldParamKeys = Object.keys(vm.getLayer('field').getParams());
+    for (const movedKey of ['inks', 'valueGain', 'waveMode', 'waveFreq', 'phaseOffset', 'paperColor', 'colorMask', 'palette']) {
+        assert.ok(fieldParamKeys.includes(movedKey), `VisualizationField must own '${movedKey}'`);
+    }
 
     // Legacy SymmetrizationWorker remains available in factory
     const factory = makeGSWorkerFactory(() => null, () => null, () => g2222, () => [], () => ctx);
@@ -799,6 +812,134 @@ console.log('=== Gray-Scott Color Symmetry Verification Suite ===\n');
     }
 
     console.log(`  PASS  9. Phase 3 1-buffer context, gsPhaseBuffer .json.bin, disposal & ${phasePresets.length} presets valid`);
+}
+
+// ── 10. Phase 5: GrayScottUpgradeData migration & external brush style ───────
+{
+    const legacyFixtures = [
+        {
+            name: 'legacy phase-twist',
+            colorMode: 'phase-twist',
+            inks: 'print',
+            valueGain: 2.6,
+            waveMode: 'wave bands',
+            waveFreq: 2,
+            phaseOffset: 15,
+            paperColor: '#f7f5ef',
+            colorMask: '',
+            edited: { '0': '#c92a42', '1': '#1b59b8', '2': '#d98a00' },
+        },
+        {
+            name: 'legacy subgroup',
+            colorMode: 'subgroup',
+            inks: 'light',
+            valueGain: 3.1,
+            waveMode: 'amplitude',
+            waveFreq: 1,
+            phaseOffset: 0,
+            paperColor: '#0a0e17',
+            colorMask: '101',
+            edited: { '0': '#ff5f6d', '1': '#29d3c3' },
+        },
+    ];
+    for (const fx of legacyFixtures) {
+        const raw = {
+            params: {
+                pattern: {
+                    patternParams: {
+                        className: 'PipelineManager',
+                        params: {
+                            workers: {
+                                className: 'ObjArray',
+                                params: {
+                                    id: 'workers',
+                                    children: [{
+                                        className: 'GSSymmetrizationWorker',
+                                        params: {
+                                            colorMode: fx.colorMode,
+                                            inks: fx.inks,
+                                            valueGain: fx.valueGain,
+                                            waveMode: fx.waveMode,
+                                            waveFreq: fx.waveFreq,
+                                            phaseOffset: fx.phaseOffset,
+                                            paperColor: fx.paperColor,
+                                            colorMask: fx.colorMask,
+                                            palette: { className: 'ColorTiles', params: { palette: 'custom', edited: { ...fx.edited } } },
+                                        },
+                                    }],
+                                },
+                            },
+                        },
+                    },
+                },
+                visualization: {
+                    className: 'VisualizationManager',
+                    params: {
+                        layers: {
+                            className: 'ObjArray',
+                            params: {
+                                id: 'layers',
+                                children: [
+                                    { className: 'VisualizationImage', params: { id: 'image', imageId: 'gs', enabled: true } },
+                                    { className: 'VisualizationColormap', params: { id: 'colormap', enabled: false } },
+                                ],
+                            },
+                        },
+                    },
+                },
+            },
+        };
+
+        GrayScottUpgradeData.upgrade(raw);
+        const symAfter = raw.params.pattern.patternParams.params.workers.params.children
+            .find(w => w.className === 'GSSymmetrizationWorker').params;
+        for (const k of ['inks', 'valueGain', 'waveMode', 'waveFreq', 'phaseOffset', 'paperColor', 'colorMask', 'palette']) {
+            assert.equal(k in symAfter, false, `${fx.name}: '${k}' must be stripped from GSSymmetrizationWorker`);
+        }
+        const layers = raw.params.visualization.params.layers.params.children;
+        const vf = layers.find(l => l.className === 'VisualizationField');
+        assert.ok(vf, `${fx.name}: must migrate to VisualizationField`);
+        assert.equal(vf.params.enabled, true);
+        assert.equal(vf.params.inks, fx.inks);
+        assert.equal(vf.params.valueGain, fx.valueGain);
+        assert.equal(vf.params.waveMode, fx.waveMode);
+        assert.equal(vf.params.waveFreq, fx.waveFreq);
+        assert.equal(vf.params.phaseOffset, fx.phaseOffset);
+        assert.equal(vf.params.paperColor, fx.paperColor);
+        assert.equal(vf.params.colorMask, fx.colorMask);
+        assert.deepEqual(vf.params.palette?.params?.edited, fx.edited);
+        assert.equal(layers.some(l => l.className === 'VisualizationImage' && l.params?.imageId === 'gs'), false,
+            `${fx.name}: default gs VisualizationImage should be replaced by VisualizationField`);
+
+        // Idempotency check
+        const snapshot = JSON.stringify(raw);
+        GrayScottUpgradeData.upgrade(raw);
+        assert.equal(JSON.stringify(raw), snapshot, `${fx.name}: upgrade must be idempotent`);
+    }
+
+    // Re-saved presets on disk stay valid and idempotent under upgrade()
+    for (const file of ['wp_632_3color_phase_print.json', 'wp_2222_2color_mazes.json']) {
+        const raw = JSON.parse(readFileSync(join(ROOT, 'apps/symsim/gray_scott/presets/color', file), 'utf8'));
+        GrayScottUpgradeData.upgrade(raw);
+        const snap = JSON.stringify(raw);
+        GrayScottUpgradeData.upgrade(raw);
+        assert.equal(JSON.stringify(raw), snap, `${file}: upgrade must be idempotent`);
+        assert.ok(raw.params.visualization.params.layers.params.children.some(l => l.className === 'VisualizationField'),
+            `${file}: must use VisualizationField`);
+    }
+
+    // External getColorStyle feeds GSColorBrushTool & GrayScottContext descriptors
+    const extStyle = {
+        inks: 'print', valueGain: 3.4, waveMode: 'wave bands', waveFreq: 2, phaseOffset: 30,
+        paper: [0.95, 0.94, 0.9, 1], colors: [[1, 0, 0], [0, 1, 0]], paletteHex: ['#ff0000', '#00ff00'],
+        alphas: [1, 0.5], mask: '1',
+    };
+    const ctxExt = createGrayScottContext({ getColorStyle: () => extStyle });
+    assert.deepEqual(ctxExt.getColorStyle().paletteHex, ['#ff0000', '#00ff00']);
+    const toolExt = createGSColorBrushTool({ simContext: ctxExt, propertiesChanged() {}, repaint() {} });
+    const imgProp = toolExt.getProperties().find(p => p.kind === 'group')?.controls?.[0];
+    assert.ok(imgProp);
+    console.log('  PASS 10. Phase 5 GrayScottUpgradeData migration (idempotent) & external getColorStyle');
 }
 
 console.log('\nALL GRAY-SCOTT COLOR SYMMETRY TESTS PASSED');

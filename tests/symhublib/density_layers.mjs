@@ -228,10 +228,11 @@ console.log(`  1, 2: ${tot.groups} groups, ${tot.subgroups} subgroups, ${tot.poi
         const a = hueTurn(colorHue(t), 2 * Math.PI * d), b = colorHue(t + d);
         for (let i = 0; i < 3; i++) assert.ok(Math.abs(a[i] - b[i]) < 1e-12, 'hueTurn moves along the points\' colours');
     }
-    // the shader's hueTurn is the one above
-    const src = ShaderFragments.densityLayers;
-    assert.match(src, /vec3 hueTurn\(vec3 rgb, float a\)\{[^}]*const vec3 k = vec3\(0\.5773502691896258\);[^}]*return rgb \* cs \+ cross\(k, rgb\) \* sn \+ k \* \(dot\(k, rgb\) \* \(1\. - cs\)\);/,
-        'the shader turns the hue about the grey axis');
+    // the shader's hueTurn delegates to shared fieldExtract.fieldHueTurn
+    assert.match(ShaderFragments.densityLayers, /vec3 hueTurn\(vec3 rgb, float a\)\s*\{\s*return fieldHueTurn\(rgb, a\);\s*\}/,
+        'densityLayers delegates hueTurn to fieldHueTurn');
+    assert.match(ShaderFragments.fieldExtract, /vec3 fieldHueTurn\(vec3 rgb, float angle\)\s*\{[^}]*const vec3 k = vec3\(0\.5773502691896258\);[^}]*return rgb \* cs \+ cross\(k, rgb\) \* sn \+ k \* \(dot\(k, rgb\) \* \(1\.0 - cs\)\);/,
+        'the shared fieldExtract turns the hue about the grey axis');
     console.log('  4: the palette is the points\' colours at n equal steps of hue, each step the hue shift\'s turn');
 }
 
@@ -304,7 +305,8 @@ console.log(`  1, 2: ${tot.groups} groups, ${tot.subgroups} subgroups, ${tot.poi
     assert.match(ShaderFragments.densityLayers, /vec4 layersMipAt\(/);
     assert.match(ShaderFragments.densityLayersUnpack, /uniform highp sampler2D\s+uLayers;/);
     assert.match(ShaderFragments.densityLayersUnpack, /uniform float\s+uInvToneScale;/);
-    assert.match(ShaderFragments.densityLayers, /applyImageChannel\(/);
+    assert.match(ShaderFragments.densityLayers, /fieldFinishOutput\(/);
+    assert.match(ShaderFragments.fieldFrame, /applyImageChannel\(/);
     assert.match(ShaderFragments.bufferToScreenImage, /applyImageChannel\(/);
     assert.match(ShaderFragments.bufferToScreenImageArray, /applyImageChannel\(/);
     // the shader's numbers of the inks are DENSITY_INKS' order
@@ -437,13 +439,16 @@ console.log(`  1, 2: ${tot.groups} groups, ${tot.subgroups} subgroups, ${tot.poi
     }
     // the shaders say the same
     const tone = ShaderFragments.densityTone, layers = ShaderFragments.densityLayers;
+    const ink = ShaderFragments.inkComposite, frame = ShaderFragments.fieldFrame;
     assert.match(tone, /float value = densityCoverage\(count\);\s*if \(!uToneInvert\) value = 1\.0 - value;/, 'the tone is the coverage of the inks');
     assert.match(tone, /return pow\(max\(c, vec3\(0\.0\)\), vec3\(uToneGamma\)\);/, 'toneLin: x^gamma');
-    assert.match(layers, /if \(uLayerInks == INKS_MIX\)\s+color = mix\(paper, inks \/ total, densityCoverage\(total\)\);/, 'mix: the total\'s coverage, the inks by the hits');
-    assert.match(layers, /inks \+= w \* ink;/, 'mix: the inks times the weighted hits');
-    assert.match(layers, /if \(uLayerInks == INKS_PRINT\) filt \*= vec3\(1\.\) - a \* \(vec3\(1\.\) - ink\);\s*else\s+inks \+= a \* ink;/, 'print and light: a coverage per colour');
-    assert.match(layers, /else if \(uLayerInks == INKS_PRINT\) color = paper \* filt;\s*else\s+color = paper \+ inks;/, 'print filters the paper, light adds');
-    assert.match(layers, /outColor = applyImageChannel\(color \* mask \+ paper \* \(1\. - mask\), uDataSource\) \* \(1\. - uTransparency\);/, 'the paper round the pattern box');
+    assert.match(layers, /inkAccumDensity\(/, 'densityLayers accumulates via shared inkAccumDensity');
+    assert.match(layers, /inkResolveDensity\(/, 'densityLayers resolves via shared inkResolveDensity');
+    assert.match(ink, /if \(inkMode == INK_MODE_MIX\)\s+color = mix\(paper, acc\.densInks \/ acc\.totalWeight, densityCoverage\(acc\.totalWeight\)\);/, 'mix: the total\'s coverage, the inks by the hits');
+    assert.match(ink, /acc\.densInks \+= w \* ink;/, 'mix: the inks times the weighted hits');
+    assert.match(ink, /if \(inkMode == INK_MODE_PRINT\) acc\.printFilt \*= vec3\(1\.0\) - a \* \(vec3\(1\.0\) - ink\);\s*else\s+acc\.lightSum\s+\+= a \* ink;/, 'print and light: a coverage per colour');
+    assert.match(ink, /else if \(inkMode == INK_MODE_PRINT\) color = paper \* acc\.printFilt;\s*else\s+color = paper \+ acc\.lightSum;/, 'print filters the paper, light adds');
+    assert.match(frame, /return applyImageChannel\(color \* mask \+ paper \* \(1\.0 - mask\), dataSource\) \* \(1\.0 - transparency\);/, 'the paper round the pattern box');
     console.log(`  7: the inks on the CPU, ${tried} texels of ${TONES.length} tones: black on white the tone, white on black the inverted tone, `
         + 'order-free, the paper\'s alpha, full cover, one colour alone, print and light where inks meet, the shaders\' formulas');
 }
@@ -474,7 +479,7 @@ console.log(`  1, 2: ${tot.groups} groups, ${tot.subgroups} subgroups, ${tot.poi
         near(densityInkColor(hits, inks, rule, paper, tone, [0, 0, 0]),
              paper, 1e-12, `${rule}: all colours masked -> bare paper`);
     }
-    assert.match(ShaderFragments.densityLayers, /float alpha = uLayerAlpha\[c\];\s*if \(alpha <= 0\.\) continue;/,
+    assert.match(ShaderFragments.densityLayers, /float alpha = uLayerAlpha\[c\];\s*if \(alpha <= 0\.0\) continue;/,
         'shader skips hidden colours before texelFetch');
     console.log('  8: per-colour mask and alpha (densityLayerAlphas, uLayerAlpha, densityInkColor)');
 }

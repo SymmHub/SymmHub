@@ -30,6 +30,10 @@ import {
     buildKulkarniPinkallMetricField,
     isFoldBufferSupported,
     MAX_COLORS_COUNT,
+    swapHome,
+    fieldSpecFromFluidLayers,
+    fieldSpecFromComplexLayers,
+    fieldSpecFromBufferComponent,
     SPLANE_PLANE,
     SPLANE_SPHERE,
     saveBufferData,
@@ -51,10 +55,6 @@ const WORLD_QUAD_UNI = {
     u_rotation: 0.0,
     u_center:   [0.0, 0.0],
 };
-
-function swapHome(c, placement) {
-    return (c === 0) ? placement : ((c === placement) ? 0 : c);
-}
 
 /**
  * Pure check: returns true iff every permutation p in `perms` is a pure cyclic
@@ -285,8 +285,9 @@ export function createGrayScottContext(api = {}) {
     let mManualFilter = false;
 
     // Color-symmetry state & lazy GPU resources
-    let mColorSym     = null;
-    let mUBuffer      = null;  // subgroup: ping-pong RG32F/RG16F (.r = U, .g = S)
+    let mColorSym      = null;
+    let mGetColorStyle = api.getColorStyle || null;
+    let mUBuffer       = null;  // subgroup: ping-pong RG32F/RG16F (.r = U, .g = S)
     let mVLayers      = null;  // subgroup: ping-pong RGBA32F/RGBA16F TEXTURE_2D_ARRAY (depth ceil(N/4))
     let mPhaseBuffer  = null;  // phase-twist: single ping-pong RGBA32F/RGBA16F (.r = U, .g = ReZ, .b = ImZ)
     let mDiagBuffer   = null;  // single-sided RG32F/RG16F
@@ -1303,6 +1304,23 @@ export function createGrayScottContext(api = {}) {
 
     // ── Interactive Brush Splat & Sampling ───────────────────────────────────
 
+    function resolveColorStyle() {
+        const n = getLayerCount();
+        const ext = (typeof mGetColorStyle === 'function') ? mGetColorStyle(n, mColorSym) : null;
+        return {
+            inks:        ext?.inks || 'light',
+            valueGain:   Number.isFinite(Number(ext?.valueGain)) && Number(ext.valueGain) > 0 ? Number(ext.valueGain) : 2.8,
+            waveMode:    ext?.waveMode || 'amplitude',
+            waveFreq:    Number.isFinite(Number(ext?.waveFreq)) && Number(ext.waveFreq) >= 0.5 ? Number(ext.waveFreq) : 1.0,
+            phaseOffset: (mColorSym?.isDihedral) ? 0.0 : (Number.isFinite(Number(ext?.phaseOffset)) ? Number(ext.phaseOffset) : 0.0),
+            paper:       Array.isArray(ext?.paper) ? ext.paper : [0, 0, 0, 0],
+            colors:      Array.isArray(ext?.colors) ? ext.colors : null,
+            paletteHex:  Array.isArray(ext?.paletteHex) ? ext.paletteHex : null,
+            alphas:      ext?.alphas || null,
+            mask:        typeof ext?.mask === 'string' ? ext.mask : '',
+        };
+    }
+
     function splatPhaseTwist(opt = {}) {
         if (!mGLCtx?.gl || !mPhaseBuffer || !isPhaseTwistActive()) return false;
         const gl = mGLCtx.gl;
@@ -1310,6 +1328,7 @@ export function createGrayScottContext(api = {}) {
         if (!prog) return false;
 
         const cs = mColorSym;
+        const st = resolveColorStyle();
         const n = cs.n;
         const rawPt = Array.isArray(opt.point) ? opt.point : [0, 0];
         const radius = Math.max(0.01, Number(opt.radius) || 0.08);
@@ -1318,7 +1337,7 @@ export function createGrayScottContext(api = {}) {
         const brushU = Number.isFinite(opt.brushU) ? opt.brushU : 0.5;
         const brushV = Number.isFinite(opt.brushV) ? opt.brushV : 0.30;
         const screenColor = ((opt.layerIndex ?? mActiveClass) % n + n) % n;
-        const phaseOffsetRad = (Number.isFinite(cs.phaseOffset) ? cs.phaseOffset : 0) * (Math.PI / 180);
+        const phaseOffsetRad = (Number.isFinite(st.phaseOffset) ? st.phaseOffset : 0) * (Math.PI / 180);
         const targetAng = (2 * Math.PI * screenColor) / n - phaseOffsetRad;
         const screenZ = [brushV * Math.cos(targetAng), brushV * Math.sin(targetAng)];
         const allowDih = !!cs.isDihedral;
@@ -1517,7 +1536,8 @@ export function createGrayScottContext(api = {}) {
             const amp = Math.hypot(zRot[0], zRot[1]);
             let phi = Math.atan2(zRot[1], zRot[0]);
             if (phi < 0) phi += 2 * Math.PI;
-            const phaseOffsetRad = (Number.isFinite(cs.phaseOffset) ? cs.phaseOffset : 0) * (Math.PI / 180);
+            const st = resolveColorStyle();
+            const phaseOffsetRad = (Number.isFinite(st.phaseOffset) ? st.phaseOffset : 0) * (Math.PI / 180);
             let shifted = (phi + phaseOffsetRad) % (2 * Math.PI);
             if (shifted < 0) shifted += 2 * Math.PI;
             const dominantClass = Math.round((shifted / (2 * Math.PI)) * n) % n;
@@ -1778,43 +1798,106 @@ export function createGrayScottContext(api = {}) {
     function getFluidColorLayers() {
         if (!isColorSymActive() || !mVLayers) return null;
         const cs = mColorSym;
+        const st = resolveColorStyle();
         return {
-            texture:        mVLayers.readTex,
-            n:              cs.n,
-            generatorPerms: cs.generatorPerms,
-            sidePerms:      cs.sidePerms,
-            placement:      cs.placement,
-            inks:           cs.inks,
-            valueGain:      cs.valueGain,
-            colors:         cs.colors,
-            alphas:         cs.alphas,
-            mask:           cs.mask,
-            paper:          cs.paper,
+            texture:          mVLayers.readTex,
+            n:                cs.n,
+            generatorPerms:   cs.generatorPerms,
+            sidePerms:        cs.sidePerms,
+            placement:        cs.placement,
+            hasExternalStyle: true,
+            inks:             st.inks,
+            valueGain:        st.valueGain,
+            colors:           st.colors,
+            alphas:           st.alphas,
+            mask:             st.mask,
+            paper:            st.paper,
         };
     }
 
     function getComplexColorLayers() {
         if (!isPhaseTwistActive() || !mPhaseBuffer) return null;
         const cs = mColorSym;
+        const st = resolveColorStyle();
         return {
-            mode:           'phase-twist',
-            texture:        mPhaseBuffer.read,
-            channelOffset:  1, // .yz holds (Re Z, Im Z); .x holds U
-            allowDihedral:  !!cs.isDihedral,
-            n:              cs.n,
-            generatorPerms: cs.generatorPerms,
-            sidePerms:      cs.sidePerms,
-            placement:      0,
-            inks:           cs.inks,
-            waveMode:       cs.waveMode,
-            phaseOffset:    cs.phaseOffset,
-            waveFreq:       cs.waveFreq,
-            waveGain:       cs.valueGain,
-            colors:         cs.colors,
-            alphas:         cs.alphas,
-            mask:           cs.mask,
-            paper:          cs.paper,
+            mode:             'phase-twist',
+            texture:          mPhaseBuffer.read,
+            channelOffset:    1, // .yz holds (Re Z, Im Z); .x holds U
+            allowDihedral:    !!cs.isDihedral,
+            n:                cs.n,
+            generatorPerms:   cs.generatorPerms,
+            sidePerms:        cs.sidePerms,
+            placement:        0,
+            hasExternalStyle: true,
+            inks:             st.inks,
+            waveMode:         st.waveMode,
+            phaseOffset:      st.phaseOffset,
+            waveFreq:         st.waveFreq,
+            waveGain:         st.valueGain,
+            colors:           st.colors,
+            alphas:           st.alphas,
+            mask:             st.mask,
+            paper:            st.paper,
         };
+    }
+
+    function getFieldSpecs(mainBuffer) {
+        const primary = mainBuffer || mMainBuffer;
+        const fields = [];
+        if (isPhaseTwistActive() && mPhaseBuffer) {
+            const cpx = getComplexColorLayers();
+            const ptSpec = cpx ? fieldSpecFromComplexLayers(cpx, 'z_phase') : null;
+            if (ptSpec) {
+                ptSpec.styleHint = { ...(ptSpec.styleHint || {}), source: 'layer' };
+                fields.push(ptSpec);
+            }
+            fields.push(fieldSpecFromBufferComponent('u', mPhaseBuffer, {
+                label:         'Substrate (U)',
+                kind:          'scalar',
+                channels:      [0],
+                channelLabels: ['U'],
+                domain:        'unit_01',
+                defaultRange:  [0, 1],
+            }));
+        } else if (isColorSymActive() && mVLayers) {
+            const fl = getFluidColorLayers();
+            const flSpec = fl ? fieldSpecFromFluidLayers(fl, 'v_layers') : null;
+            if (flSpec) {
+                flSpec.styleHint = { ...(flSpec.styleHint || {}), source: 'layer' };
+                fields.push(flSpec);
+            }
+            if (mUBuffer) {
+                fields.push(fieldSpecFromBufferComponent('u', mUBuffer, {
+                    label:         'Substrate (U, sum V)',
+                    kind:          'scalar',
+                    channels:      [0, 1],
+                    channelLabels: ['U', 'S'],
+                    domain:        'unit_01',
+                    defaultRange:  [0, 1],
+                }));
+            }
+        }
+        if (primary) {
+            fields.push(fieldSpecFromBufferComponent('gs', primary, {
+                label:         'Gray-Scott (U, V)',
+                kind:          'scalar',
+                channels:      [0, 1],
+                channelLabels: ['U', 'V'],
+                domain:        'unit_01',
+                defaultRange:  [0, 1],
+            }));
+        }
+        if (isAnyColorSymActive() && mDiagBuffer) {
+            fields.push(fieldSpecFromBufferComponent('diagnostics', mDiagView, {
+                label:         isPhaseTwistActive() ? 'Diagnostics (|Z|, phase)' : 'Diagnostics (S, entropy)',
+                kind:          'scalar',
+                channels:      [0, 1],
+                channelLabels: isPhaseTwistActive() ? ['|Z|', 'phase'] : ['S', 'entropy'],
+                domain:        'unit_01',
+                defaultRange:  [0, 1],
+            }));
+        }
+        return fields;
     }
 
     function getPatternData(mainBuffer) {
@@ -1827,6 +1910,7 @@ export function createGrayScottContext(api = {}) {
             components,
             getFluidColorLayers,
             getComplexColorLayers,
+            getFields: () => getFieldSpecs(primary),
         });
     }
 
@@ -1897,6 +1981,8 @@ export function createGrayScottContext(api = {}) {
         isAnyColorSymActive,
         getColorSymState,
         setColorSymState,
+        getColorStyle:           resolveColorStyle,
+        setColorStyleGetter:     (fn) => { mGetColorStyle = fn; },
         getLayerCount,
         getSubstrateBuffer,
         getLayersBuffer,
@@ -1931,6 +2017,7 @@ export function createGrayScottContext(api = {}) {
         beforeInitialize,
         getFluidColorLayers,
         getComplexColorLayers,
+        getFieldSpecs,
         getPatternData,
         getComponentTree,
         dispose,

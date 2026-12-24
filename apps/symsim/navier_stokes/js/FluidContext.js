@@ -36,6 +36,9 @@ import {
     fluidPaperRGBA,
     defaultLayerColors,
     MAX_COLORS_COUNT,
+    swapHome,
+    fieldSpecFromFluidLayers,
+    fieldSpecFromBufferComponent,
     saveBufferData,
     loadBufferData,
     fa2str,
@@ -57,10 +60,6 @@ const UV_QUAD_UNI = {
 function parseSimRes(val, fallback = 256) {
     const n = parseInt(val, 10);
     return (Number.isFinite(n) && n >= 16 && n <= 2048) ? n : fallback;
-}
-
-function swapHome(c, placement) {
-    return (c === 0) ? placement : ((c === placement) ? 0 : c);
 }
 
 function disposeFBO(gl, fbo) {
@@ -96,7 +95,8 @@ export function createFluidContext(api = {}, options = {}) {
     let mManualFilter   = false;
 
     // Phase 6A subgroup color-symmetric separated dye layers
-    let mColorSym       = null; // descriptor pushed by FluidSymmetrizationWorker
+    let mColorSym      = null; // descriptor pushed by FluidSymmetrizationWorker
+    let mGetColorStyle = api.getColorStyle || null;
     let mDyeLayers      = null; // ping-pong packed TEXTURE_2D_ARRAY bundle
     let mActiveClass    = 0;
     let mOnClassChange  = null;
@@ -859,6 +859,20 @@ export function createFluidContext(api = {}, options = {}) {
         }
     }
 
+    function resolveColorStyle() {
+        const n = getDyeLayerCount();
+        const ext = (typeof mGetColorStyle === 'function') ? mGetColorStyle(n, mColorSym) : null;
+        return {
+            inks:       ext?.inks || 'light',
+            valueGain:  Number.isFinite(Number(ext?.valueGain)) && Number(ext.valueGain) > 0 ? Number(ext.valueGain) : 1.0,
+            paper:      Array.isArray(ext?.paper) ? ext.paper : [0, 0, 0, 0],
+            colors:     Array.isArray(ext?.colors) ? ext.colors : null,
+            paletteHex: Array.isArray(ext?.paletteHex) ? ext.paletteHex : null,
+            alphas:     ext?.alphas || null,
+            mask:       typeof ext?.mask === 'string' ? ext.mask : '',
+        };
+    }
+
     /**
      * Composite packed color-symmetry layers into the primary RGBA `mDye` buffer
      * (identity permutation) so Bumpmap, Colormap ('dye'), and Slice Plot stay live.
@@ -870,11 +884,12 @@ export function createFluidContext(api = {}, options = {}) {
         const gl = mGLCtx.gl;
         const prog = NS_programs.getProgram(gl, 'nsPreviewComposite');
         const cs = mColorSym;
+        const st = resolveColorStyle();
         const n = mDyeLayers.layerCount;
         const colorsFlat = new Float32Array(3 * MAX_COLORS_COUNT);
         const def = defaultLayerColors(Math.max(1, n));
         for (let c = 0; c < n; c++) {
-            const col = (Array.isArray(cs.colors) && cs.colors[c]) || def[c];
+            const col = (Array.isArray(st.colors) && st.colors[c]) || def[c];
             colorsFlat[3 * c]     = +col[0] || 0;
             colorsFlat[3 * c + 1] = +col[1] || 0;
             colorsFlat[3 * c + 2] = +col[2] || 0;
@@ -888,35 +903,93 @@ export function createFluidContext(api = {}, options = {}) {
             uLayerCount:  n,
             uSliceCount:  mDyeLayers.sliceCount,
             uPlacement:   fluidPlacementOf(cs),
-            uInkMode:     fluidInkModeId(cs.inks),
-            uPaperColor:  new Float32Array(fluidPaperRGBA(cs.paper)),
+            uInkMode:     fluidInkModeId(st.inks),
+            uPaperColor:  new Float32Array(fluidPaperRGBA(st.paper)),
             uLayerColors: colorsFlat,
-            uLayerAlpha:  fluidColorLayerAlphas(cs),
+            uLayerAlpha:  fluidColorLayerAlphas({ n, mask: st.mask, alphas: st.alphas }),
         });
         prog.blit(dye.write);
         dye.swap();
     }
 
-    /** Descriptor passed through PatternData to VisualizationImage -> FluidColorLayers. */
+    /** Descriptor passed through PatternData to VisualizationField / VisualizationImage -> FluidColorLayers. */
     function getFluidColorLayers() {
         if (!isColorSymActive()) return null;
         const cs = mColorSym;
+        const st = resolveColorStyle();
         return {
-            texture:        mDyeLayers.readTex,
-            n:              mDyeLayers.layerCount,
-            sliceCount:     mDyeLayers.sliceCount,
-            generatorPerms: cs.generatorPerms,
-            sidePerms:      cs.sidePerms,
-            placement:      fluidPlacementOf(cs),
-            inks:           cs.inks || 'light',
-            colors:         cs.colors,
-            alphas:         cs.alphas,
-            mask:           cs.mask || '',
-            paper:          cs.paper,
+            texture:          mDyeLayers.readTex,
+            n:                mDyeLayers.layerCount,
+            sliceCount:       mDyeLayers.sliceCount,
+            generatorPerms:   cs.generatorPerms,
+            sidePerms:        cs.sidePerms,
+            placement:        fluidPlacementOf(cs),
+            hasExternalStyle: true,
+            inks:             st.inks,
+            valueGain:        st.valueGain,
+            colors:           st.colors,
+            alphas:           st.alphas,
+            mask:             st.mask,
+            paper:            st.paper,
         };
     }
 
     // ── Multi-component PatternData & component tree ─────────────────────────
+
+    function getFieldSpecs(mainBuffer) {
+        const dye = mainBuffer || getDyeBuffer();
+        const fields = [];
+        const fl = getFluidColorLayers();
+        if (fl) {
+            const spec = fieldSpecFromFluidLayers(fl, 'dye_layers');
+            if (spec) {
+                spec.styleHint = { ...(spec.styleHint || {}), source: 'layer' };
+                fields.push(spec);
+            }
+        }
+        if (dye) {
+            fields.push(fieldSpecFromBufferComponent('dye', dye, {
+                label:         'Fluid Dye (RGBA)',
+                kind:          'rgba',
+                channels:      [0, 1, 2, 3],
+                channelLabels: ['R', 'G', 'B', 'A'],
+                domain:        'unit_01',
+                defaultRange:  [0, 1],
+            }));
+        }
+        if (mVelocity) {
+            fields.push(fieldSpecFromBufferComponent('velocity', mVelocity, {
+                label:         'Velocity (vx, vy)',
+                kind:          'vec2',
+                channels:      [0, 1],
+                channelLabels: ['vx', 'vy'],
+                domain:        'signed',
+                defaultRange:  [-1, 1],
+                groupAction:   { type: 'tangent' },
+            }));
+        }
+        if (mCurl) {
+            fields.push(fieldSpecFromBufferComponent('vorticity', mCurlView, {
+                label:         'Vorticity (omega)',
+                kind:          'scalar',
+                channels:      [0],
+                channelLabels: ['\u03C9'],
+                domain:        'signed',
+                defaultRange:  [-0.5, 0.5],
+            }));
+        }
+        if (mPressure) {
+            fields.push(fieldSpecFromBufferComponent('pressure', mPressure, {
+                label:         'Pressure (P)',
+                kind:          'scalar',
+                channels:      [0],
+                channelLabels: ['P'],
+                domain:        'signed',
+                defaultRange:  [-0.5, 0.5],
+            }));
+        }
+        return fields;
+    }
 
     function getPatternData(mainBuffer) {
         const dye = mainBuffer || getDyeBuffer();
@@ -927,6 +1000,7 @@ export function createFluidContext(api = {}, options = {}) {
         return makeMultiComponentPatternData({
             components,
             getFluidColorLayers,
+            getFields: () => getFieldSpecs(dye),
         });
     }
 
@@ -1733,6 +1807,7 @@ export function createFluidContext(api = {}, options = {}) {
         resamplePose,
         setGroup,
         setGroupTables,
+        getFieldSpecs,
         getPatternData,
         getComponentTree,
         getStatusSuffix,
@@ -1753,6 +1828,8 @@ export function createFluidContext(api = {}, options = {}) {
         usesManualFilter:   () => mManualFilter,
         setColorSymState,
         getColorSymState:     () => mColorSym,
+        getColorStyle:        resolveColorStyle,
+        setColorStyleGetter:  (fn) => { mGetColorStyle = fn; },
         isColorSymActive,
         isVelLayersActive,
         getActivePaintClass:  () => mActiveClass,

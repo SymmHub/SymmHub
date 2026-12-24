@@ -111,6 +111,10 @@ export function createGLBrushTool(host = {}) {
     }
 
     function classHex(idx) {
+        const style = simCtx?.getColorStyle?.();
+        if (style && Array.isArray(style.paletteHex) && style.paletteHex[idx]) {
+            return style.paletteHex[idx];
+        }
         const cs = getColorSym();
         if (cs && Array.isArray(cs.paletteHex) && cs.paletteHex[idx]) {
             return cs.paletteHex[idx];

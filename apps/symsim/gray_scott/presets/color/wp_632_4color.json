@@ -57,7 +57,7 @@
                 "params": {
                     "enabled": true,
                     "stepsPerFrame": 1,
-                    "gridSize": "256",
+                    "gridSize": 256,
                     "workers": {
                         "className": "ObjArray",
                         "params": {
@@ -128,52 +128,7 @@
                                         "colorMode": "subgroup",
                                         "maxIndex": 12,
                                         "cosets": "badc acdb adbc",
-                                        "placement": 0,
-                                        "waveMode": "amplitude",
-                                        "waveFreq": 1,
-                                        "phaseOffset": 0,
-                                        "inks": "light",
-                                        "valueGain": 3,
-                                        "paperColor": "#0a0e17",
-                                        "colorMask": "",
-                                        "palette": {
-                                            "className": "ColorTiles",
-                                            "params": {
-                                                "palette": "custom",
-                                                "a": {
-                                                    "R": 0.5,
-                                                    "G": 0.5,
-                                                    "B": 0.5
-                                                },
-                                                "b": {
-                                                    "R": 0.5,
-                                                    "G": 0.5,
-                                                    "B": 0.5
-                                                },
-                                                "c": {
-                                                    "R": 1,
-                                                    "G": 1,
-                                                    "B": 1
-                                                },
-                                                "d": {
-                                                    "R": 0,
-                                                    "G": 0.33,
-                                                    "B": 0.67
-                                                },
-                                                "adjust": {
-                                                    "hueShift": 0,
-                                                    "satMult": 1,
-                                                    "lightOffset": 0,
-                                                    "contrastMult": 1
-                                                },
-                                                "edited": {
-                                                    "0": "#ff5f6d",
-                                                    "1": "#29d3c3",
-                                                    "2": "#ffd166"
-                                                },
-                                                "alphas": {}
-                                            }
-                                        }
+                                        "placement": 0
                                     }
                                 }
                             ]
@@ -225,20 +180,70 @@
                         "id": "layers",
                         "children": [
                             {
-                                "className": "VisualizationImage",
+                                "className": "VisualizationField",
                                 "params": {
-                                    "id": "image",
+                                    "id": "field",
                                     "enabled": true,
                                     "useSymmetry": true,
                                     "opacity": 1,
-                                    "frame": "fit",
-                                    "interpolation": "linear",
-                                    "dataSource": "rgba",
+                                    "fieldId": "auto",
+                                    "mapper": "auto",
+                                    "inks": "light",
+                                    "classColoring": "palette",
+                                    "valueGain": 3,
+                                    "waveMode": "amplitude",
+                                    "waveFreq": 1,
+                                    "phaseOffset": 0,
+                                    "paperColor": "#0a0e17",
+                                    "colorMask": "",
+                                    "palette": {
+                                        "className": "ColorTiles",
+                                        "params": {
+                                            "palette": "custom",
+                                            "a": {
+                                                "R": 0.5,
+                                                "G": 0.5,
+                                                "B": 0.5
+                                            },
+                                            "b": {
+                                                "R": 0.5,
+                                                "G": 0.5,
+                                                "B": 0.5
+                                            },
+                                            "c": {
+                                                "R": 1,
+                                                "G": 1,
+                                                "B": 1
+                                            },
+                                            "d": {
+                                                "R": 0,
+                                                "G": 0.33,
+                                                "B": 0.67
+                                            },
+                                            "adjust": {
+                                                "hueShift": 0,
+                                                "satMult": 1,
+                                                "lightOffset": 0,
+                                                "contrastMult": 1
+                                            },
+                                            "edited": {
+                                                "0": "#ff5f6d",
+                                                "1": "#29d3c3",
+                                                "2": "#ffd166"
+                                            },
+                                            "alphas": {}
+                                        }
+                                    },
+                                    "dataSource": "u",
+                                    "imageChannel": "rgba",
+                                    "colormap": "red blue 2",
+                                    "minValue": 0,
+                                    "maxValue": 1,
+                                    "cmBanding": 0.5,
+                                    "cmWrap": "clamp",
+                                    "flowGain": 1,
                                     "useMipmap": false,
-                                    "imageId": "gs",
-                                    "useCrown": false,
-                                    "useTilt": false,
-                                    "patternTiltDirection": 0
+                                    "interpolation": "linear"
                                 }
                             },
                             {
@@ -381,11 +386,11 @@
                         }
                     },
                     "euclidean": {
-                        "centerX": 0,
-                        "centerY": 0,
-                        "zoom": 1,
+                        "centerX": -0.036633900365593886,
+                        "centerY": -0.0694491020356901,
+                        "zoom": 0.7054843412852072,
                         "angle": 0,
-                        "aspect": 1
+                        "aspect": 0.6904055390702275
                     },
                     "options": {
                         "animation": true,

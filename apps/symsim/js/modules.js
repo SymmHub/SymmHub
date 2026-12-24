@@ -10,6 +10,7 @@ export {
     makeSamplesArray,
     InversiveNavigator,
     VisualizationManager,
+    VisualizationField,
     VisualizationColormap,
     VisualizationImage,
     VisualizationColorTiles,

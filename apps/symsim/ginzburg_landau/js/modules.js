@@ -67,6 +67,7 @@ export {
     makePipelineManagerCreator,
     SymmetrizationWorker,
     MaskWorker,
+    VisualizationField,
     VisualizationImage,
     VisualizationColormap,
     VisualizationColorTiles,
@@ -130,6 +131,13 @@ export {
     COMPLEX_WAVE_PHASE_SHADED,
     MAX_COLORS_COUNT,
     packFastFoldFloatData,
+    swapHome,
+    conjugatePermsByPlacement,
+    formatPermWords,
+    parsePaperColor,
+    rgbFloatToHex,
+    fieldSpecFromComplexLayers,
+    fieldSpecFromBufferComponent,
 }
 from '../../../../lib/symhublib/symhublib.js';
 

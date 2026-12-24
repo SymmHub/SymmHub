@@ -24,6 +24,7 @@ import {
     GrayScottUpgradeData,
     createGSColorBrushTool,
     createSymSimVisualizationManager,
+    VisualizationField,
     VisualizationImage,
     VisualizationColormap,
     VisualizationColorTiles,
@@ -35,18 +36,35 @@ import {
 
 // ── Default visualization stack for Gray-Scott ──────────────────────────────
 //
-// Plain scalar mode uses `colormap` (enabled by default).
-// Subgroup color-symmetry mode uses `image` (FluidColorLayers renderer with
-// valueGain), toggled on automatically when switching colorMode -> 'subgroup'.
+// `field` (VisualizationField) is the primary unified layer:
+//   - Plain mode (`colorMode === 'off'`) automatically maps `gs` via `colormap`.
+//   - Color-symmetry modes (`subgroup` / `phase-twist`) automatically render
+//     `v_layers` / `z_phase` via `ink`, owning all visual styling controls
+//     (inks, valueGain, waveMode, waveFreq, phaseOffset, paperColor, colorMask, palette).
 
 export function makeGSVisualizationManager() {
     return createSymSimVisualizationManager({
         imageLabel:   'Gray-Scott',
-        defaultLayer: 'VisualizationColormap',
+        defaultLayer: 'VisualizationField',
         visLayers: [
             {
+                name: 'field',
+                visLayer: VisualizationField({
+                    config: {
+                        enabled:     true,
+                        fieldId:     'auto',
+                        mapper:      'auto',
+                        styleSource: 'layer',
+                        inks:        'light',
+                        valueGain:   2.8,
+                        waveMode:    'amplitude',
+                        paperColor:  '#090d16',
+                    },
+                }),
+            },
+            {
                 name: 'colormap',
-                visLayer: VisualizationColormap({ config: { enabled: true } }),
+                visLayer: VisualizationColormap({ config: { enabled: false } }),
             },
             {
                 name: 'image',
@@ -120,27 +138,32 @@ export function runGrayScott({ presets, presetsPath, groupName, gridSize = 512, 
     try {
         const visualization = rendererOpts.visualization || makeGSVisualizationManager();
 
-        function syncVisLayersForColorMode(active) {
-            if (!visualization || typeof visualization.getLayers !== 'function') return;
+        function findFieldLayer() {
+            if (!visualization || typeof visualization.getLayers !== 'function') return null;
             const layers = visualization.getLayers() || [];
-            const imgLayer = layers.find(l => l && l.getClassName?.() === 'VisualizationImage');
-            const cmLayer  = layers.find(l => l && l.getClassName?.() === 'VisualizationColormap');
-            if (active) {
-                if (imgLayer && !imgLayer.enabled) imgLayer.getParams()?.enabled?.setValue(true);
-                if (cmLayer  &&  cmLayer.enabled)  cmLayer.getParams()?.enabled?.setValue(false);
-            } else {
-                if (imgLayer &&  imgLayer.enabled) imgLayer.getParams()?.enabled?.setValue(false);
-                if (cmLayer  && !cmLayer.enabled)  cmLayer.getParams()?.enabled?.setValue(true);
-            }
+            return layers.find(l => l && l.getClassName?.() === 'VisualizationField' && l.enabled)
+                || layers.find(l => l && l.getClassName?.() === 'VisualizationField')
+                || null;
+        }
+
+        function syncFieldLayerForColorState(state) {
+            const fl = findFieldLayer();
+            if (!fl) return;
+            if (state && state.n >= 2) fl.setPaletteCount?.(state.n);
+            fl.refreshFieldChoices?.();
         }
 
         const creator = makePipelineManagerCreator({
             gridSize,
-            createContext: (api) => createGrayScottContext(api),
+            createContext: (api) => createGrayScottContext({
+                ...api,
+                getColorStyle: (n) => findFieldLayer()?.getColorStyle?.(n) || null,
+            }),
             createUITool:  (host) => createGSColorBrushTool(host),
             workerFactory: (getGLCtx, getBuffer, getGroup, getChildren, getSimCtx) =>
                 makeGSWorkerFactory(getGLCtx, getBuffer, getGroup, getChildren, getSimCtx, {
-                    onColorModeChanged: syncVisLayersForColorMode,
+                    onColorStateChanged: syncFieldLayerForColorState,
+                    onColorModeChanged:  (_active, state) => syncFieldLayerForColorState(state),
                 }),
             defaultWorkers: (factory) => [
                 factory.getObject('GrayScottInitializer'),

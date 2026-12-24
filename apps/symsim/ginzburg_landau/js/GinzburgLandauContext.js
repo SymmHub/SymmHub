@@ -28,6 +28,9 @@ import {
     buildKulkarniPinkallMetricField,
     isFoldBufferSupported,
     MAX_COLORS_COUNT,
+    swapHome,
+    fieldSpecFromComplexLayers,
+    fieldSpecFromBufferComponent,
     SPLANE_PLANE,
     SPLANE_SPHERE,
     saveBufferData,
@@ -49,10 +52,6 @@ const WORLD_QUAD_UNI = {
     u_rotation: 0.0,
     u_center:   [0.0, 0.0],
 };
-
-function swapHome(c, placement) {
-    return (c === 0) ? placement : ((c === placement) ? 0 : c);
-}
 
 /**
  * Pure check: returns true iff every permutation p in `perms` is a pure cyclic
@@ -284,7 +283,8 @@ export function createGinzburgLandauContext(api = {}) {
     let mManualFilter = false;
 
     // Coupled Multi-Component S_N color-symmetry state & GPU resources
-    let mColorSym     = null;  // descriptor pushed by GLSymmetrizationWorker
+    let mColorSym      = null;  // descriptor pushed by GLSymmetrizationWorker
+    let mGetColorStyle = api.getColorStyle || null;
     let mLayers       = null;  // lazy ping-pong RGBA32F/RGBA16F TEXTURE_2D_ARRAY (depth ceil(N/2))
     let mDiagBuffer   = null;  // lazy single-sided RG32F/RG16F FBO: .x = ||A||^2, .y = |mean(A)|
     const mDiagView   = {
@@ -1046,6 +1046,23 @@ export function createGinzburgLandauContext(api = {}) {
 
     // ── Interactive color-class brush / vortex splat ─────────────────────────
 
+    function resolveColorStyle() {
+        const n = getLayerCount();
+        const ext = (typeof mGetColorStyle === 'function') ? mGetColorStyle(n, mColorSym) : null;
+        return {
+            inks:        ext?.inks || 'light',
+            waveGain:    Number.isFinite(Number(ext?.waveGain ?? ext?.valueGain)) && Number(ext?.waveGain ?? ext?.valueGain) > 0 ? Number(ext?.waveGain ?? ext?.valueGain) : 1.15,
+            waveMode:    ext?.waveMode || 'wave crest',
+            waveFreq:    Number.isFinite(Number(ext?.waveFreq)) && Number(ext.waveFreq) >= 0.5 ? Number(ext.waveFreq) : 1.0,
+            phaseOffset: Number.isFinite(Number(ext?.phaseOffset)) ? Number(ext.phaseOffset) : 0.0,
+            paper:       Array.isArray(ext?.paper) ? ext.paper : [0, 0, 0, 0],
+            colors:      Array.isArray(ext?.colors) ? ext.colors : null,
+            paletteHex:  Array.isArray(ext?.paletteHex) ? ext.paletteHex : null,
+            alphas:      ext?.alphas || null,
+            mask:        typeof ext?.mask === 'string' ? ext.mask : '',
+        };
+    }
+
     function splatPhaseTwist(opt = {}) {
         if (!mGLCtx || !mGLCtx.gl || !mMainBuffer || !isPhaseTwistActive()) return false;
         const gl = mGLCtx.gl;
@@ -1062,7 +1079,8 @@ export function createGinzburgLandauContext(api = {}) {
         const vortexWave = Number.isFinite(opt.vortexWave) ? opt.vortexWave : 5.0;
         const brushValue = Array.isArray(opt.value) ? opt.value : [1.0, 0.0];
         const screenColor = ((opt.layerIndex ?? mActiveClass) % n + n) % n;
-        const phaseOffsetRad = (Number.isFinite(cs.phaseOffset) ? cs.phaseOffset : 0) * (Math.PI / 180);
+        const st = resolveColorStyle();
+        const phaseOffsetRad = (Number.isFinite(st.phaseOffset) ? st.phaseOffset : 0) * (Math.PI / 180);
         // Center the stamped phase on color class `screenColor` after phaseOffset is applied by complexPhaseTwist.
         const targetPhase = (2 * Math.PI * screenColor) / n - phaseOffsetRad;
 
@@ -1339,43 +1357,81 @@ export function createGinzburgLandauContext(api = {}) {
     function getComplexColorLayers() {
         if (isPhaseTwistActive() && mMainBuffer) {
             const cs = mColorSym;
+            const st = resolveColorStyle();
             return {
-                mode:           'phase-twist',
-                texture:        mMainBuffer.read,
-                n:              cs.n,
-                generatorPerms: cs.generatorPerms,
-                sidePerms:      cs.sidePerms,
-                placement:      0,
-                inks:           cs.inks,
-                waveMode:       cs.waveMode,
-                phaseOffset:    cs.phaseOffset,
-                waveFreq:       cs.waveFreq,
-                waveGain:       cs.waveGain,
-                colors:         cs.colors,
-                alphas:         cs.alphas,
-                mask:           cs.mask,
-                paper:          cs.paper,
+                mode:             'phase-twist',
+                texture:          mMainBuffer.read,
+                n:                cs.n,
+                generatorPerms:   cs.generatorPerms,
+                sidePerms:        cs.sidePerms,
+                placement:        0,
+                hasExternalStyle: true,
+                inks:             st.inks,
+                waveMode:         st.waveMode,
+                phaseOffset:      st.phaseOffset,
+                waveFreq:         st.waveFreq,
+                waveGain:         st.waveGain,
+                colors:           st.colors,
+                alphas:           st.alphas,
+                mask:             st.mask,
+                paper:            st.paper,
             };
         }
         if (!isColorSymActive() || !mLayers) return null;
         const cs = mColorSym;
+        const st = resolveColorStyle();
         return {
-            mode:           'subgroup',
-            texture:        mLayers.readTex,
-            n:              cs.n,
-            generatorPerms: cs.generatorPerms,
-            sidePerms:      cs.sidePerms,
-            placement:      cs.placement,
-            inks:           cs.inks,
-            waveMode:       cs.waveMode,
-            phaseOffset:    cs.phaseOffset,
-            waveFreq:       cs.waveFreq,
-            waveGain:       cs.waveGain,
-            colors:         cs.colors,
-            alphas:         cs.alphas,
-            mask:           cs.mask,
-            paper:          cs.paper,
+            mode:             'subgroup',
+            texture:          mLayers.readTex,
+            n:                cs.n,
+            generatorPerms:   cs.generatorPerms,
+            sidePerms:        cs.sidePerms,
+            placement:        cs.placement,
+            hasExternalStyle: true,
+            inks:             st.inks,
+            waveMode:         st.waveMode,
+            phaseOffset:      st.phaseOffset,
+            waveFreq:         st.waveFreq,
+            waveGain:         st.waveGain,
+            colors:           st.colors,
+            alphas:           st.alphas,
+            mask:             st.mask,
+            paper:            st.paper,
         };
+    }
+
+    function getFieldSpecs(mainBuffer) {
+        const primary = mainBuffer || mMainBuffer;
+        const fields = [];
+        const cpx = getComplexColorLayers();
+        if (cpx) {
+            const spec = fieldSpecFromComplexLayers(cpx, cpx.mode === 'phase-twist' ? 'gl_phase' : 'a_layers');
+            if (spec) {
+                spec.styleHint = { ...(spec.styleHint || {}), source: 'layer' };
+                fields.push(spec);
+            }
+        }
+        if (primary) {
+            fields.push(fieldSpecFromBufferComponent('gl', primary, {
+                label:         'Ginzburg-Landau (Re A, Im A)',
+                kind:          'complex',
+                channels:      [0, 1],
+                channelLabels: ['Re A', 'Im A'],
+                domain:        'complex',
+                defaultRange:  [-1, 1],
+            }));
+        }
+        if (isColorSymActive() && mDiagBuffer) {
+            fields.push(fieldSpecFromBufferComponent('diagnostics', mDiagView, {
+                label:         'Diagnostics (||A||^2, coherence)',
+                kind:          'scalar',
+                channels:      [0, 1],
+                channelLabels: ['||A||^2', 'coherence'],
+                domain:        'unbounded',
+                defaultRange:  [0, 2],
+            }));
+        }
+        return fields;
     }
 
     function getPatternData(mainBuffer) {
@@ -1387,6 +1443,7 @@ export function createGinzburgLandauContext(api = {}) {
         return makeMultiComponentPatternData({
             components,
             getComplexColorLayers,
+            getFields: () => getFieldSpecs(primary),
         });
     }
 
@@ -1480,6 +1537,8 @@ export function createGinzburgLandauContext(api = {}) {
         isAnyColorSymActive,
         getColorSymState,
         setColorSymState,
+        getColorStyle:           resolveColorStyle,
+        setColorStyleGetter:     (fn) => { mGetColorStyle = fn; },
         getLayerCount,
         getLayersBuffer,
         getDiagnosticsBuffer:    () => (isColorSymActive() && mDiagBuffer ? mDiagView : null),
@@ -1510,6 +1569,7 @@ export function createGinzburgLandauContext(api = {}) {
         setAuxBufferData,
         beforeInitialize,
         getComplexColorLayers,
+        getFieldSpecs,
         getPatternData,
         getComponentTree,
         dispose,

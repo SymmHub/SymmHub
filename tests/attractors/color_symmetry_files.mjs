@@ -373,7 +373,7 @@ let name3 = null;
     check(!restarts(() => { userInput(); pat.setClassColor(1, '#00ff00', false); }), 'a colour picked does not restart');
     check(!restarts(() => { userInput(); pat.setClassColor(1, '#ff0000', true); }), 'nor its last pick');
     await tick();
-    check(pat.undoLabel().includes('class colours'), `the colours are an undo step: ${pat.undoLabel()}`);
+    check(pat.undoLabel().includes('class colors'), `the colors are an undo step: ${pat.undoLabel()}`);
     check(JSON.stringify(paletteEditedToClassColors(getParamValues(p).coloring.classPalette.params.edited)) === JSON.stringify(['', '#ff0000']), 'the colour saved');
     check(!restarts(() => pat.undo()) && JSON.stringify(getParamValues(p).coloring.classPalette.params.edited) === '{}', 'its undo: the default again, no restart');
     check(pat.getColorClasses().items.length === 0, 'no classes drawn without GL: no swatches');
@@ -381,22 +381,22 @@ let name3 = null;
     // built-in ColorTiles palette choice & classMask repaint without restarting and undo cleanly
     check(!restarts(() => { userInput(); pat.getColorTiles().getParams().palette.setValue('sunset'); }), 'picking a built-in palette does not restart');
     await tick();
-    check(pat.undoLabel().includes('class colours') && getParamValues(p).coloring.classPalette.params.palette === 'sunset', 'built-in palette saved and undone as class colours');
+    check(pat.undoLabel().includes('class colors') && getParamValues(p).coloring.classPalette.params.palette === 'sunset', 'built-in palette saved and undone as class colors');
     check(!restarts(() => pat.undo()) && getParamValues(p).coloring.classPalette.params.palette === 'spectrum', 'undo restores spectrum palette');
 
     check(!restarts(() => { userInput(); pat.setClassMask('101'); }), 'setting mask does not restart');
     await tick();
-    check(pat.undoLabel().includes('class colours') && getParamValues(p).coloring.classMask === '10', 'mask saved and undone as class colours');
+    check(pat.undoLabel().includes('class colors') && getParamValues(p).coloring.classMask === '10', 'mask saved and undone as class colors');
     check(!restarts(() => pat.undo()) && getParamValues(p).coloring.classMask === '', 'undo clears mask');
 
     check(!restarts(() => { userInput(); p.coloring.classColoring.setValue('hue shift'); }), 'the colouring does not restart');
     await tick();
     check(!restarts(() => { userInput(); p.coloring.classInks.setValue('print'); }), 'nor the inks');
     await tick();
-    check(pat.undoLabel().includes('class colours'), `the inks are an undo step: ${pat.undoLabel()}`);
+    check(pat.undoLabel().includes('class colors'), `the inks are an undo step: ${pat.undoLabel()}`);
     check(!restarts(() => { userInput(); p.coloring.paperColor.setValue('#000000ff'); }), 'nor the paper');
     await tick();
-    check(pat.undoLabel().includes('class colours') && getParamValues(p).coloring.paperColor === '#000000ff', `the paper is an undo step: ${pat.undoLabel()}`);
+    check(pat.undoLabel().includes('class colors') && getParamValues(p).coloring.paperColor === '#000000ff', `the paper is an undo step: ${pat.undoLabel()}`);
     check(!restarts(() => pat.undo()) && getParamValues(p).coloring.paperColor === '#ffffff00', 'its undo: transparent white again');
     check(!restarts(() => pat.undo()) && getParamValues(p).coloring.classInks === 'off', 'and the inks off');
     // black and white on grey: the colours, the inks and the paper in one undo step

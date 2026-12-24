@@ -29,8 +29,10 @@ import {
     FluidEmitterWorker,
     NavierStokesWorker,
     FluidSymmetrizationWorker,
+    FluidUpgradeData,
     createFluidSplatTool,
     createSymSimVisualizationManager,
+    VisualizationField,
     VisualizationImage,
     VisualizationColormap,
     VisualizationColorTiles,
@@ -65,7 +67,7 @@ export const NS_DEFAULT_PARAMS = {
 
 // ── Worker factory ────────────────────────────────────────────────────────────
 
-export function makeNSWorkerFactory(getGLCtx, getBuffer, getGroup, _getChildren, getSimCtx) {
+export function makeNSWorkerFactory(getGLCtx, getBuffer, getGroup, _getChildren, getSimCtx, extraHooks = {}) {
 
     function make(Ctor, extraOpt = {}) {
         return () => {
@@ -85,7 +87,7 @@ export function makeNSWorkerFactory(getGLCtx, getBuffer, getGroup, _getChildren,
             { name: 'FluidInitializer',          label: 'Fluid initialization',  creator: make(FluidInitializer)          },
             { name: 'FluidEmitterWorker',        label: 'Fluid emitter',         creator: make(FluidEmitterWorker)        },
             { name: 'NavierStokesWorker',        label: 'NS simulation',         creator: make(NavierStokesWorker)        },
-            { name: 'FluidSymmetrizationWorker', label: 'Fluid symmetrization',  creator: make(FluidSymmetrizationWorker) },
+            { name: 'FluidSymmetrizationWorker', label: 'Fluid symmetrization',  creator: make(FluidSymmetrizationWorker, extraHooks) },
             { name: 'MaskWorker',                label: 'Mask',                  creator: make(MaskWorker)                },
         ],
     });
@@ -96,13 +98,27 @@ export function makeNSWorkerFactory(getGLCtx, getBuffer, getGroup, _getChildren,
 export function makeFluidVisualizationManager() {
     return createSymSimVisualizationManager({
         imageLabel:   'Fluid Dye',
-        defaultLayer: 'VisualizationImage',
+        defaultLayer: 'VisualizationField',
         visLayers: [
+            {
+                name: 'field',
+                visLayer: VisualizationField({
+                    config: {
+                        enabled:     true,
+                        fieldId:     'auto',
+                        mapper:      'auto',
+                        styleSource: 'layer',
+                        inks:        'light',
+                        valueGain:   1.0,
+                        paperColor:  '#f7f5ef',
+                    },
+                }),
+            },
             {
                 name: 'image',
                 visLayer: VisualizationImage({
                     config: {
-                        enabled: true,
+                        enabled: false,
                         imageId: 'dye',
                     },
                     imageLabel: 'Fluid Dye',
@@ -170,12 +186,35 @@ export function runNavierStokes({
     rendererOpts  = {},
 } = {}) {
     try {
+        const visualization = rendererOpts.visualization || makeFluidVisualizationManager();
+
+        function findFieldLayer() {
+            if (!visualization || typeof visualization.getLayers !== 'function') return null;
+            const layers = visualization.getLayers() || [];
+            return layers.find(l => l && l.getClassName?.() === 'VisualizationField' && l.enabled)
+                || layers.find(l => l && l.getClassName?.() === 'VisualizationField')
+                || null;
+        }
+
+        function syncFieldLayerForColorState(state) {
+            const fl = findFieldLayer();
+            if (!fl) return;
+            if (state && state.n >= 2) fl.setPaletteCount?.(state.n);
+            fl.refreshFieldChoices?.();
+        }
+
         const creator = makePipelineManagerCreator({
             bufferFormat:  'RGBA32F',
             gridSize,
-            createContext: (api) => createFluidContext(api, { simResolution }),
+            createContext: (api) => createFluidContext({
+                ...api,
+                getColorStyle: (n) => findFieldLayer()?.getColorStyle?.(n) || null,
+            }, { simResolution }),
             createUITool:  (host) => createFluidSplatTool(host),
-            workerFactory: makeNSWorkerFactory,
+            workerFactory: (getGLCtx, getBuffer, getGroup, getChildren, getSimCtx) =>
+                makeNSWorkerFactory(getGLCtx, getBuffer, getGroup, getChildren, getSimCtx, {
+                    onColorStateChanged: syncFieldLayerForColorState,
+                }),
             defaultWorkers: (factory) => [
                 factory.getObject('FluidInitializer'),
                 factory.getObject('NavierStokesWorker'),
@@ -198,9 +237,10 @@ export function runNavierStokes({
             presetsPath,
             groupName,
             defaultUI,
+            dataUpgrader:   FluidUpgradeData,
             docFolderId:    'symsim_navier_stokes_doc_folder',
             imageLabel:     'Fluid Dye',
-            visualization:  makeFluidVisualizationManager(),
+            visualization,
             defaultParams:  NS_DEFAULT_PARAMS,
             panelOptions: {
                 label: 'Fluid',

@@ -7,6 +7,7 @@
 import {
     InversiveNavigator,
     VisualizationManager,
+    VisualizationField,
     VisualizationImage,
     VisualizationOverlay,
     AttractorLayerFactory,
@@ -47,6 +48,7 @@ export function attractorsUIOptions(extra = {}) {
         leaveOut:            ['pattern'],
         defaultTab:          'attractor',
         simpleMinimal:       true,
+        hideClassStyling:    true,
         ...extra,
     };
 }
@@ -56,7 +58,20 @@ export function createAttractorVisualizationManager() {
         layerFactory:   AttractorLayerFactory,
         upgradeMapping: ImageLayerUpgradeMapping,
         visLayers: [
-            { name: 'image',   visLayer: VisualizationImage(  { config: { enabled: true  }, imageLabel: 'Attractor' }) },
+            {
+                name: 'field',
+                visLayer: VisualizationField({
+                    config: {
+                        enabled:       true,
+                        fieldId:       'auto',
+                        mapper:        'auto',
+                        styleSource:   'layer',
+                        inks:          'tone',
+                        classColoring: 'palette',
+                        paperColor:    '#ffffff00',
+                    },
+                }),
+            },
             { name: 'overlay', visLayer: VisualizationOverlay({ config: { enabled: false } }) },
         ],
     });
@@ -64,6 +79,29 @@ export function createAttractorVisualizationManager() {
 
 export function runAttractorApp({ presets, presetsFolder, groupName = null, defaultUI = 'studio', uiOptions = {}, onStart = null }) {
     const visManager = createAttractorVisualizationManager();
+
+    function findFieldLayer() {
+        if (!visManager || typeof visManager.getLayers !== 'function') return null;
+        const layers = visManager.getLayers() || [];
+        return layers.find(l => l && l.getClassName?.() === 'VisualizationField' && l.enabled)
+            || layers.find(l => l && l.getClassName?.() === 'VisualizationField')
+            || null;
+    }
+
+    const patternCreator = {
+        ...IteratedAttractorCreator,
+        create: () => {
+            const pat = IteratedAttractorCreator.create();
+            pat.setColorStyleGetter?.((n) => findFieldLayer()?.getColorStyle?.(n) || null);
+            pat.setOnColorStateChange?.((cs) => {
+                const fl = findFieldLayer();
+                if (!fl) return;
+                if (cs && cs.n >= 2) fl.setPaletteCount?.(cs.n);
+                fl.refreshFieldChoices?.();
+            });
+            return pat;
+        },
+    };
 
     const samples = makeSamplesArray(presets, presetsFolder);
     const hash = getHashParams() || {};
@@ -73,7 +111,7 @@ export function runAttractorApp({ presets, presetsFolder, groupName = null, defa
         const app = SymRenderer({
             ui:                attractorsUI(defaultUI),
             uiOptions:         attractorsUIOptions(uiOptions),
-            patternCreator:    IteratedAttractorCreator,
+            patternCreator,
             visualization:     visManager,
             groupMakerFactory: groupName ? GroupMakerFactory({ defaultName: groupName }) : GroupMakerFactory(),
             navigator:         new InversiveNavigator(),
