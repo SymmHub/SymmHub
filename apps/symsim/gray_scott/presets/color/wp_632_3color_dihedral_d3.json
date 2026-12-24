@@ -10,20 +10,20 @@
             "PipelineManager.simData": {
                 "type": "Float32",
                 "byteOffset": 0,
-                "byteLength": 2097152,
+                "byteLength": 401408,
                 "meta": {
-                    "width": 512,
-                    "height": 512,
+                    "width": 224,
+                    "height": 224,
                     "components": 2
                 }
             },
             "GrayScott.gsPhaseBuffer": {
                 "type": "Float32",
-                "byteOffset": 2097152,
-                "byteLength": 4194304,
+                "byteOffset": 401408,
+                "byteLength": 802816,
                 "meta": {
-                    "width": 512,
-                    "height": 512,
+                    "width": 224,
+                    "height": 224,
                     "components": 4
                 }
             }
@@ -35,7 +35,7 @@
             "backgroundColor": "#090C14FF"
         },
         "recording": {
-            "animTime": 126.15799999999828,
+            "animTime": 386.00699999998267,
             "animSpeed": 1,
             "startFrame": 0,
             "endFrame": 100,
@@ -47,7 +47,7 @@
                 "params": {
                     "enabled": true,
                     "stepsPerFrame": 1,
-                    "gridSize": "512",
+                    "gridSize": 224,
                     "workers": {
                         "className": "ObjArray",
                         "params": {
@@ -88,14 +88,14 @@
                                         "killCoeff": 0.062,
                                         "feedGradient": 0,
                                         "killGradient": 0,
-                                        "stepsCount": 8,
+                                        "stepsCount": 4,
                                         "deltaT": 0.8,
                                         "DiffR": 0.2097,
                                         "DiffG": 0.105,
                                         "useHMetric": false,
                                         "HMetricScale": 1,
                                         "metric": "auto",
-                                        "metricScale": 1,
+                                        "metricScale": 1.0009923016442561,
                                         "useLaplas9": true,
                                         "miscibility": 0,
                                         "crossInhib": 0,
@@ -118,67 +118,22 @@
                                         "colorMode": "phase-twist",
                                         "maxIndex": 12,
                                         "cosets": "acb bca cab",
-                                        "placement": 2,
-                                        "waveMode": "amplitude",
-                                        "waveFreq": 1,
-                                        "phaseOffset": 0,
-                                        "inks": "light",
-                                        "valueGain": 3,
-                                        "paperColor": "#090c14",
-                                        "colorMask": "",
-                                        "palette": {
-                                            "className": "ColorTiles",
-                                            "params": {
-                                                "palette": "custom",
-                                                "a": {
-                                                    "R": 0.5,
-                                                    "G": 0.5,
-                                                    "B": 0.5
-                                                },
-                                                "b": {
-                                                    "R": 0.5,
-                                                    "G": 0.5,
-                                                    "B": 0.5
-                                                },
-                                                "c": {
-                                                    "R": 1,
-                                                    "G": 1,
-                                                    "B": 1
-                                                },
-                                                "d": {
-                                                    "R": 0,
-                                                    "G": 0.33,
-                                                    "B": 0.67
-                                                },
-                                                "adjust": {
-                                                    "hueShift": 0,
-                                                    "satMult": 1,
-                                                    "lightOffset": 0,
-                                                    "contrastMult": 1
-                                                },
-                                                "edited": {
-                                                    "0": "#ff3d71",
-                                                    "1": "#ffd166",
-                                                    "2": "#00e5ff"
-                                                },
-                                                "alphas": {}
-                                            }
-                                        }
+                                        "placement": 2
                                     }
                                 }
                             ]
                         }
                     },
                     "buffer": {
-                        "width": 512,
-                        "height": 512,
+                        "width": 224,
+                        "height": 224,
                         "binaryData": "PipelineManager.simData"
                     },
                     "auxBuffers": {
                         "gsPhaseBuffer": {
                             "data": {
-                                "width": 512,
-                                "height": 512,
+                                "width": 224,
+                                "height": 224,
                                 "binaryData": "GrayScott.gsPhaseBuffer"
                             }
                         }
@@ -188,8 +143,8 @@
             "patternTransform": {
                 "centerX": 0,
                 "centerY": 0,
-                "scale": 1,
-                "angle": 0,
+                "scale": 0.43706629839345523,
+                "angle": 45.000063126530854,
                 "pivotX": 0,
                 "pivotY": 0,
                 "bendX": 0,
@@ -206,20 +161,76 @@
                         "id": "layers",
                         "children": [
                             {
-                                "className": "VisualizationImage",
+                                "className": "VisualizationField",
                                 "params": {
-                                    "id": "image",
+                                    "id": "field",
                                     "enabled": true,
                                     "useSymmetry": true,
                                     "opacity": 1,
-                                    "frame": "fit",
-                                    "interpolation": "linear",
-                                    "dataSource": "rgba",
+                                    "fieldId": "auto",
+                                    "mapper": "auto",
+                                    "inks": "light",
+                                    "layerColoring": "colormap",
+                                    "classColoring": "palette",
+                                    "valueGain": 3,
+                                    "waveMode": "amplitude",
+                                    "waveFreq": 1,
+                                    "phaseOffset": 0,
+                                    "paperColor": "#090c14",
+                                    "colorMask": "",
+                                    "palette": {
+                                        "className": "ColorTiles",
+                                        "params": {
+                                            "palette": "custom",
+                                            "a": {
+                                                "R": 0.5,
+                                                "G": 0.5,
+                                                "B": 0.5
+                                            },
+                                            "b": {
+                                                "R": 0.5,
+                                                "G": 0.5,
+                                                "B": 0.5
+                                            },
+                                            "c": {
+                                                "R": 1,
+                                                "G": 1,
+                                                "B": 1
+                                            },
+                                            "d": {
+                                                "R": 0,
+                                                "G": 0.33,
+                                                "B": 0.67
+                                            },
+                                            "adjust": {
+                                                "hueShift": 0,
+                                                "satMult": 1,
+                                                "lightOffset": 0,
+                                                "contrastMult": 1
+                                            },
+                                            "edited": {
+                                                "0": "#ff3d71",
+                                                "1": "#ffd166",
+                                                "2": "#00e5ff"
+                                            },
+                                            "alphas": {}
+                                        }
+                                    },
+                                    "dataSource": "u",
+                                    "imageChannel": "rgba",
+                                    "colormap": "inferno 8 smooth",
+                                    "customColormap": null,
+                                    "minValue": 0,
+                                    "maxValue": 0.42000000000000004,
+                                    "cmBanding": 0,
+                                    "cmWrap": "clamp",
+                                    "cmHueSpace": "oklch",
+                                    "cmHueOffset": 0,
+                                    "cmHueSpan": 170,
+                                    "cmMaskBelowMin": true,
+                                    "flowGain": 1,
                                     "useMipmap": false,
-                                    "imageId": "gs",
-                                    "useCrown": false,
-                                    "useTilt": false,
-                                    "patternTiltDirection": 0
+                                    "interpolation": "biquadratic"
                                 }
                             },
                             {
