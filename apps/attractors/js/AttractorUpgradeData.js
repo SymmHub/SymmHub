@@ -278,6 +278,97 @@ export function upgradeAttractorParams(raw) {
     return { attType, ...rest };
 }
 
+const LEGACY_SC_VISUAL_MAP = {
+    classColoring: 'classColoring',
+    classMask:     'colorMask',
+    classPalette:  'palette',
+    paperColor:    'paperColor',
+};
+
+function cloneJson(v) {
+    return (v && typeof v === 'object') ? JSON.parse(JSON.stringify(v)) : v;
+}
+
+/**
+ * Phase 5 migration for SymChaos: move purely visual class styling keys
+ * (classColoring, classPalette, classMask, classInks -> inks, paperColor)
+ * into VisualizationField while keeping the density tone curve in coloring.
+ * Safe and idempotent on both legacy and already-migrated presets.
+ */
+function migrateColorStylingToField(data) {
+    const p = data?.params;
+    const pp = p?.pattern?.patternParams;
+    const col = pp?.coloring;
+    if (!col || typeof col !== 'object') return;
+
+    const colorRule = pp?.symmetry?.colorRule || 'off';
+    const isColorOn = colorRule !== 'off';
+    const extracted = {};
+    let hadLegacyVisual = false;
+
+    for (const [src, dst] of Object.entries(LEGACY_SC_VISUAL_MAP)) {
+        if (Object.prototype.hasOwnProperty.call(col, src)) {
+            extracted[dst] = cloneJson(col[src]);
+            delete col[src];
+            hadLegacyVisual = true;
+        }
+    }
+    if (Object.prototype.hasOwnProperty.call(col, 'classInks')) {
+        extracted.inks = (col.classInks === 'off') ? 'tone' : col.classInks;
+        delete col.classInks;
+        hadLegacyVisual = true;
+    }
+    if (!hadLegacyVisual || !isColorOn) return;
+
+    if (!p.visualization) {
+        p.visualization = {
+            className: 'VisualizationManager',
+            params: { layers: { className: 'ObjArray', params: { id: 'layers', children: [] } } },
+        };
+    }
+    const visParams = p.visualization.params || (p.visualization.params = {});
+    const layersObj = visParams.layers || (visParams.layers = { className: 'ObjArray', params: { id: 'layers', children: [] } });
+    const layersParams = layersObj.params || (layersObj.params = { id: 'layers', children: [] });
+    if (!Array.isArray(layersParams.children)) layersParams.children = [];
+    const children = layersParams.children;
+
+    const existingField = children.find(l => l && l.className === 'VisualizationField');
+    if (existingField) {
+        existingField.params = existingField.params || {};
+        for (const [k, v] of Object.entries(extracted)) {
+            if (!Object.prototype.hasOwnProperty.call(existingField.params, k)) {
+                existingField.params[k] = v;
+            }
+        }
+        return;
+    }
+
+    const imgIdx = children.findIndex(l => l && l.className === 'VisualizationImage');
+    const imgP = imgIdx >= 0 ? (children[imgIdx].params || {}) : null;
+
+    const fieldEntry = {
+        className: 'VisualizationField',
+        params: {
+            id:            'field',
+            enabled:       imgP ? (imgP.enabled !== false) : true,
+            useSymmetry:   imgP ? (imgP.useSymmetry !== false) : true,
+            opacity:       (imgP && Number.isFinite(imgP.opacity)) ? imgP.opacity : 1,
+            fieldId:       'auto',
+            mapper:        'auto',
+            interpolation: imgP?.interpolation || 'linear',
+            useMipmap:     !!imgP?.useMipmap,
+            imageChannel:  imgP?.dataSource || 'rgba',
+            inks:          'tone',
+            classColoring: 'palette',
+            paperColor:    '#ffffff00',
+            colorMask:     '',
+            ...extracted,
+        },
+    };
+    if (imgIdx >= 0) children[imgIdx] = fieldEntry;
+    else children.unshift(fieldEntry);
+}
+
 /**
  * Full document upgrader compatible with SymRenderer's `dataUpgrader` interface.
  */
@@ -302,6 +393,7 @@ export const AttractorUpgradeData = {
             }
             p.pattern.patternParams = upgraded;
         }
+        migrateColorStylingToField(data);
         return data;
     },
 };

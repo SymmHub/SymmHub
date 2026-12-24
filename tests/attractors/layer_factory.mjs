@@ -55,6 +55,7 @@ const {
     AttractorLayerFactory,
     createAttractorVisualizationManager,
     IteratedAttractorCreator,
+    AttractorUpgradeData,
     crownFilterReach,
     CROWN_FILTER_REACH,
 } = await import('../../apps/attractors/js/modules.js');
@@ -103,22 +104,23 @@ function makeStubGLCtx() {
     assert.deepEqual(
         layers.map(l => ({ id: l.getId(), cls: l.getClassName(), enabled: l.enabled })),
         [
-            { id: 'image',   cls: 'VisualizationImage',   enabled: true  },
+            { id: 'field',   cls: 'VisualizationField',   enabled: true  },
             { id: 'overlay', cls: 'VisualizationOverlay', enabled: false },
         ],
-        'SymChaos default initial layers must remain image (enabled) + overlay (disabled)',
+        'SymChaos default initial layers are field (enabled) + overlay (disabled)',
     );
 
     const kinds = vm.getLayerKinds();
     assert.deepEqual(kinds, [
         { name: 'VisualizationImage',      label: 'Image'        },
+        { name: 'VisualizationField',      label: 'Field'        },
         { name: 'VisualizationColorTiles', label: 'Color Tiles'  },
         { name: 'VisualizationColorSym',   label: 'Color Images' },
         { name: 'VisualizationOverlay',    label: 'Overlay'      },
         { name: 'OverlayIsolines',         label: 'isolines'     },
         { name: 'OverlayWorldGrid',        label: 'world grid'   },
         { name: 'OverlayScreenGrid',       label: 'screen grid'  },
-    ], 'AttractorLayerFactory must expose Image, Color Tiles, Color Images, Overlay, and overlay items');
+    ], 'AttractorLayerFactory must expose Image, Field, Color Tiles, Color Images, Overlay, and overlay items');
 
     // Direct factory defaultName check
     const rawFactory = AttractorLayerFactory(() => null, () => () => {}, () => [], () => null);
@@ -167,7 +169,7 @@ function makeStubGLCtx() {
     assert.equal(ct2.getId(), 'colorTiles2');
     assert.equal(ci1.getId(), 'colorImages');
     assert.equal(ci2.getId(), 'colorImages2');
-    assert.equal(img2.getId(), 'image2');
+    assert.equal(img2.getId(), 'image');
     assert.equal(ov2.getId(), 'overlay2');
     assert.equal(iso.getId(), 'isolines');
     assert.equal(wg.getId(), 'worldGrid');
@@ -289,7 +291,7 @@ function makeStubGLCtx() {
         vm2.getLayers().map(l => ({ id: l.getId(), cls: l.getClassName() })),
         [
             { id: 'colorTiles',  cls: 'VisualizationColorTiles' },
-            { id: 'image',       cls: 'VisualizationImage'      },
+            { id: 'field',       cls: 'VisualizationField'      },
             { id: 'colorImages', cls: 'VisualizationColorSym'   },
             { id: 'overlay',     cls: 'VisualizationOverlay'    },
         ],
@@ -375,8 +377,8 @@ function makeStubGLCtx() {
     assert.equal(ct.usesPatternBuffer(), false, 'Color Tiles does not require the pattern buffer');
     assert.equal(ci.usesPatternBuffer(), true, 'Color Images samples the attractor main buffer');
 
-    // Crown filter reach: disable Image, test Color Images interpolation propagation
-    vm.getLayer('image').getParams().enabled.setValue(false);
+    // Crown filter reach: disable field, test Color Images interpolation propagation
+    vm.getLayer('field').getParams().enabled.setValue(false);
     ci.getParams().interpolation.setValue('box');
     assert.equal(crownFilterReach(vm.getLayers()), CROWN_FILTER_REACH.box, 'crownFilterReach reads Color Images box interpolation');
     ci.getParams().interpolation.setValue('biquadratic');
@@ -453,10 +455,13 @@ function makeStubGLCtx() {
         vm.init({ glCtx: makeStubGLCtx(), onChange: () => {}, imageLabel: pat.getImageLabel() });
         const origLog = console.log;
         console.log = () => {};
-        let ci;
-        try { ci = vm.getParams().layers.addChild('VisualizationColorSym'); } finally { console.log = origLog; }
+        let img, ci;
+        try {
+            img = vm.getParams().layers.addChild('VisualizationImage');
+            ci = vm.getParams().layers.addChild('VisualizationColorSym');
+        } finally { console.log = origLog; }
 
-        for (const layer of [vm.getLayer('image'), ci]) {
+        for (const layer of [img, ci]) {
             const ul = makeDomEl('ul');
             layer.getParams().imageId.createUI({ __ul: ul });
             const row = ul.children[0];
@@ -495,7 +500,10 @@ function makeStubGLCtx() {
 
     const vm = createAttractorVisualizationManager();
     vm.init({ glCtx: makeStubGLCtx(), onChange: () => {} });
-    const img = vm.getLayer('image');
+    let img;
+    const origLog = console.log;
+    console.log = () => {};
+    try { img = vm.getParams().layers.addChild('VisualizationImage'); } finally { console.log = origLog; }
     assert.equal(img.getParams().dataSource.getValue(), 'rgba', 'Image layer defaults Data Channel to rgba');
 
     // Every valid channel round-trips and keeps SymChaos DensityLayers active
@@ -548,6 +556,52 @@ function makeStubGLCtx() {
     assert.ok(plainMip.some(p => p.name === 'copy'), 'plain Image with mipmap preloads copy shader for RGBA8 slice blit');
     const densMip = img.getRequiredPrograms({ hasDensityLayers: true, useFoldGBuffer: true, foldModeGroup: '442' });
     assert.ok(densMip.some(p => p.name === 'densityLayersUnpack'), 'DensityLayers with mipmap preloads densityLayersUnpack');
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  8. Phase 5: AttractorUpgradeData migrates class styling -> VisualizationField
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    const doc = {
+        params: {
+            pattern: {
+                patternParams: {
+                    attType: 'Clifford',
+                    symmetry: { colorRule: 'cosets', cosets: 'ba ba' },
+                    coloring: {
+                        gamma: 2.2, contrast: 1.0,
+                        classColoring: 'palette',
+                        classInks: 'off',
+                        paperColor: '#102030ff',
+                        classMask: '10',
+                        classPalette: { className: 'ColorTiles', params: { palette: 'custom', edited: { 0: '#ff0000' }, alphas: {} } },
+                    },
+                },
+            },
+            visualization: {
+                className: 'VisualizationManager',
+                params: { layers: { className: 'ObjArray', params: { id: 'layers', children: [
+                    { className: 'VisualizationImage', params: { id: 'image', enabled: true, opacity: 0.9 } },
+                ] } } },
+            },
+        },
+    };
+    AttractorUpgradeData.upgrade(doc);
+    const col = doc.params.pattern.patternParams.coloring;
+    assert.equal(col.gamma, 2.2, 'tone curve stays in coloring');
+    for (const k of ['classColoring', 'classInks', 'paperColor', 'classMask', 'classPalette']) {
+        assert.equal(k in col, false, `${k} moved out of coloring`);
+    }
+    const vf = doc.params.visualization.params.layers.params.children.find(l => l.className === 'VisualizationField');
+    assert.ok(vf, 'VisualizationImage replaced with VisualizationField');
+    assert.equal(vf.params.inks, 'tone', 'classInks=off maps to unified inks=tone');
+    assert.equal(vf.params.paperColor, '#102030ff');
+    assert.equal(vf.params.colorMask, '10');
+    assert.equal(vf.params.opacity, 0.9);
+    assert.deepEqual(vf.params.palette.params.edited, { 0: '#ff0000' });
+    const snap = JSON.stringify(doc);
+    AttractorUpgradeData.upgrade(doc);
+    assert.equal(JSON.stringify(doc), snap, 'AttractorUpgradeData migration is idempotent');
 }
 
 console.log('tests/attractors/layer_factory.mjs: PASS');

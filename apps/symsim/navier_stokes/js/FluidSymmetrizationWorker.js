@@ -20,14 +20,12 @@ import {
     packFastFoldFloatData,
     createPerm24FoldState,
     makeSubgroupChooser,
-    ColorTiles,
     cosetsToFoldPerms,
     sidePermutations,
     cosetTableProblems,
     normalizeCosets,
-    hexToColor,
-    FLUID_INK_MODES,
-    FLUID_INK_LIGHT,
+    conjugatePermsByPlacement,
+    formatPermWords,
     MAX_COLORS_COUNT,
     MAX_VEL_LAYERS,
     initFragments,
@@ -35,10 +33,8 @@ import {
     nsFragments,
     ParamBool,
     ParamChoice,
-    ParamColor,
     ParamFloat,
     ParamInt,
-    ParamObj,
     ParamString,
     ParamUiFolder,
 } from './modules.js';
@@ -54,32 +50,6 @@ const WORLD_QUAD_UNI = {
     u_rotation: 0.0,
     u_center:   [0.0, 0.0],
 };
-
-function parsePaperColor(hex, inkMode) {
-    if (inkMode === FLUID_INK_LIGHT) return [0, 0, 0, 0];
-    const c = hexToColor(hex || '#f7f5ef');
-    return [c.r, c.g, c.b, c.a];
-}
-
-function rgbFloatToHex(r, g, b) {
-    const ch = (v) => Math.max(0, Math.min(255, Math.round((+v || 0) * 255))).toString(16).padStart(2, '0');
-    return `#${ch(r)}${ch(g)}${ch(b)}`;
-}
-
-/**
- * Conjugate generator permutations by τ = (0 <-> s): p'[k] = τ(p[τ(k)]).
- * Matches SymChaos's placedCosets(cosets, s) and Ginzburg-Landau so class 0
- * in the home domain F is stabilized by H_s = T_s^-1 H T_s.
- */
-function conjugatePermsByPlacement(perms, n, s) {
-    if (!Array.isArray(perms) || !(s > 0) || s >= n) return perms;
-    const swap = (k) => (k === 0 ? s : (k === s ? 0 : k));
-    return perms.map(p => p.map((_, k) => swap(p[swap(k)])));
-}
-
-function formatPermWords(perms) {
-    return perms.map(p => String.fromCharCode(...p.map(k => 97 + k))).join(' ');
-}
 
 function FluidSymmetrizationWorker(options = {}) {
 
@@ -105,36 +75,15 @@ function FluidSymmetrizationWorker(options = {}) {
         symMix:         options.symMix         ?? 1.0,
         conformalScale: options.conformalScale ?? false,
 
-        // Phase 6A subgroup color symmetry settings (cosets-only)
+        // Phase 6A subgroup color symmetry algebra (visual styling lives in VisualizationField)
         colorMode:        options.colorMode        ?? 'off',
         maxIndex:         options.maxIndex         ?? 12,
         cosets:           options.cosets           ?? '',
         placement:        options.placement        ?? 0,
-        inks:             options.inks             ?? FLUID_INK_LIGHT,
-        paperColor:       options.paperColor       ?? '#f7f5ef',
-        colorMask:        options.colorMask        ?? '',
         // Phase 6B per-class H-symmetric velocity settings
         velocityMode:     options.velocityMode     ?? FLUID_VELOCITY_MODES[0],
         velocityCoupling: options.velocityCoupling ?? 0.0,
     };
-
-    const mColorTiles = ColorTiles({
-        saveCount: false,
-        mask: {
-            get: () => mConfig.colorMask,
-            set: (v) => {
-                mConfig.colorMask = String(v || '');
-                mParams?.colorMask?.updateDisplay?.();
-                mColorTiles.updateStrip();
-                syncColorContext(/* reinitIfChanged = */ false);
-                notifyChange();
-            },
-        },
-        onChange: () => {
-            syncColorContext(/* reinitIfChanged = */ false);
-            notifyChange();
-        },
-    });
 
     function notifyChange() {
         if (mOnChange) mOnChange();
@@ -173,12 +122,6 @@ function FluidSymmetrizationWorker(options = {}) {
         const placedCosets = (placement > 0) ? formatPermWords(genPerms) : norm;
         const sidePerms = mGroup ? sidePermutations(mGroup, genPerms, false) : genPerms;
 
-        mColorTiles.setCount(n);
-        const raw = mColorTiles.getColors();
-        const colors = Array.from({ length: n }, (_, c) => [raw[4 * c], raw[4 * c + 1], raw[4 * c + 2]]);
-        const paletteHex = colors.map(([r, g, b]) => rgbFloatToHex(r, g, b));
-        const alphas = mColorTiles.getAlphas ? mColorTiles.getAlphas(n) : new Array(n).fill(1);
-
         const wantHVel = (mConfig.velocityMode === FLUID_VELOCITY_MODES[1]);
         const velLayersActive = wantHVel && n <= MAX_VEL_LAYERS;
         const coupling = Math.max(0, Number(mConfig.velocityCoupling) || 0);
@@ -204,12 +147,6 @@ function FluidSymmetrizationWorker(options = {}) {
             sidePerms,
             useOrbit:         false,
             placement,
-            inks:             FLUID_INK_MODES.includes(mConfig.inks) ? mConfig.inks : FLUID_INK_LIGHT,
-            colors,
-            paletteHex,
-            alphas,
-            mask:             String(mConfig.colorMask || ''),
-            paper:            parsePaperColor(mConfig.paperColor, mConfig.inks),
             velocityMode:     velLayersActive ? FLUID_VELOCITY_MODES[1] : FLUID_VELOCITY_MODES[0],
             velLayersActive,
             velocityCoupling: coupling,
@@ -218,13 +155,15 @@ function FluidSymmetrizationWorker(options = {}) {
 
     function syncColorContext(reinitOnLayoutChange = false) {
         const state = resolveSubgroupState();
-        mColorTiles.updateStrip();
         if (mParams?.colorStatus?.updateDisplay) mParams.colorStatus.updateDisplay();
         if (mParams?.placement && state && state.n >= 2) {
             if (typeof mParams.placement.setMax === 'function') mParams.placement.setMax(state.n - 1);
         }
         if (mSimCtx && typeof mSimCtx.setColorSymState === 'function') {
             const diff = mSimCtx.setColorSymState(state);
+            if (typeof options.onColorStateChanged === 'function' && state && state.active) {
+                options.onColorStateChanged(state);
+            }
             if (reinitOnLayoutChange && diff) {
                 if (typeof options.onColorLayoutChanged === 'function' && (diff.activeChanged || diff.layerCountChanged)) {
                     options.onColorLayoutChanged(state);
@@ -645,7 +584,7 @@ function FluidSymmetrizationWorker(options = {}) {
         notifyChange();
     }
 
-    function onColorVisualParam() {
+    function onVelocityCouplingParam() {
         syncColorContext(false);
         notifyChange();
     }
@@ -677,17 +616,13 @@ function FluidSymmetrizationWorker(options = {}) {
             // Phase 6A subgroup color symmetry parameters
             colorMode:        ParamChoice({ obj: mConfig, key: 'colorMode',        choice: FLUID_COLOR_MODES,    name: 'color sym',   tooltip: 'Subgroup color symmetry mode', onChange: onColorModeChanged }),
             velocityMode:     ParamChoice({ obj: mConfig, key: 'velocityMode',     choice: FLUID_VELOCITY_MODES, name: 'velocity sym', tooltip: 'Shared G-symmetric or per-class H-symmetric velocity (up to 8 classes)', onChange: onColorLayoutParam }),
-            velocityCoupling: ParamFloat({  obj: mConfig, key: 'velocityCoupling', name: 'layer drag',  tooltip: 'Inter-layer velocity drag coupling (0 = independent streams)', onChange: onColorVisualParam }),
+            velocityCoupling: ParamFloat({  obj: mConfig, key: 'velocityCoupling', name: 'layer drag',  tooltip: 'Inter-layer velocity drag coupling (0 = independent streams)', onChange: onVelocityCouplingParam }),
             maxIndex:         ch.maxIndex,
             index:          ch.index,
             subgroup:       ch.subgroup,
             cosets:         ch.cosets,
             placement:      ParamInt({    obj: mConfig, key: 'placement',      min: 0, max: MAX_COLORS_COUNT - 1, step: 1, name: 'placement', tooltip: 'Conjugate subgroup placement on F (p\' = τ p τ)', onChange: onColorLayoutParam }),
-            inks:           ParamChoice({ obj: mConfig, key: 'inks',           choice: FLUID_INK_MODES, name: 'ink blend',    tooltip: 'Multi-layer ink blending mode', onChange: onColorVisualParam }),
-            paperColor:     ParamColor({  obj: mConfig, key: 'paperColor',     name: 'paper color',     tooltip: 'Paper backdrop for print/mix inks', onChange: onColorVisualParam }),
-            colorMask:      ParamString({ obj: mConfig, key: 'colorMask',      name: 'color mask',      tooltip: 'Per-class visibility mask string', onChange: onColorVisualParam }),
-            colorStatus:    ParamString({ obj: mStatusRef, key: 'status',      name: 'status',          tooltip: 'Active color symmetry status', readOnly: true, serializable: false }),
-            palette:        ParamObj({    name: 'palette', obj: mColorTiles }),
+            colorStatus:      ParamString({ obj: mStatusRef, key: 'status',      name: 'status',          tooltip: 'Active color symmetry status', readOnly: true, serializable: false }),
         };
     }
 
@@ -698,28 +633,23 @@ function FluidSymmetrizationWorker(options = {}) {
 
     function getPanelParams() {
         const p = getParams();
-        const colorFolder   = ParamUiFolder({ name: 'color symmetry', open: isColorOn() });
-        const paletteFolder = ParamUiFolder({ name: 'color palette',  open: false });
-        const advFolder     = ParamUiFolder({ name: 'advanced',       open: false });
+        const colorFolder = ParamUiFolder({ name: 'color symmetry', open: isColorOn() });
+        const advFolder   = ParamUiFolder({ name: 'advanced',       open: false });
         return {
-            symIterations:  p.symIterations,
-            symMix:         p.symMix,
-            _colorFolder:   colorFolder,
-            colorMode:      colorFolder.contain(p.colorMode),
-            colorStatus:    colorFolder.contain(p.colorStatus),
-            index:          colorFolder.contain(p.index),
-            subgroup:       colorFolder.contain(p.subgroup),
-            cosets:         colorFolder.contain(p.cosets),
-            inks:             colorFolder.contain(p.inks),
+            symIterations:    p.symIterations,
+            symMix:           p.symMix,
+            _colorFolder:     colorFolder,
+            colorMode:        colorFolder.contain(p.colorMode),
+            colorStatus:      colorFolder.contain(p.colorStatus),
+            index:            colorFolder.contain(p.index),
+            subgroup:         colorFolder.contain(p.subgroup),
+            cosets:           colorFolder.contain(p.cosets),
             velocityMode:     colorFolder.contain(p.velocityMode),
             velocityCoupling: colorFolder.contain(p.velocityCoupling),
             placement:        colorFolder.contain(p.placement),
-            paperColor:     colorFolder.contain(p.paperColor),
-            maxIndex:       colorFolder.contain(p.maxIndex),
-            _paletteFolder: paletteFolder,
-            palette:        paletteFolder.contain(p.palette),
-            _advFolder:     advFolder,
-            conformalScale: advFolder.contain(p.conformalScale),
+            maxIndex:         colorFolder.contain(p.maxIndex),
+            _advFolder:       advFolder,
+            conformalScale:   advFolder.contain(p.conformalScale),
         };
     }
 
@@ -740,7 +670,6 @@ function FluidSymmetrizationWorker(options = {}) {
         setGroupTables,
         onPresentationChanged,
         syncColorContext,
-        getColorTiles: () => mColorTiles,
         get enabled()  { return !!mConfig.enabled; },
         process,
     };

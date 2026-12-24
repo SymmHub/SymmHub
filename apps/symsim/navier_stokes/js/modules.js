@@ -25,6 +25,10 @@ export {
 } from './FluidSymmetrizationWorker.js';
 
 export {
+    FluidUpgradeData,
+} from './FluidUpgradeData.js';
+
+export {
     NavierStokesWorker,
 } from './NavierStokesWorker.js';
 
@@ -87,6 +91,13 @@ export {
     fluidPlacementOf,
     fluidPaperRGBA,
     MAX_COLORS_COUNT,
+    swapHome,
+    conjugatePermsByPlacement,
+    formatPermWords,
+    parsePaperColor,
+    rgbFloatToHex,
+    fieldSpecFromFluidLayers,
+    fieldSpecFromBufferComponent,
     SymRenderer,
     ClassicUI,
     WorkspaceUI,
@@ -144,6 +155,7 @@ export {
 export {
     startSymSim,
     createSymSimVisualizationManager,
+    VisualizationField,
     VisualizationImage,
     VisualizationColormap,
     VisualizationColorTiles,

@@ -23,6 +23,8 @@ const fragIsplane          = { obj: SF,  id: 'isplane' };
 const fragInversiveSampler = { obj: SF,  id: 'inversiveSampler' };
 const fragInversiveFrame   = { obj: SF,  id: 'inversiveFrame' };
 const fragPermutations24   = { obj: SF,  id: 'permutations24' };
+const fragFieldSample      = { obj: SF,  id: 'fieldSample' };
+const fragInkComposite     = { obj: SF,  id: 'inkComposite' };
 
 const fragNsCommon           = { obj: NSF, id: 'nsCommon' };
 const fragNsCurl             = { obj: NSF, id: 'nsCurl' };
@@ -57,6 +59,8 @@ export const nsFragments = [
     fragInversiveSampler,
     fragInversiveFrame,
     fragPermutations24,
+    fragFieldSample,
+    fragInkComposite,
     fragNsCommon,
     fragNsCurl,
     fragNsVorticity,
@@ -175,7 +179,7 @@ const nsPrograms = {
     nsPreviewComposite: {
         name: 'NSPreviewComposite',
         vs:   baseVertexShader,
-        fs:   { frags: [fragNsPreviewComposite] },
+        fs:   { frags: [fragFieldSample, fragInkComposite, fragNsPreviewComposite] },
     },
     // Phase 6B: Per-class H-symmetric velocity & pressure array programs (lazy-compiled)
     nsCurlLayer: {

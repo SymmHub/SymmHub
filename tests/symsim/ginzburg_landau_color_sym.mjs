@@ -113,6 +113,7 @@ const {
     GLSymmetrizationWorker,
     GinzburgLandauWorker,
     GinzburgLandauInitializer,
+    GinzburgLandauUpgradeData,
     makeGLWorkerFactory,
     makeGLVisualizationManager,
 } = await import('../../apps/symsim/ginzburg_landau/js/modules.js');
@@ -1417,6 +1418,114 @@ function approx(a, b, eps = 1e-9, msg = '') {
     assert.ok(previewSrc.includes('export const GL_diagnostics') && previewSrc.includes('length(sumA * invN)'));
 
     console.log('  PASS  Companion G-invariant scalar diagnostics (lazy RG buffer & component tree)');
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 15. Phase 5: GinzburgLandauUpgradeData migration & external brush style
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    const legacyVisualKeys = ['inks', 'waveGain', 'waveMode', 'waveFreq', 'phaseOffset', 'paperColor', 'colorMask', 'palette'];
+
+    // Real subgroup preset (wp_632_3c_01.json)
+    const rawSub = JSON.parse(readFileSync(join(ROOT, 'apps/symsim/ginzburg_landau/presets/color/wp_632_3c_01.json'), 'utf8'));
+    GinzburgLandauUpgradeData.upgrade(rawSub);
+    const subWorkers = rawSub.params.pattern.patternParams.params.workers.params.children;
+    const subSym = subWorkers.find(w => w.className === 'GLSymmetrizationWorker');
+    for (const k of legacyVisualKeys) {
+        assert.equal(Object.prototype.hasOwnProperty.call(subSym.params, k), false, `subgroup: legacy key "${k}" must be stripped from GLSymmetrizationWorker`);
+    }
+    const subLayers = rawSub.params.visualization.params.layers.params.children;
+    const subField = subLayers.find(l => l.className === 'VisualizationField');
+    assert.ok(subField, 'subgroup: must create VisualizationField replacing default gl VisualizationImage');
+    assert.equal(subLayers.find(l => l.className === 'VisualizationImage' && l.params?.imageId === 'gl'), undefined, 'subgroup: default gl VisualizationImage must be replaced');
+    assert.equal(subField.params.inks, 'print');
+    assert.equal(subField.params.valueGain, 1.15);
+    assert.equal(subField.params.waveMode, 'phase-shaded');
+    assert.equal(subField.params.waveFreq, 1);
+    assert.equal(subField.params.phaseOffset, 0);
+    assert.equal(subField.params.paperColor, '#faf6ee');
+    assert.equal(subField.params.colorMask, '');
+    assert.ok(subField.params.palette && subField.params.palette.className === 'ColorTiles');
+    const subSnap = JSON.stringify(rawSub);
+    GinzburgLandauUpgradeData.upgrade(rawSub);
+    assert.equal(JSON.stringify(rawSub), subSnap, 'subgroup: GinzburgLandauUpgradeData migration must be idempotent');
+
+    // Real phase-twist preset (wp_632_3c_ph_01.json)
+    const rawPt = JSON.parse(readFileSync(join(ROOT, 'apps/symsim/ginzburg_landau/presets/color/wp_632_3c_ph_01.json'), 'utf8'));
+    GinzburgLandauUpgradeData.upgrade(rawPt);
+    const ptSym = rawPt.params.pattern.patternParams.params.workers.params.children.find(w => w.className === 'GLSymmetrizationWorker');
+    assert.equal(ptSym.params.colorMode, 'phase-twist');
+    for (const k of legacyVisualKeys) {
+        assert.equal(Object.prototype.hasOwnProperty.call(ptSym.params, k), false, `phase-twist: legacy key "${k}" must be stripped from GLSymmetrizationWorker`);
+    }
+    const ptField = rawPt.params.visualization.params.layers.params.children.find(l => l.className === 'VisualizationField');
+    assert.ok(ptField && ptField.params.inks && ptField.params.valueGain > 0, 'phase-twist: must migrate visual styling to VisualizationField');
+    const ptSnap = JSON.stringify(rawPt);
+    GinzburgLandauUpgradeData.upgrade(rawPt);
+    assert.equal(JSON.stringify(rawPt), ptSnap, 'phase-twist: migration must be idempotent');
+
+    // colorMode === 'off' strips legacy keys without inserting VisualizationField
+    const offDoc = {
+        params: {
+            pattern: {
+                patternParams: {
+                    className: 'PipelineManager',
+                    params: {
+                        workers: {
+                            className: 'ObjArray',
+                            params: {
+                                id: 'workers',
+                                children: [{
+                                    className: 'GLSymmetrizationWorker',
+                                    params: { colorMode: 'off', inks: 'print', waveGain: 2.0 },
+                                }],
+                            },
+                        },
+                    },
+                },
+            },
+            visualization: {
+                className: 'VisualizationManager',
+                params: {
+                    layers: {
+                        className: 'ObjArray',
+                        params: {
+                            id: 'layers',
+                            children: [{ className: 'VisualizationImage', params: { id: 'image', imageId: 'gl', enabled: true } }],
+                        },
+                    },
+                },
+            },
+        },
+    };
+    GinzburgLandauUpgradeData.upgrade(offDoc);
+    const offSym = offDoc.params.pattern.patternParams.params.workers.params.children[0];
+    assert.equal(Object.prototype.hasOwnProperty.call(offSym.params, 'inks'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(offSym.params, 'waveGain'), false);
+    assert.equal(offDoc.params.visualization.params.layers.params.children[0].className, 'VisualizationImage');
+
+    // External getColorStyle feeds GLBrushTool swatches
+    const extHex = ['#112233', '#445566', '#778899'];
+    const extBrush = createGLBrushTool({
+        simContext: {
+            isColorSymActive: () => true,
+            isPhaseTwistActive: () => false,
+            isAnyColorSymActive: () => true,
+            getColorSymState: () => ({ active: true, mode: 'subgroup', n: 3, paletteHex: ['#ff0000', '#00ff00', '#0000ff'] }),
+            getColorStyle: () => ({ paletteHex: extHex }),
+            getDomainBounds: () => ({ center: [0, 0], radius: 0.4 }),
+        },
+        propertiesChanged() {},
+        repaint() {},
+    });
+    const swatchGroup = extBrush.getProperties().find(p => p.kind === 'group' && Array.isArray(p.controls));
+    assert.ok(swatchGroup && swatchGroup.controls.length >= 3, 'GLBrushTool must expose color swatch controls');
+    for (let i = 0; i < 3; i++) {
+        const uri = decodeURIComponent(swatchGroup.controls[i].image());
+        assert.ok(uri.includes(extHex[i]), `GLBrushTool swatch ${i} must use getColorStyle().paletteHex[${i}] (${extHex[i]}), got ${uri}`);
+    }
+
+    console.log('  PASS  Phase 5 GinzburgLandauUpgradeData migration (idempotent) & external getColorStyle');
 }
 
 console.log('\ntests/symsim/ginzburg_landau_color_sym.mjs: ALL PASSED');

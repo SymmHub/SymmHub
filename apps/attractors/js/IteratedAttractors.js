@@ -76,7 +76,10 @@ import {
     DENSITY_COLORINGS,
     DENSITY_COLORING_PALETTE,
     DENSITY_INKS,
+    DENSITY_INKS_OFF,
     DENSITY_INKS_MIX,
+    fieldSpecFromDensityLayers,
+    fieldSpecFromBufferComponent,
     createAttractorCrown,
     crownFilterReach,
     CROWN_DEFAULT_FILTER_REACH,
@@ -399,6 +402,9 @@ function IteratedAttractor() {
     const mColorStatus = { status: COLOR_RULE_OFF };
     // its state of the last restart (null: the plain fold): the class table of the cells
     let mColorState = null;
+    // Optional Phase 5 visual-style delegation to VisualizationField
+    let mGetColorStyle = null;
+    let mOnColorStateChange = null;
     // what the panel was told of it last: the status, the count of the classes, the rule
     const mColorShown = { status: COLOR_RULE_OFF, n: 0, rule: COLOR_RULE_OFF };
     // shared ColorTiles palette (built-in & user palettes, randomize, copy/paste, per-slot alpha & mask eyes)
@@ -816,7 +822,7 @@ function IteratedAttractor() {
                 case 'animation':  return 'animation';
                 case 'coloring': {
                     const subKeys = ops.map(o => o.path[1]).filter(Boolean);
-                    if (subKeys.length > 0 && subKeys.every(k => CLASS_COLOR_KEYS.has(k))) return 'class colours';
+                    if (subKeys.length > 0 && subKeys.every(k => CLASS_COLOR_KEYS.has(k))) return 'class colors';
                     const allTone = subKeys.length > 0 && subKeys.every(k => TONE_KEYS.has(k));
                     return allTone ? 'tone mapping' : 'point coloring';
                 }
@@ -1179,6 +1185,7 @@ function IteratedAttractor() {
             maxTextureSize: mMaxTextureSize,
         });
         mColorState = colorSym;
+        if (typeof mOnColorStateChange === 'function') mOnColorStateChange(colorSym);
         updateColorStatus();
         ensureHistogramLayout(colorSym ? colorSym.grid : layerGrid({ n: 1, width: state.bufferWidth }));
         // the crown of the group the points fold by, its copies' cells of the colour's classes
@@ -1301,8 +1308,39 @@ function IteratedAttractor() {
         return mConfig.state.renderedBuffer;
     }
 
+    function getFields(buf) {
+        const fields = [];
+        const dens = getDensityLayers();
+        if (dens) {
+            const spec = fieldSpecFromDensityLayers(dens, 'density_layers');
+            if (spec) {
+                if (typeof mGetColorStyle === 'function') {
+                    spec.styleHint = { ...(spec.styleHint || {}), source: 'layer' };
+                }
+                fields.push(spec);
+            }
+        }
+        const main = buf || mConfig.state.renderedBuffer;
+        if (main) {
+            fields.push(fieldSpecFromBufferComponent('attractor', main, {
+                label:         'Attractor (RGBA)',
+                kind:          'rgba',
+                channels:      [0, 1, 2, 3],
+                channelLabels: ['R', 'G', 'B', 'A'],
+                domain:        'unit_01',
+                defaultRange:  [0, 1],
+            }));
+        }
+        return fields;
+    }
+
     function getPatternData(options) {
-        return makePatternData({ mainBuffer: getSimBuffer(options), getDensityLayers });
+        const mainBuffer = getSimBuffer(options);
+        return makePatternData({
+            mainBuffer,
+            getDensityLayers,
+            getFields: () => getFields(mainBuffer),
+        });
     }
 
     /** the numbers of the tone mapping for the grid of the histogram (densityTone.glsl.mjs) */
@@ -1337,6 +1375,29 @@ function IteratedAttractor() {
         const { state, coloring } = mConfig;
         const grid = state.layers;
         const n = mColorState.n;
+        const ext = (typeof mGetColorStyle === 'function') ? mGetColorStyle(n, mColorState) : null;
+        if (ext) {
+            const extInks = ext.inks === 'tone' ? DENSITY_INKS_OFF : inksOf(ext.inks);
+            return {
+                texture:          state.histogram.read,
+                n,
+                cols:             grid.cols,
+                rows:             grid.rows,
+                cell:             grid.cell,
+                pitch:            grid.pitch,
+                next:             mColorState.next,
+                tone:             toneOf(grid),
+                hasExternalStyle: true,
+                coloring:         DENSITY_COLORINGS.includes(ext.classColoring) ? ext.classColoring : DENSITY_COLORING_PALETTE,
+                colors:           Array.isArray(ext.colors) ? ext.colors : null,
+                mask:             normalizeClassMask(ext.mask),
+                alphas:           ext.alphas || null,
+                placement:        mColorState.placement,
+                orbits:           mColorState.orbits,
+                inks:             extInks,
+                paper:            Array.isArray(ext.paper) ? ext.paper : [1, 1, 1, 0],
+            };
+        }
         mColorTiles.setCount(n);
         const raw = mColorTiles.getColors();
         const colors = Array.from({ length: n }, (_, c) => [raw[4 * c], raw[4 * c + 1], raw[4 * c + 2]]);
@@ -1943,7 +2004,7 @@ function IteratedAttractor() {
                 pointShape:   ParamChoice({ obj: ccfg, key: 'pointShape',  name: 'point shape', choice: PointShapes.getNames(), onChange: onres }),
                 // the colours of the classes with colour symmetry (the picture only):
                 // shared ColorTiles palette, per-colour mask, inks and paper
-                classColoring: ParamChoice({ obj: ccfg, key: 'classColoring', name: 'colours', choice: DENSITY_COLORINGS, onChange: onc }),
+                classColoring: ParamChoice({ obj: ccfg, key: 'classColoring', name: 'colors', choice: DENSITY_COLORINGS, onChange: onc }),
                 classPalette:  ParamObj({ name: 'palette', obj: mColorTiles }),
                 classMask:     makeClassMaskParam(ccfg, onc),
                 classInks:     makeInksParam(ccfg, onc),
@@ -2109,7 +2170,7 @@ function IteratedAttractor() {
                 crown:          ParamBool({  obj: cfg, key: 'crown',          name: 'crown',         onChange: onchange }),
                 // colour symmetry (AttractorColorSym.js): the rule, the chooser of the subgroup
                 // (the index and the subgroup are not saved, the max index and the cosets are)
-                colorRule:      ParamChoice({ obj: cfg, key: 'colorRule', name: 'colour', choice: COLOR_RULES, onChange: onColorRule }),
+                colorRule:      ParamChoice({ obj: cfg, key: 'colorRule', name: 'color', choice: COLOR_RULES, onChange: onColorRule }),
                 maxIndex:       chooser.maxIndex,
                 index:          chooser.index,
                 subgroup:       chooser.subgroup,
@@ -2490,6 +2551,8 @@ function IteratedAttractor() {
         undoLabel:        () => mUndoStack.undoLabel(),
         redoLabel:        () => mUndoStack.redoLabel(),
         addUndoFlush:     (fn) => { if (typeof fn === 'function') mFlushers.add(fn); },
+        setColorStyleGetter:   (fn) => { mGetColorStyle = fn || null; },
+        setOnColorStateChange: (fn) => { mOnColorStateChange = fn || null; },
         getToolboxCommands,
     };
     return myself;
