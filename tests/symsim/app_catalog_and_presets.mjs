@@ -72,18 +72,20 @@ const { GinzburgLandauUpgradeData } = await import('../../apps/symsim/ginzburg_l
     const lvApp = APP_CATALOG.apps.find(a => a.id === 'lotka_volterra');
     const chApp = APP_CATALOG.apps.find(a => a.id === 'cahn_hillard');
     const shApp = APP_CATALOG.apps.find(a => a.id === 'swift_hohenberg');
+    const chnsApp = APP_CATALOG.apps.find(a => a.id === 'ch_navier_stokes');
     assert.ok(gsApp, 'APP_CATALOG must include gray_scott');
     assert.ok(glApp, 'APP_CATALOG must include ginzburg_landau');
     assert.ok(nsApp, 'APP_CATALOG must include navier_stokes');
     assert.ok(lvApp, 'APP_CATALOG must include lotka_volterra');
     assert.ok(chApp, 'APP_CATALOG must include cahn_hillard');
     assert.ok(shApp, 'APP_CATALOG must include swift_hohenberg');
+    assert.ok(chnsApp, 'APP_CATALOG must include ch_navier_stokes');
 
-    for (const app of [gsApp, glApp, nsApp, lvApp, chApp, shApp]) {
+    for (const app of [gsApp, glApp, nsApp, lvApp, chApp, shApp, chnsApp]) {
         assert.equal(existsSync(join(ROOT, app.index)), true, `${app.id}: index missing: ${app.index}`);
         assert.equal(existsSync(join(ROOT, app.parentIndex)), true, `${app.id}: parentIndex missing: ${app.parentIndex}`);
         assert.equal(existsSync(join(ROOT, app.thumb)), true, `${app.id}: thumb missing: ${app.thumb}`);
-        const minVariants = (app.id === 'navier_stokes' || app.id === 'lotka_volterra' || app.id === 'cahn_hillard' || app.id === 'swift_hohenberg') ? 1 : 4;
+        const minVariants = (app.id === 'navier_stokes' || app.id === 'lotka_volterra' || app.id === 'cahn_hillard' || app.id === 'swift_hohenberg' || app.id === 'ch_navier_stokes') ? 1 : 4;
         assert.ok(app.variants.length >= minVariants, `${app.id}: expected >= ${minVariants} variants`);
         for (const v of app.variants) {
             assert.equal(existsSync(join(ROOT, v.page)), true, `${app.id} (${v.label}): page missing: ${v.page}`);
@@ -109,6 +111,9 @@ const { GinzburgLandauUpgradeData } = await import('../../apps/symsim/ginzburg_l
         'apps/symsim/swift_hohenberg/index.html',
         'apps/symsim/swift_hohenberg/symsim_swift_hohenberg_wp.html',
         'apps/symsim/swift_hohenberg/symsim_swift_hohenberg_thumb_wp.html',
+        'apps/symsim/ch_navier_stokes/index.html',
+        'apps/symsim/ch_navier_stokes/symsim_ch_navier_stokes_wp.html',
+        'apps/symsim/ch_navier_stokes/symsim_ch_navier_stokes_thumb_wp.html',
     ];
     for (const rel of portals) {
         const full = join(ROOT, rel);
@@ -145,6 +150,7 @@ const { GinzburgLandauUpgradeData } = await import('../../apps/symsim/ginzburg_l
     { app: 'ginzburg_landau', js: 'apps/symsim/ginzburg_landau/js/presets_color.js',    dir: 'apps/symsim/ginzburg_landau/presets/color',    upgrader: GinzburgLandauUpgradeData },
         { app: 'navier_stokes',   js: 'apps/symsim/navier_stokes/js/presets_wp.js',         dir: 'apps/symsim/navier_stokes/presets/wp',         upgrader: null },
         { app: 'swift_hohenberg', js: 'apps/symsim/swift_hohenberg/js/presets_wp.js',       dir: 'apps/symsim/swift_hohenberg/presets/wp',       upgrader: null },
+        { app: 'ch_navier_stokes',js: 'apps/symsim/ch_navier_stokes/js/presets_wp.js',      dir: 'apps/symsim/ch_navier_stokes/presets/wp',      upgrader: null },
     ];
 
     let totalPresets = 0;
@@ -253,10 +259,12 @@ const { GinzburgLandauUpgradeData } = await import('../../apps/symsim/ginzburg_l
     const glAppSrc = readFileSync(join(ROOT, 'apps/symsim/ginzburg_landau/js/ginzburg_landau_app.js'), 'utf8');
     const nsAppSrc = readFileSync(join(ROOT, 'apps/symsim/navier_stokes/js/navier_stokes_app.js'), 'utf8');
     const shAppSrc = readFileSync(join(ROOT, 'apps/symsim/swift_hohenberg/js/swift_hohenberg_app.js'), 'utf8');
+    const chnsAppSrc = readFileSync(join(ROOT, 'apps/symsim/ch_navier_stokes/js/ch_navier_stokes_app.js'), 'utf8');
     assert.ok(gsAppSrc.includes("docFolderId:    'symsim_gray_scott_doc_folder'"), 'gray_scott_app must set docFolderId');
     assert.ok(glAppSrc.includes("docFolderId:    'symsim_ginzburg_landau_doc_folder'"), 'ginzburg_landau_app must set docFolderId');
     assert.ok(nsAppSrc.includes("docFolderId:    'symsim_navier_stokes_doc_folder'"), 'navier_stokes_app must set docFolderId');
     assert.ok(shAppSrc.includes("docFolderId:    'symsim_swift_hohenberg_doc_folder'"), 'swift_hohenberg_app must set docFolderId');
+    assert.ok(chnsAppSrc.includes("docFolderId:    'symsim_ch_navier_stokes_doc_folder'"), 'ch_navier_stokes_app must set docFolderId');
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
