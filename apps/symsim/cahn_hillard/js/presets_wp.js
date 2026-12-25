@@ -1,0 +1,10 @@
+export const presets = `
+wp_632_3color_nrch_pinwheels.json
+wp_333_3color_nrch_bands.json
+wp_o_4color_nrch_waves.json
+wp_s632_3color_triple_junctions.json
+wp_s442_4color_stained_glass.json
+wp_632_3color_spinodal.json
+wp_632_6color_coarsening.json
+wp_2222_binary_coarsening.json
+`;
