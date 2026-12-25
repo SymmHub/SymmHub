@@ -1,0 +1,11 @@
+export const presets = `
+wp_632_3color_rps_spirals.json
+wp_333_3color_rps_chaos.json
+wp_3s3_3color_fast_chasing.json
+wp_o_4color_cyclic_rps.json
+wp_o_5color_cyclic_rps.json
+wp_s632_3color_wta_mosaic.json
+wp_s442_4color_soft_mosaic.json
+wp_632_6color_coexistence.json
+wp_2222_2color_wta_tiles.json
+`;
