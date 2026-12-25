@@ -75,7 +75,7 @@ const {
     foldPointWithFrameAndPerm,
 } = await import('../../lib/symhublib/symhublib.js');
 
-const { BinaryLoader, getDocumentHandler } = await import('../../lib/uilib/uilib.js');
+const { BinaryLoader, Colormaps, getDocumentHandler } = await import('../../lib/uilib/uilib.js');
 const { SymRendererUpgradeData } = await import('../../lib/symhublib/SymRendererUpgradeData.js');
 
 const {
@@ -729,6 +729,17 @@ function makeMockWebGL2({ supportLinearFloat = true, hasHalfFloat = true, mrtOk 
         const ws = parsed.params.pattern.patternParams.params.workers.params.children;
         const sw = ws.find(w => w.className === 'CHNSSymmetrizationWorker');
         assert.ok(sw, `${name}: missing CHNSSymmetrizationWorker`);
+        const visLayers = parsed.params.visualization?.params?.layers?.params?.children || [];
+        const fieldLayer = visLayers.find(l => l.className === 'VisualizationField');
+        if (fieldLayer?.params?.colormap) {
+            const cmName = fieldLayer.params.colormap;
+            const cm = Colormaps.getColormap(cmName);
+            assert.ok(cm, `${name}: unknown VisualizationField colormap "${cmName}"`);
+            if (sw.params.colorMode !== 'subgroup') {
+                assert.equal(cm.data[1][3], 1, `${name}: binary colormap "${cmName}" must be opaque at low end`);
+                assert.equal(cm.data[cm.data.length - 1][3], 1, `${name}: binary colormap "${cmName}" must be opaque at high end`);
+            }
+        }
         if (sw.params.colorMode === 'subgroup') {
             assert.deepEqual(cosetTableProblems({ group: g, cosets: sw.params.cosets }), [], `${name}: invalid cosets`);
             assert.ok(parsed.binary_data?.chunks?.['CHNS.chnsSpeciesLayers'], `${name}: missing species binary chunk`);

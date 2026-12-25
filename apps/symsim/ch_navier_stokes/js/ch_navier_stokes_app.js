@@ -73,6 +73,7 @@ export function makeCHNSVisualizationManager() {
                         inks:        'mix',
                         valueGain:   1.0,
                         paperColor:  '#0b0f18',
+                        colormap:    'red blue',
                     },
                 }),
             },
