@@ -69,15 +69,19 @@ const { GinzburgLandauUpgradeData } = await import('../../apps/symsim/ginzburg_l
     const gsApp = APP_CATALOG.apps.find(a => a.id === 'gray_scott');
     const glApp = APP_CATALOG.apps.find(a => a.id === 'ginzburg_landau');
     const nsApp = APP_CATALOG.apps.find(a => a.id === 'navier_stokes');
+    const lvApp = APP_CATALOG.apps.find(a => a.id === 'lotka_volterra');
+    const chApp = APP_CATALOG.apps.find(a => a.id === 'cahn_hillard');
     assert.ok(gsApp, 'APP_CATALOG must include gray_scott');
     assert.ok(glApp, 'APP_CATALOG must include ginzburg_landau');
     assert.ok(nsApp, 'APP_CATALOG must include navier_stokes');
+    assert.ok(lvApp, 'APP_CATALOG must include lotka_volterra');
+    assert.ok(chApp, 'APP_CATALOG must include cahn_hillard');
 
-    for (const app of [gsApp, glApp, nsApp]) {
+    for (const app of [gsApp, glApp, nsApp, lvApp, chApp]) {
         assert.equal(existsSync(join(ROOT, app.index)), true, `${app.id}: index missing: ${app.index}`);
         assert.equal(existsSync(join(ROOT, app.parentIndex)), true, `${app.id}: parentIndex missing: ${app.parentIndex}`);
         assert.equal(existsSync(join(ROOT, app.thumb)), true, `${app.id}: thumb missing: ${app.thumb}`);
-        const minVariants = app.id === 'navier_stokes' ? 1 : 4;
+        const minVariants = (app.id === 'navier_stokes' || app.id === 'lotka_volterra' || app.id === 'cahn_hillard') ? 1 : 4;
         assert.ok(app.variants.length >= minVariants, `${app.id}: expected >= ${minVariants} variants`);
         for (const v of app.variants) {
             assert.equal(existsSync(join(ROOT, v.page)), true, `${app.id} (${v.label}): page missing: ${v.page}`);
