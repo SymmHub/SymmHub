@@ -1,0 +1,10 @@
+export const presets = `
+wp_632_3color_vdp_spirals.json
+wp_s632_3color_vdp_shocks.json
+wp_2222_signed_z2_vdp.json
+wp_s442_4color_vdp_antiphase.json
+wp_s632_3color_duffing_kinks.json
+wp_632_3color_duffing_chaos.json
+wp_2222_signed_z2_duffing.json
+wp_442_single_duffing.json
+`;
