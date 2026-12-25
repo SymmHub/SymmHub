@@ -1,0 +1,370 @@
+{
+    "name": "wp_632_3color_duffing_chaos",
+    "appInfo": {
+        "appName": "SymRenderer.Group_WP.PipelineManager.InversiveNavigator_v1",
+        "fileFormatRelease": 1
+    },
+    "binary_data": {
+        "file": "wp_632_3color_duffing_chaos.json.bin",
+        "chunks": {
+            "PipelineManager.simData": {
+                "type": "Float32",
+                "byteOffset": 0,
+                "byteLength": 131072,
+                "meta": {
+                    "width": 128,
+                    "height": 128,
+                    "components": 2
+                }
+            },
+            "VdPDuffing.vdpOscLayers": {
+                "type": "Float32",
+                "byteOffset": 131072,
+                "byteLength": 524288,
+                "meta": {
+                    "width": 128,
+                    "height": 256,
+                    "components": 4
+                }
+            }
+        }
+    },
+    "params": {
+        "files": {},
+        "display": {
+            "backgroundColor": "#0B0F18FF"
+        },
+        "recording": {
+            "animTime": 0,
+            "animSpeed": 1,
+            "startFrame": 0,
+            "endFrame": 100,
+            "currentFrame": 0
+        },
+        "pattern": {
+            "patternParams": {
+                "className": "PipelineManager",
+                "params": {
+                    "enabled": true,
+                    "stepsPerFrame": 1,
+                    "gridSize": 128,
+                    "workers": {
+                        "className": "ObjArray",
+                        "params": {
+                            "id": "workers",
+                            "children": [
+                                {
+                                    "className": "VdPDuffingInitializer",
+                                    "params": {
+                                        "id": "Oscillator init",
+                                        "enabled": true,
+                                        "initType": "noise",
+                                        "seed": 53,
+                                        "noiseCell": 0.2,
+                                        "amplitude": 1.15
+                                    }
+                                },
+                                {
+                                    "className": "VdPDuffingWorker",
+                                    "params": {
+                                        "id": "Oscillator step",
+                                        "enabled": true,
+                                        "preset": "Forced Duffing Chaotic Flips (S_N)",
+                                        "model": "duffing",
+                                        "integrator": "rk2",
+                                        "D": 0.34,
+                                        "vDiff": 0.05,
+                                        "kappa": -0.3,
+                                        "muVdp": 1,
+                                        "delta": 0.22,
+                                        "alpha": 1,
+                                        "beta": 1,
+                                        "gamma": 0.42,
+                                        "omega": 1.2,
+                                        "deltaT": 0.028,
+                                        "stepsCount": 20,
+                                        "symInterval": 1,
+                                        "useLaplas9": true,
+                                        "metric": "auto",
+                                        "metricScale": 1
+                                    }
+                                },
+                                {
+                                    "className": "VdPSymmetrizationWorker",
+                                    "params": {
+                                        "id": "Oscillator sym",
+                                        "enabled": true,
+                                        "symIterations": 16,
+                                        "symMix": 1,
+                                        "colorMode": "subgroup",
+                                        "maxIndex": 12,
+                                        "cosets": "abc bca cab",
+                                        "placement": 0
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "buffer": {
+                        "width": 128,
+                        "height": 128,
+                        "binaryData": "PipelineManager.simData"
+                    },
+                    "auxBuffers": {
+                        "vdpState": {
+                            "simTime": 11.199999999999998
+                        },
+                        "vdpOscLayers": {
+                            "layerCount": 3,
+                            "sliceCount": 2,
+                            "data": {
+                                "width": 128,
+                                "height": 256,
+                                "binaryData": "VdPDuffing.vdpOscLayers"
+                            }
+                        }
+                    }
+                }
+            },
+            "patternTransform": {
+                "centerX": 0,
+                "centerY": 0,
+                "scale": 0.72,
+                "angle": 0,
+                "pivotX": 0,
+                "pivotY": 0,
+                "bendX": 0,
+                "bendY": 0,
+                "geometric": true
+            }
+        },
+        "visualization": {
+            "className": "VisualizationManager",
+            "params": {
+                "layers": {
+                    "className": "ObjArray",
+                    "params": {
+                        "id": "layers",
+                        "children": [
+                            {
+                                "className": "VisualizationField",
+                                "params": {
+                                    "id": "field",
+                                    "enabled": true,
+                                    "useSymmetry": true,
+                                    "opacity": 1,
+                                    "fieldId": "auto",
+                                    "mapper": "auto",
+                                    "inks": "light",
+                                    "layerColoring": "palette",
+                                    "classColoring": "palette",
+                                    "valueGain": 1.25,
+                                    "waveMode": "wave crest",
+                                    "waveFreq": 1,
+                                    "phaseOffset": 0,
+                                    "paperColor": "#0b0f18",
+                                    "colorMask": "",
+                                    "palette": {
+                                        "className": "ColorTiles",
+                                        "params": {
+                                            "palette": "custom",
+                                            "a": {
+                                                "R": 0.5,
+                                                "G": 0.5,
+                                                "B": 0.5
+                                            },
+                                            "b": {
+                                                "R": 0.5,
+                                                "G": 0.5,
+                                                "B": 0.5
+                                            },
+                                            "c": {
+                                                "R": 1,
+                                                "G": 1,
+                                                "B": 1
+                                            },
+                                            "d": {
+                                                "R": 0,
+                                                "G": 0.33,
+                                                "B": 0.67
+                                            },
+                                            "adjust": {
+                                                "hueShift": 0,
+                                                "satMult": 1,
+                                                "lightOffset": 0,
+                                                "contrastMult": 1
+                                            },
+                                            "edited": {
+                                                "0": "#f43f5e",
+                                                "1": "#38bdf8",
+                                                "2": "#34d399"
+                                            },
+                                            "alphas": {}
+                                        }
+                                    },
+                                    "dataSource": "u",
+                                    "imageChannel": "rgba",
+                                    "colormap": "red blue",
+                                    "customColormap": null,
+                                    "minValue": -2.2,
+                                    "maxValue": 2.2,
+                                    "cmBanding": 0.5,
+                                    "cmWrap": "clamp",
+                                    "cmHueSpace": "oklch",
+                                    "cmHueOffset": 0,
+                                    "cmHueSpan": 360,
+                                    "cmMaskBelowMin": false,
+                                    "flowGain": 1,
+                                    "useMipmap": false,
+                                    "interpolation": "linear"
+                                }
+                            },
+                            {
+                                "className": "VisualizationColormap",
+                                "params": {
+                                    "id": "colormap",
+                                    "enabled": false,
+                                    "useSymmetry": true,
+                                    "opacity": 1,
+                                    "bufferSource": "vdp",
+                                    "dataSource": "u",
+                                    "colormap": "red blue",
+                                    "customColormap": null,
+                                    "minValue": -2.2,
+                                    "maxValue": 2.2,
+                                    "cmBanding": 0.5,
+                                    "cmWrap": "clamp",
+                                    "useMipmap": false,
+                                    "interpolation": "biquadratic"
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        },
+        "symmetry": {
+            "groupType": "Wallpaper",
+            "group": {
+                "className": "Group_WP",
+                "params": {
+                    "type": "632",
+                    "domainShape": "6-3-6 triangle",
+                    "a": 0.65,
+                    "b": 0.65,
+                    "c": 0,
+                    "angle_a": 0,
+                    "angle_b": 60
+                }
+            },
+            "transform": {
+                "translationX": 0,
+                "translationY": 0,
+                "rotation": 0,
+                "scale": 1
+            },
+            "dirichlet": {
+                "enabled": false,
+                "autoSides": true,
+                "baseX": 0.01,
+                "baseY": 0.02,
+                "showPoints": false,
+                "showPlanes": false,
+                "showSides": true,
+                "showLabels": true,
+                "words": "",
+                "searchTime": 10,
+                "depth": 2,
+                "minScale": 0.01,
+                "iterations": 200
+            },
+            "options": {
+                "fastFolding": true,
+                "iterations": 32
+            }
+        },
+        "tools": {
+            "transform": {
+                "className": "InversiveNavigator_v1",
+                "params": {
+                    "mode": "screen",
+                    "modesVersion": 2,
+                    "projection": {
+                        "className": "ProjectionTransform",
+                        "params": {
+                            "enabled": true,
+                            "maps": {
+                                "className": "ObjArray",
+                                "params": {
+                                    "id": "maps",
+                                    "children": []
+                                }
+                            }
+                        }
+                    },
+                    "inversive": {
+                        "enabled": true,
+                        "itrans": [],
+                        "pole": "infinity",
+                        "poleX": 0,
+                        "poleY": 0,
+                        "anchored": null
+                    },
+                    "spherical": {
+                        "enabled": false,
+                        "interior": true,
+                        "interiorDarkness": 0.3,
+                        "lighting": {
+                            "enabled": false,
+                            "ambient": 0.3,
+                            "specular": 0.3,
+                            "shininess": 32,
+                            "light1": {
+                                "enabled": true,
+                                "azimuth": 135,
+                                "elevation": 45,
+                                "color": "#ffffff",
+                                "intensity": 0.85
+                            },
+                            "light2": {
+                                "enabled": false,
+                                "azimuth": -45,
+                                "elevation": 15,
+                                "color": "#ffffff",
+                                "intensity": 0.3
+                            }
+                        }
+                    },
+                    "euclidean": {
+                        "centerX": 0.03536151018084125,
+                        "centerY": -0.036359696766901595,
+                        "zoom": 0.8518355635426563,
+                        "angle": 0,
+                        "aspect": 1
+                    },
+                    "options": {
+                        "animation": true,
+                        "infinite": true
+                    }
+                }
+            },
+            "drawing": {
+                "className": "DrawingToolRenderer",
+                "params": {
+                    "symmetry": false,
+                    "brushR": 1,
+                    "brushG": 0,
+                    "brushB": 0,
+                    "brushA": 1,
+                    "brushRadius": 0.01,
+                    "brushBlur": 0.5,
+                    "brushX": 0,
+                    "brushY": 0
+                }
+            }
+        },
+        "scripting": {
+            "scriptParams": {}
+        }
+    }
+}
