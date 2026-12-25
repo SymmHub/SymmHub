@@ -1,0 +1,391 @@
+{
+    "name": "wp_442_2color_coalescence",
+    "appInfo": {
+        "appName": "SymRenderer.Group_WP.PipelineManager.InversiveNavigator_v1",
+        "fileFormatRelease": 1
+    },
+    "binary_data": {
+        "file": "wp_442_2color_coalescence.json.bin",
+        "chunks": {
+            "PipelineManager.simData": {
+                "type": "Float32",
+                "byteOffset": 0,
+                "byteLength": 131072,
+                "meta": {
+                    "width": 128,
+                    "height": 128,
+                    "components": 2
+                }
+            },
+            "CHNS.chnsVelocity": {
+                "type": "Float32",
+                "byteOffset": 131072,
+                "byteLength": 131072,
+                "meta": {
+                    "width": 128,
+                    "height": 128,
+                    "components": 2
+                }
+            },
+            "CHNS.chnsSpeciesLayers": {
+                "type": "Float32",
+                "byteOffset": 262144,
+                "byteLength": 262144,
+                "meta": {
+                    "width": 128,
+                    "height": 128,
+                    "components": 4
+                }
+            }
+        }
+    },
+    "params": {
+        "files": {},
+        "display": {
+            "backgroundColor": "#0A0F1AFF"
+        },
+        "recording": {
+            "animTime": 0.768,
+            "animSpeed": 1,
+            "startFrame": 0,
+            "endFrame": 100,
+            "currentFrame": 0
+        },
+        "pattern": {
+            "patternParams": {
+                "className": "PipelineManager",
+                "params": {
+                    "enabled": true,
+                    "stepsPerFrame": 1,
+                    "gridSize": 128,
+                    "workers": {
+                        "className": "ObjArray",
+                        "params": {
+                            "id": "workers",
+                            "children": [
+                                {
+                                    "className": "CHNSInitializer",
+                                    "params": {
+                                        "id": "CH-NS initialization",
+                                        "enabled": true,
+                                        "initType": "droplets",
+                                        "initVel": "vortex pairs",
+                                        "velStrength": 1.2,
+                                        "seed": 11,
+                                        "noiseCell": 0.18,
+                                        "noiseFactor": 0.4,
+                                        "noiseScale": 3
+                                    }
+                                },
+                                {
+                                    "className": "CHNSWorker",
+                                    "params": {
+                                        "id": "CH-NS simulation",
+                                        "enabled": true,
+                                        "simResolution": "128",
+                                        "preset": "Capillary Droplet Coalescence (S_N)",
+                                        "sigma": 7.5,
+                                        "chi": 0.78,
+                                        "alphaNr": 0,
+                                        "epsilon": 1.1,
+                                        "mobility": 1,
+                                        "chDeltaT": 0.012,
+                                        "chSubsteps": 4,
+                                        "deltaT": 0.016,
+                                        "stepsCount": 2,
+                                        "vorticity": 0.2,
+                                        "viscosity": 0.025,
+                                        "velocityDissipation": 0.08,
+                                        "maxCapillaryDV": 1.5,
+                                        "symInterval": 1,
+                                        "useLaplas9": true,
+                                        "pressure": 0.8,
+                                        "pressureIterations": 20,
+                                        "pressureSymInterval": 4,
+                                        "metric": "auto",
+                                        "metricScale": 1
+                                    }
+                                },
+                                {
+                                    "className": "CHNSSymmetrizationWorker",
+                                    "params": {
+                                        "id": "CH-NS symmetrization",
+                                        "enabled": true,
+                                        "symIterations": 16,
+                                        "symMix": 1,
+                                        "conformalScale": false,
+                                        "colorMode": "subgroup",
+                                        "maxIndex": 12,
+                                        "cosets": "ba ba ba",
+                                        "placement": 0
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "buffer": {
+                        "width": 128,
+                        "height": 128,
+                        "binaryData": "PipelineManager.simData"
+                    },
+                    "auxBuffers": {
+                        "chnsVelocity": {
+                            "data": {
+                                "width": 128,
+                                "height": 128,
+                                "binaryData": "CHNS.chnsVelocity"
+                            }
+                        },
+                        "chnsSpeciesLayers": {
+                            "layerCount": 2,
+                            "sliceCount": 1,
+                            "data": {
+                                "width": 128,
+                                "height": 128,
+                                "binaryData": "CHNS.chnsSpeciesLayers"
+                            }
+                        }
+                    }
+                }
+            },
+            "patternTransform": {
+                "centerX": 0,
+                "centerY": 0,
+                "scale": 0.72,
+                "angle": 0,
+                "pivotX": 0,
+                "pivotY": 0,
+                "bendX": 0,
+                "bendY": 0,
+                "geometric": true
+            }
+        },
+        "visualization": {
+            "className": "VisualizationManager",
+            "params": {
+                "layers": {
+                    "className": "ObjArray",
+                    "params": {
+                        "id": "layers",
+                        "children": [
+                            {
+                                "className": "VisualizationField",
+                                "params": {
+                                    "id": "field",
+                                    "enabled": true,
+                                    "useSymmetry": true,
+                                    "opacity": 1,
+                                    "fieldId": "auto",
+                                    "mapper": "auto",
+                                    "inks": "mix",
+                                    "layerColoring": "palette",
+                                    "classColoring": "palette",
+                                    "valueGain": 1,
+                                    "waveMode": "amplitude",
+                                    "waveFreq": 1,
+                                    "phaseOffset": 0,
+                                    "paperColor": "#0a0f1a",
+                                    "colorMask": "",
+                                    "palette": {
+                                        "className": "ColorTiles",
+                                        "params": {
+                                            "palette": "custom",
+                                            "a": {
+                                                "R": 0.5,
+                                                "G": 0.5,
+                                                "B": 0.5
+                                            },
+                                            "b": {
+                                                "R": 0.5,
+                                                "G": 0.5,
+                                                "B": 0.5
+                                            },
+                                            "c": {
+                                                "R": 1,
+                                                "G": 1,
+                                                "B": 1
+                                            },
+                                            "d": {
+                                                "R": 0,
+                                                "G": 0.33,
+                                                "B": 0.67
+                                            },
+                                            "adjust": {
+                                                "hueShift": 0,
+                                                "satMult": 1,
+                                                "lightOffset": 0,
+                                                "contrastMult": 1
+                                            },
+                                            "edited": {
+                                                "0": "#fb7185",
+                                                "1": "#34d399"
+                                            },
+                                            "alphas": {}
+                                        }
+                                    },
+                                    "dataSource": "u",
+                                    "imageChannel": "rgba",
+                                    "colormap": "viridis",
+                                    "customColormap": null,
+                                    "minValue": 0,
+                                    "maxValue": 1,
+                                    "cmBanding": 0.5,
+                                    "cmWrap": "clamp",
+                                    "cmHueSpace": "oklch",
+                                    "cmHueOffset": 0,
+                                    "cmHueSpan": 360,
+                                    "cmMaskBelowMin": false,
+                                    "flowGain": 1,
+                                    "useMipmap": false,
+                                    "interpolation": "linear"
+                                }
+                            },
+                            {
+                                "className": "VisualizationColormap",
+                                "params": {
+                                    "id": "colormap",
+                                    "enabled": false,
+                                    "useSymmetry": true,
+                                    "opacity": 1,
+                                    "bufferSource": "vorticity",
+                                    "dataSource": "u",
+                                    "colormap": "red blue 2",
+                                    "customColormap": null,
+                                    "minValue": -0.5,
+                                    "maxValue": 0.5,
+                                    "cmBanding": 0.5,
+                                    "cmWrap": "clamp",
+                                    "useMipmap": false,
+                                    "interpolation": "biquadratic"
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        },
+        "symmetry": {
+            "groupType": "Wallpaper",
+            "group": {
+                "className": "Group_WP",
+                "params": {
+                    "type": "442",
+                    "domainShape": "4a-4b-4b triangle",
+                    "a": 0.65,
+                    "b": 0.65,
+                    "c": 0,
+                    "angle_a": 0,
+                    "angle_b": 90
+                }
+            },
+            "transform": {
+                "translationX": 0,
+                "translationY": 0,
+                "rotation": 0,
+                "scale": 1
+            },
+            "dirichlet": {
+                "enabled": false,
+                "autoSides": true,
+                "baseX": 0.01,
+                "baseY": 0.02,
+                "showPoints": false,
+                "showPlanes": false,
+                "showSides": true,
+                "showLabels": true,
+                "words": "",
+                "searchTime": 10,
+                "depth": 2,
+                "minScale": 0.01,
+                "iterations": 200
+            },
+            "options": {
+                "fastFolding": true,
+                "iterations": 32
+            }
+        },
+        "tools": {
+            "transform": {
+                "className": "InversiveNavigator_v1",
+                "params": {
+                    "mode": "screen",
+                    "modesVersion": 2,
+                    "projection": {
+                        "className": "ProjectionTransform",
+                        "params": {
+                            "enabled": true,
+                            "maps": {
+                                "className": "ObjArray",
+                                "params": {
+                                    "id": "maps",
+                                    "children": []
+                                }
+                            }
+                        }
+                    },
+                    "inversive": {
+                        "enabled": true,
+                        "itrans": [],
+                        "pole": "infinity",
+                        "poleX": 0,
+                        "poleY": 0,
+                        "anchored": null
+                    },
+                    "spherical": {
+                        "enabled": false,
+                        "interior": true,
+                        "interiorDarkness": 0.3,
+                        "lighting": {
+                            "enabled": false,
+                            "ambient": 0.3,
+                            "specular": 0.3,
+                            "shininess": 32,
+                            "light1": {
+                                "enabled": true,
+                                "azimuth": 135,
+                                "elevation": 45,
+                                "color": "#ffffff",
+                                "intensity": 0.85
+                            },
+                            "light2": {
+                                "enabled": false,
+                                "azimuth": -45,
+                                "elevation": 15,
+                                "color": "#ffffff",
+                                "intensity": 0.3
+                            }
+                        }
+                    },
+                    "euclidean": {
+                        "centerX": 0,
+                        "centerY": 0,
+                        "zoom": 0.72,
+                        "angle": 0,
+                        "aspect": 1
+                    },
+                    "options": {
+                        "animation": true,
+                        "infinite": true
+                    }
+                }
+            },
+            "drawing": {
+                "className": "DrawingToolRenderer",
+                "params": {
+                    "symmetry": false,
+                    "brushR": 1,
+                    "brushG": 0,
+                    "brushB": 0,
+                    "brushA": 1,
+                    "brushRadius": 0.01,
+                    "brushBlur": 0.5,
+                    "brushX": 0,
+                    "brushY": 0
+                }
+            }
+        },
+        "scripting": {
+            "scriptParams": {}
+        }
+    }
+}
