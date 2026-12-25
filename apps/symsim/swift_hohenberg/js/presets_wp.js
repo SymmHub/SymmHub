@@ -1,0 +1,10 @@
+export const presets = `
+wp_s632_3color_labyrinths.json
+wp_632_3color_hex_dots.json
+wp_s442_4color_honeycomb.json
+wp_632_6color_patches.json
+wp_2222_signed_z2_stripes.json
+wp_333_3color_pfc_grains.json
+wp_s632_3color_quasicrystal.json
+wp_442_single_modulated.json
+`;
