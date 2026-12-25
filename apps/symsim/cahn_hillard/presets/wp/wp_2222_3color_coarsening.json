@@ -1,11 +1,11 @@
 {
-    "name": "wp_o_4color_nrch_waves",
+    "name": "wp_2222_3color_coarsening",
     "appInfo": {
         "appName": "SymRenderer.Group_WP.PipelineManager.InversiveNavigator_v1",
         "fileFormatRelease": 1
     },
     "binary_data": {
-        "file": "wp_o_4color_nrch_waves.json.bin",
+        "file": "wp_2222_3color_coarsening.json.bin",
         "chunks": {
             "PipelineManager.simData": {
                 "type": "Float32",
@@ -32,10 +32,10 @@
     "params": {
         "files": {},
         "display": {
-            "backgroundColor": "#0A0E17FF"
+            "backgroundColor": "#0B0F18FF"
         },
         "recording": {
-            "animTime": 11.52,
+            "animTime": 60.06900000000155,
             "animSpeed": 1,
             "startFrame": 0,
             "endFrame": 100,
@@ -46,7 +46,7 @@
                 "className": "PipelineManager",
                 "params": {
                     "enabled": true,
-                    "stepsPerFrame": 1,
+                    "stepsPerFrame": 20,
                     "gridSize": 128,
                     "workers": {
                         "className": "ObjArray",
@@ -59,9 +59,9 @@
                                         "id": "CH initialization",
                                         "enabled": true,
                                         "initType": "spinodal noise",
-                                        "seed": 19,
-                                        "noiseCell": 0.14,
-                                        "noiseFactor": 0.75
+                                        "seed": 42,
+                                        "noiseCell": 0.12,
+                                        "noiseFactor": 0.85
                                     }
                                 },
                                 {
@@ -69,17 +69,17 @@
                                     "params": {
                                         "id": "CH simulation",
                                         "enabled": true,
-                                        "preset": "NRCH Traveling Bands (Z_N)",
-                                        "chi": 0.65,
-                                        "alphaNr": 0.5,
-                                        "epsilon": 1.3,
+                                        "preset": "Binary Coarsening (N=1/2)",
+                                        "chi": 0,
+                                        "alphaNr": 0,
+                                        "epsilon": 1.4,
                                         "mobility": 1,
-                                        "deltaT": 0.012,
-                                        "stepsCount": 16,
+                                        "deltaT": 0.02,
+                                        "stepsCount": 20,
                                         "symInterval": 1,
                                         "useLaplas9": true,
                                         "metric": "auto",
-                                        "metricScale": 1
+                                        "metricScale": 3
                                     }
                                 },
                                 {
@@ -91,7 +91,7 @@
                                         "symMix": 1,
                                         "colorMode": "subgroup",
                                         "maxIndex": 12,
-                                        "cosets": "bcda dabc bcda dabc",
+                                        "cosets": "acb acb bca cab",
                                         "placement": 0
                                     }
                                 }
@@ -105,7 +105,7 @@
                     },
                     "auxBuffers": {
                         "chSpeciesLayers": {
-                            "layerCount": 4,
+                            "layerCount": 3,
                             "sliceCount": 1,
                             "data": {
                                 "width": 128,
@@ -117,9 +117,9 @@
                 }
             },
             "patternTransform": {
-                "centerX": 0,
+                "centerX": 0.3,
                 "centerY": 0,
-                "scale": 0.3851856095688184,
+                "scale": 0.3555559472942941,
                 "angle": 0,
                 "pivotX": 0,
                 "pivotY": 0,
@@ -152,12 +152,12 @@
                                     "waveMode": "amplitude",
                                     "waveFreq": 1,
                                     "phaseOffset": 0,
-                                    "paperColor": "#0a0e17",
+                                    "paperColor": "#0b0f18",
                                     "colorMask": "",
                                     "palette": {
                                         "className": "ColorTiles",
                                         "params": {
-                                            "palette": "custom",
+                                            "palette": "pastel",
                                             "a": {
                                                 "R": 0.5,
                                                 "G": 0.5,
@@ -184,12 +184,7 @@
                                                 "lightOffset": 0,
                                                 "contrastMult": 1
                                             },
-                                            "edited": {
-                                                "0": "#ff4d6d",
-                                                "1": "#00d2d3",
-                                                "2": "#ffd166",
-                                                "3": "#7c6cf6"
-                                            },
+                                            "edited": {},
                                             "alphas": {}
                                         }
                                     },
@@ -234,15 +229,38 @@
                 }
             }
         },
+        "misc": {
+            "dataPlot": {
+                "className": "DataPlot",
+                "params": {
+                    "plotType": 0,
+                    "viewport": {
+                        "xmin": -1.3,
+                        "xmax": 1.3,
+                        "ymin": -0.2,
+                        "ymax": 1.1
+                    },
+                    "viewbox": {
+                        "width": 56,
+                        "height": 28,
+                        "left": 14,
+                        "bottom": 0,
+                        "centerX": 0,
+                        "centerY": 0,
+                        "zoom": 1
+                    }
+                }
+            }
+        },
         "symmetry": {
             "groupType": "Wallpaper",
             "group": {
                 "className": "Group_WP",
                 "params": {
-                    "type": "o",
-                    "domainShape": "default",
-                    "a": 0.65,
-                    "b": 0.65,
+                    "type": "2222",
+                    "domainShape": "rectangle",
+                    "a": 0.6,
+                    "b": 0.6,
                     "c": 0,
                     "angle_a": 0,
                     "angle_b": 90
@@ -329,9 +347,9 @@
                     "euclidean": {
                         "centerX": 0,
                         "centerY": 0,
-                        "zoom": 0.74,
+                        "zoom": 0.6194578313253012,
                         "angle": 0,
-                        "aspect": 1
+                        "aspect": 0.7941767068273092
                     },
                     "options": {
                         "animation": true,

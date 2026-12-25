@@ -1,11 +1,11 @@
 {
-    "name": "wp_2222_binary_coarsening",
+    "name": "wp_4s2_2color",
     "appInfo": {
         "appName": "SymRenderer.Group_WP.PipelineManager.InversiveNavigator_v1",
         "fileFormatRelease": 1
     },
     "binary_data": {
-        "file": "wp_2222_binary_coarsening.json.bin",
+        "file": "wp_4s2_2color.json.bin",
         "chunks": {
             "PipelineManager.simData": {
                 "type": "Float32",
@@ -16,16 +16,26 @@
                     "height": 128,
                     "components": 2
                 }
+            },
+            "CahnHillard.chSpeciesLayers": {
+                "type": "Float32",
+                "byteOffset": 131072,
+                "byteLength": 262144,
+                "meta": {
+                    "width": 128,
+                    "height": 128,
+                    "components": 4
+                }
             }
         }
     },
     "params": {
         "files": {},
         "display": {
-            "backgroundColor": "#0B0F18FF"
+            "backgroundColor": "#0A0E17FF"
         },
         "recording": {
-            "animTime": 24,
+            "animTime": 40.004999999999676,
             "animSpeed": 1,
             "startFrame": 0,
             "endFrame": 100,
@@ -49,9 +59,9 @@
                                         "id": "CH initialization",
                                         "enabled": true,
                                         "initType": "spinodal noise",
-                                        "seed": 42,
-                                        "noiseCell": 0.12,
-                                        "noiseFactor": 0.85
+                                        "seed": 19,
+                                        "noiseCell": 0.14,
+                                        "noiseFactor": 0.75
                                     }
                                 },
                                 {
@@ -59,13 +69,13 @@
                                     "params": {
                                         "id": "CH simulation",
                                         "enabled": true,
-                                        "preset": "Binary Coarsening (N=1/2)",
-                                        "chi": 0,
+                                        "preset": "NRCH Traveling Bands (Z_N)",
+                                        "chi": 0.65,
                                         "alphaNr": 0,
-                                        "epsilon": 1.4,
+                                        "epsilon": 1.3,
                                         "mobility": 1,
-                                        "deltaT": 0.02,
-                                        "stepsCount": 20,
+                                        "deltaT": 0.012,
+                                        "stepsCount": 11,
                                         "symInterval": 1,
                                         "useLaplas9": true,
                                         "metric": "auto",
@@ -79,9 +89,9 @@
                                         "enabled": true,
                                         "symIterations": 16,
                                         "symMix": 1,
-                                        "colorMode": "off",
+                                        "colorMode": "subgroup",
                                         "maxIndex": 12,
-                                        "cosets": "",
+                                        "cosets": "ab ba ba",
                                         "placement": 0
                                     }
                                 }
@@ -93,13 +103,23 @@
                         "height": 128,
                         "binaryData": "PipelineManager.simData"
                     },
-                    "auxBuffers": null
+                    "auxBuffers": {
+                        "chSpeciesLayers": {
+                            "layerCount": 2,
+                            "sliceCount": 1,
+                            "data": {
+                                "width": 128,
+                                "height": 128,
+                                "binaryData": "CahnHillard.chSpeciesLayers"
+                            }
+                        }
+                    }
                 }
             },
             "patternTransform": {
-                "centerX": 0.3,
+                "centerX": 0,
                 "centerY": 0,
-                "scale": 0.3555559472942941,
+                "scale": 0.3851856095688184,
                 "angle": 0,
                 "pivotX": 0,
                 "pivotY": 0,
@@ -132,12 +152,12 @@
                                     "waveMode": "amplitude",
                                     "waveFreq": 1,
                                     "phaseOffset": 0,
-                                    "paperColor": "#0b0f18",
+                                    "paperColor": "#0a0e17",
                                     "colorMask": "",
                                     "palette": {
                                         "className": "ColorTiles",
                                         "params": {
-                                            "palette": "pastel",
+                                            "palette": "custom",
                                             "a": {
                                                 "R": 0.5,
                                                 "G": 0.5,
@@ -164,7 +184,12 @@
                                                 "lightOffset": 0,
                                                 "contrastMult": 1
                                             },
-                                            "edited": {},
+                                            "edited": {
+                                                "0": "#ff4d6d",
+                                                "1": "#00d2d3",
+                                                "2": "#ffd166",
+                                                "3": "#7c6cf6"
+                                            },
                                             "alphas": {}
                                         }
                                     },
@@ -209,15 +234,38 @@
                 }
             }
         },
+        "misc": {
+            "dataPlot": {
+                "className": "DataPlot",
+                "params": {
+                    "plotType": 0,
+                    "viewport": {
+                        "xmin": -1.3,
+                        "xmax": 1.3,
+                        "ymin": -0.2,
+                        "ymax": 1.1
+                    },
+                    "viewbox": {
+                        "width": 56,
+                        "height": 28,
+                        "left": 14,
+                        "bottom": 0,
+                        "centerX": 0,
+                        "centerY": 0,
+                        "zoom": 1
+                    }
+                }
+            }
+        },
         "symmetry": {
             "groupType": "Wallpaper",
             "group": {
                 "className": "Group_WP",
                 "params": {
-                    "type": "2222",
-                    "domainShape": "rectangle",
-                    "a": 0.6,
-                    "b": 0.6,
+                    "type": "4*2",
+                    "domainShape": "4-*2-*2 triangle",
+                    "a": 0.65,
+                    "b": 0.65,
                     "c": 0,
                     "angle_a": 0,
                     "angle_b": 90
@@ -302,11 +350,11 @@
                         }
                     },
                     "euclidean": {
-                        "centerX": 0,
-                        "centerY": 0,
-                        "zoom": 0.78,
+                        "centerX": 0.1682651710580061,
+                        "centerY": -0.13904376490750447,
+                        "zoom": 0.7398510376646827,
                         "angle": 0,
-                        "aspect": 1
+                        "aspect": 0.7941767068273092
                     },
                     "options": {
                         "animation": true,
