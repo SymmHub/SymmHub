@@ -1,0 +1,10 @@
+export const presets = `
+wp_632_3color_emulsion.json
+wp_s632_3color_cohesion_beads.json
+wp_442_2color_splashing_jets.json
+wp_s442_4color_marbling_blobs.json
+wp_632_6color_emulsion.json
+wp_333_3color_radial_well.json
+wp_2222_3color_print_beads.json
+wp_442_single_splash.json
+`;
