@@ -281,8 +281,22 @@ function LotkaVolterraWorker(options = {}) {
         const stepsCount = Math.max(1, Math.round(c.stepsCount));
         const symEvery = Math.max(0, Math.round(c.symInterval));
         const activeSym = !!(ctx.hasActiveSymmetrization && ctx.hasActiveSymmetrization());
-        // Cyclic RPS term is strictly gated to cyclic shift groups (pi(G) <= Z_N, N >= 3)
-        const effAlpha = (cs.isCyclic && layers.layerCount >= 3) ? (Number(c.cyclicAsym) || 0.0) : 0.0;
+        // Cyclic RPS term is strictly gated to cyclic Z_N groups (N >= 3), supporting any coset labeling
+        const nLayers = layers.layerCount;
+        const effAlpha = (cs.isCyclic && nLayers >= 3) ? (Number(c.cyclicAsym) || 0.0) : 0.0;
+        const cycleNext = new Int32Array(24);
+        const cyclePrev = new Int32Array(24);
+        for (let k = 0; k < 24; k++) {
+            cycleNext[k] = (k < nLayers) ? (k + 1) % nLayers : 0;
+            cyclePrev[k] = (k < nLayers) ? (k + nLayers - 1) % nLayers : 0;
+        }
+        if (cs.isCyclic && Array.isArray(cs.cycleNext) && Array.isArray(cs.cyclePrev)
+            && cs.cycleNext.length === nLayers && cs.cyclePrev.length === nLayers) {
+            for (let k = 0; k < nLayers; k++) {
+                cycleNext[k] = cs.cycleNext[k] | 0;
+                cyclePrev[k] = cs.cyclePrev[k] | 0;
+            }
+        }
         const effComp = Math.max(0.0, Number.isFinite(Number(c.competition)) ? Number(c.competition) : 0.0);
         const effDiff = Math.max(0.0, Number.isFinite(Number(c.diffusivity)) ? Number(c.diffusivity) : 0.0);
         const effDt = Math.max(0.001, Number.isFinite(Number(c.deltaT)) ? Number(c.deltaT) : 0.08);
@@ -292,8 +306,10 @@ function LotkaVolterraWorker(options = {}) {
             u_scale:            0.5,
             u_rotation:         0,
             u_center:           [0.5, 0.5],
-            uLayerCount:        layers.layerCount,
+            uLayerCount:        nLayers,
             uSliceCount:        layers.sliceCount,
+            uCycleNext:         cycleNext,
+            uCyclePrev:         cyclePrev,
             uDeltaT:            effDt,
             uDiffusivity:       effDiff,
             uCompetition:       effComp,

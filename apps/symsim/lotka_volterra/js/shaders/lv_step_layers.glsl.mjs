@@ -34,6 +34,8 @@ uniform highp sampler2DArray uSpeciesLayers;
 uniform int   uSliceIndex;
 uniform int   uLayerCount;
 uniform int   uSliceCount;
+uniform int   uCycleNext[24];
+uniform int   uCyclePrev[24];
 
 uniform float uDeltaT;
 uniform float uDiffusivity;
@@ -54,8 +56,8 @@ float stepOneSpecies(ivec2 I, float uk, float lapUk, float S, float dEff, int k)
     float others = max(0.0, S - u);
     float cyclic = 0.0;
     if (abs(uCyclicAsym) > 1e-6 && uLayerCount >= 3) {
-        float uNext = fetchSpeciesAt(I, (k + 1) % uLayerCount);
-        float uPrev = fetchSpeciesAt(I, (k + uLayerCount - 1) % uLayerCount);
+        float uNext = fetchSpeciesAt(I, uCycleNext[k]);
+        float uPrev = fetchSpeciesAt(I, uCyclePrev[k]);
         cyclic = uCyclicAsym * (uNext - uPrev);
     }
     float growth = 1.0 - u - uCompetition * others - cyclic;

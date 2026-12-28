@@ -13,6 +13,7 @@ export {
 
 export {
     createLotkaVolterraContext,
+    analyzeCyclicShiftGroup,
     isCyclicShiftGroup,
     estimateDomainBounds,
 } from './LotkaVolterraContext.js';

@@ -21,6 +21,7 @@ out vec4 outValue;
 
 uniform int   uSliceIndex;
 uniform int   uLayerCount;
+uniform int   uCyclePos[24];
 uniform int   uInitMode;
 uniform vec2  uDomainCenter;
 uniform float uDomainRadius;
@@ -65,7 +66,7 @@ float lvEvalClassDensity(vec2 pnt, int k) {
         float twist = 2.1 * rNorm + 0.55 * uNoiseFactor * snoise(pnt * (freq * 0.65) + vec2(float(uSeed) * 1.7, -float(uSeed) * 1.3));
         float ang = atan(rel.y, rel.x) + twist + float(uSeed) * 0.61;
         float sector = fract(ang / 6.28318530718) * float(uLayerCount);
-        float dCirc = abs(sector - (float(k) + 0.5));
+        float dCirc = abs(sector - (float(uCyclePos[k]) + 0.5));
         dCirc = min(dCirc, float(uLayerCount) - dCirc);
         // Smooth sector edges with slight overlap so spirals ignite immediately
         float w = 1.0 - smoothstep(0.32, 0.68, dCirc);

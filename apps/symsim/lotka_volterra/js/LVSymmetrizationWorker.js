@@ -29,7 +29,7 @@ import {
     initFragments,
     LV_programs,
     lvFragments,
-    isCyclicShiftGroup,
+    analyzeCyclicShiftGroup,
     ParamBool,
     ParamChoice,
     ParamFloat,
@@ -117,7 +117,8 @@ function LVSymmetrizationWorker(options = {}) {
         const genPerms = conjugatePermsByPlacement(rawGenPerms, n, placement);
         const placedCosets = (placement > 0) ? formatPermWords(genPerms) : norm;
         const sidePerms = mGroup ? sidePermutations(mGroup, genPerms, false) : genPerms;
-        const cyclic = isCyclicShiftGroup(sidePerms, n);
+        const cycleInfo = analyzeCyclicShiftGroup(sidePerms, n);
+        const cyclic = !!cycleInfo;
 
         const tags = ['cosets'];
         tags.push(cyclic ? 'cyclic Z_N' : 'S_N only');
@@ -134,6 +135,9 @@ function LVSymmetrizationWorker(options = {}) {
             generatorPerms: genPerms,
             sidePerms,
             isCyclic:       cyclic,
+            cycleOrder:     cycleInfo ? cycleInfo.order : null,
+            cycleNext:      cycleInfo ? cycleInfo.next  : null,
+            cyclePrev:      cycleInfo ? cycleInfo.prev  : null,
             placement,
         };
     }

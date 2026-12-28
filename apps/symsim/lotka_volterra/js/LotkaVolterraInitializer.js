@@ -99,6 +99,14 @@ function LotkaVolterraInitializer(options = {}) {
 
         const bounds = ctx.getDomainBounds ? ctx.getDomainBounds() : { center: [0, 0], radius: 0.45 };
         const modeId = LV_INIT_ID[mConfig.initType] ?? 0;
+        const cs = ctx.getColorSymState ? ctx.getColorSymState() : null;
+        const cyclePos = new Int32Array(24);
+        for (let k = 0; k < 24; k++) cyclePos[k] = k;
+        if (cs?.isCyclic && Array.isArray(cs.cycleOrder) && cs.cycleOrder.length === layers.layerCount) {
+            for (let r = 0; r < cs.cycleOrder.length; r++) {
+                cyclePos[cs.cycleOrder[r] | 0] = r;
+            }
+        }
 
         gl.disable(gl.BLEND);
         gl.viewport(0, 0, layers.width, layers.height);
@@ -110,6 +118,7 @@ function LotkaVolterraInitializer(options = {}) {
             u_center:      [0.5, 0.5],
             uInitMode:     modeId,
             uLayerCount:   layers.layerCount,
+            uCyclePos:     cyclePos,
             uDomainCenter: bounds.center,
             uDomainRadius: bounds.radius,
             uNoiseCell:    mConfig.noiseCell,

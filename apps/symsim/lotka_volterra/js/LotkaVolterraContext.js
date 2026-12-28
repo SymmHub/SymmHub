@@ -55,21 +55,128 @@ const WORLD_QUAD_UNI = {
 };
 
 /**
- * Pure check: returns true iff every permutation p in `perms` is a pure cyclic
- * shift p[k] = (k + s_p) mod N (required for cyclic Rock-Paper-Scissors
- * chasing k+1 vs k-1 to commute identically with the color group).
+ * Analyze whether `perms` generates a regular (transitive) cyclic group Z_N
+ * acting on {0, ..., n-1} with n >= 3.
+ *
+ * Unlike checking raw shift order p[k] = (k + s) mod N, this recognizes ANY
+ * coset labeling of a cyclic quotient (e.g. SubgroupTables' BFS-ordered G.4.5
+ * 'bdac cadb bdac cadb' for wallpaper O, where a acts as (0 1 3 2)).
+ *
+ * Returns null if not transitive cyclic Z_N, or:
+ *   { order, next, prev, isIdentityOrder }
+ * where `order[r]` is the r-th species around the cycle, `next[k]` = g(k), and
+ * `prev[k]` = g^{-1}(k) for a chosen N-cycle generator g of <perms>.
  */
-export function isCyclicShiftGroup(perms, n) {
-    if (!Array.isArray(perms) || perms.length === 0 || !(n >= 3)) return false;
+export function analyzeCyclicShiftGroup(perms, n) {
+    if (!Array.isArray(perms) || perms.length === 0 || !(n >= 3) || n > MAX_COLORS_COUNT) return null;
+
+    // 1. Validate every generator is a bijection on {0, ..., n-1}.
     for (let i = 0; i < perms.length; i++) {
         const p = perms[i];
-        if (!Array.isArray(p) || p.length !== n) return false;
-        const shift = ((p[0] | 0) % n + n) % n;
+        if (!Array.isArray(p) || p.length !== n) return null;
+        const seen = new Uint8Array(n);
         for (let k = 0; k < n; k++) {
-            if (p[k] !== ((k + shift) % n)) return false;
+            const v = p[k];
+            if (!Number.isInteger(v) || v < 0 || v >= n || seen[v]) return null;
+            seen[v] = 1;
         }
     }
-    return true;
+
+    const buildFromCycle = (g, isIdentityOrder = false) => {
+        const order = new Array(n);
+        const next  = new Array(n);
+        const prev  = new Array(n);
+        let cur = 0;
+        for (let r = 0; r < n; r++) {
+            order[r] = cur;
+            const nxt = g[cur];
+            next[cur] = nxt;
+            prev[nxt] = cur;
+            cur = nxt;
+        }
+        return { order, next, prev, isIdentityOrder };
+    };
+
+    // Fast path: already pure cyclic shifts p[k] === (k + s) mod n.
+    let allPureShift = true;
+    for (let i = 0; i < perms.length && allPureShift; i++) {
+        const p = perms[i];
+        const s = p[0];
+        for (let k = 1; k < n; k++) {
+            if (p[k] !== (k + s) % n) { allPureShift = false; break; }
+        }
+    }
+    if (allPureShift) {
+        const gcd = (a, b) => { while (b) { const t = a % b; a = b; b = t; } return a; };
+        let d = n;
+        for (let i = 0; i < perms.length; i++) d = gcd(d, perms[i][0]);
+        if (d !== 1) return null;
+        return buildFromCycle(Array.from({ length: n }, (_, k) => (k + 1) % n), true);
+    }
+
+    // 2. General case: abelian check on generators.
+    for (let i = 0; i < perms.length; i++) {
+        const p = perms[i];
+        for (let j = i + 1; j < perms.length; j++) {
+            const q = perms[j];
+            for (let k = 0; k < n; k++) {
+                if (p[q[k]] !== q[p[k]]) return null;
+            }
+        }
+    }
+
+    // 3. BFS generate Q = <perms>; abort early if |Q| > n.
+    const id = Array.from({ length: n }, (_, k) => k);
+    const keyOf = (p) => p.join(',');
+    const group = [id];
+    const seen = new Set([keyOf(id)]);
+    for (let qi = 0; qi < group.length; qi++) {
+        const a = group[qi];
+        for (let i = 0; i < perms.length; i++) {
+            const b = perms[i];
+            const prod = new Array(n);
+            for (let k = 0; k < n; k++) prod[k] = b[a[k]];
+            const key = keyOf(prod);
+            if (!seen.has(key)) {
+                seen.add(key);
+                group.push(prod);
+                if (group.length > n) return null;
+            }
+        }
+    }
+    if (group.length !== n) return null;
+
+    // 4. Verify transitivity on {0, ..., n-1}.
+    const hit0 = new Uint8Array(n);
+    for (const q of group) hit0[q[0]] = 1;
+    for (let k = 0; k < n; k++) if (!hit0[k]) return null;
+
+    // 5. Find an n-cycle generator (prefer first generator of order n).
+    const isNCycle = (p) => {
+        let cur = 0;
+        for (let r = 1; r < n; r++) {
+            cur = p[cur];
+            if (cur === 0) return false;
+        }
+        return p[cur] === 0;
+    };
+    let chosen = perms.find(isNCycle) || null;
+    if (!chosen) {
+        const cycles = group.filter(isNCycle);
+        if (cycles.length === 0) return null;
+        cycles.sort((a, b) => a[0] - b[0]);
+        chosen = cycles[0];
+    }
+    return buildFromCycle(chosen, false);
+}
+
+/**
+ * Pure check: returns true iff `perms` generates a regular (transitive) cyclic
+ * group Z_N on {0, ..., n-1} with n >= 3 (required for cyclic Rock-Paper-Scissors
+ * chasing to commute identically with the color group).
+ */
+export function isCyclicShiftGroup(perms, n) {
+    return !!analyzeCyclicShiftGroup(perms, n);
 }
 
 /**
