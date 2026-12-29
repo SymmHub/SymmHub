@@ -74,6 +74,7 @@ const {
     fluidColorCompositeCPU,
     fieldSpecFromFluidLayers,
     fieldSpecFromComplexLayers,
+    foldPointWithFrameAndPerm,
     initFragments,
     PipelineManager,
 } = await import('../../lib/symhublib/symhublib.js');
@@ -83,6 +84,7 @@ const { BinaryLoader, getDocumentHandler } = await import('../../lib/uilib/uilib
 const {
     SH_programs,
     shFragments,
+    SwiftHohenbergFragments,
     createSwiftHohenbergContext,
     createSHBrushTool,
     isIndex2Group,
@@ -328,6 +330,16 @@ console.log('=== Swift-Hohenberg & Phase-Field Crystal Verification Suite ===\n'
             assert.ok(!fs.includes('uB'), `${name} must not expose quadratic uB term`);
         }
     }
+    // Regression: fold LUT & direct fallback must preserve exact sub-pixel uv0 (no 5x5 nearest-texel snap)
+    assert.ok(!/bestUv|bestD2/.test(SwiftHohenbergFragments.SH_foldLut), 'SH_foldLut must not snap halo UVs to integer texels');
+    assert.ok(!/bestUv|bestD2/.test(SwiftHohenbergFragments.SH_symLayersDirect), 'SH_symLayersDirect must not snap halo UVs to integer texels');
+    assert.ok(!/bestUv|bestD2/.test(SwiftHohenbergFragments.SH_symSignedZ2Direct), 'SH_symSignedZ2Direct must not snap halo UVs to integer texels');
+    assert.ok(SwiftHohenbergFragments.SH_foldLut.includes('allInside ? 2.0 : 3.0'), 'SH_foldLut must flag near-wall halo pixels as w=3.0');
+    assert.ok(SwiftHohenbergFragments.SH_symLayers.includes('fg.w > 2.5') && SwiftHohenbergFragments.SH_symLayers.includes('0.5 * uSymMix'), 'SH_symLayers must 0.5-damp w=3.0 near-wall halo pixels');
+    assert.ok(SwiftHohenbergFragments.SH_symLayersDirect.includes('allInside ? uSymMix : (0.5 * uSymMix)'), 'SH_symLayersDirect must 0.5-damp near-wall halo pixels');
+    assert.ok(SwiftHohenbergFragments.SH_symSignedZ2.includes('fg.w > 2.5') && SwiftHohenbergFragments.SH_symSignedZ2.includes('0.5 * uSymMix'), 'SH_symSignedZ2 must 0.5-damp w=3.0 near-wall halo pixels');
+    assert.ok(SwiftHohenbergFragments.SH_symSignedZ2Direct.includes('allInside ? uSymMix : (0.5 * uSymMix)'), 'SH_symSignedZ2Direct must 0.5-damp near-wall halo pixels');
+
     console.log(`  PASS  3. All ${names.length} SH_programs compile cleanly with exact defines & single main()`);
 }
 
@@ -779,6 +791,55 @@ console.log('=== Swift-Hohenberg & Phase-Field Crystal Verification Suite ===\n'
             assert.equal(symW.params.colorMode, 'off', `${file}: colorMode must be subgroup, signed-z2, or off`);
             assert.ok(!pdoc.binary_data?.chunks?.['SwiftHohenberg.shSpeciesLayers'], `${file}: off preset must not include shSpeciesLayers chunk`);
             assert.ok(!pdoc.binary_data?.chunks?.['SwiftHohenberg.shSignedBuffer'], `${file}: off preset must not include shSignedBuffer chunk`);
+        }
+
+        // Regression: exact FD fold residual across subgroup & signed-z2 presets
+        // (catches nearest-texel fold-LUT seam discontinuities along diagonal walls).
+        if (symW.params.colorMode === 'subgroup' || symW.params.colorMode === 'signed-z2') {
+            const isZ2 = symW.params.colorMode === 'signed-z2';
+            const binBuf = readFileSync(binPath);
+            const { manifest, binData } = BinaryLoader.parseFileBuffer(binBuf.buffer.slice(binBuf.byteOffset, binBuf.byteOffset + binBuf.byteLength));
+            const loader = new BinaryLoader(manifest, binData);
+            const ck = isZ2 ? 'SwiftHohenberg.shSignedBuffer' : 'SwiftHohenberg.shSpeciesLayers';
+            const arr = loader.getChunkRef(ck).asFloat32Array();
+            const meta = pdoc.binary_data.chunks[ck].meta;
+            const W = meta.width;
+            const H = pdoc.params.pattern.patternParams.params.gridSize | 0;
+            const stride = meta.components;
+            const sliceLen = W * H * 4;
+            const sides = sidePermutations(g, cosetsToFoldPerms(symW.params.cosets, false), false);
+            const pt = pdoc.params.pattern.patternTransform || {};
+            const sc = pt.scale ?? 1.0, px0 = pt.centerX ?? 0.0, py0 = pt.centerY ?? 0.0;
+            const ang = (pt.angle ?? 0.0) * Math.PI / 180, ca = Math.cos(ang), sa = Math.sin(ang);
+            const cl = (v, lim) => Math.max(0, Math.min(lim - 1, v));
+            const sampleB = (fx, fy, c) => {
+                const sl = isZ2 ? 0 : Math.floor(c / 4);
+                const ch = isZ2 ? 0 : (c % 4);
+                const base = sl * sliceLen;
+                const x0 = Math.floor(fx), y0 = Math.floor(fy), ax = fx - x0, ay = fy - y0;
+                const at = (ix, iy) => arr[base + (cl(iy, H) * W + cl(ix, W)) * stride + ch];
+                return (at(x0, y0) * (1 - ax) + at(x0 + 1, y0) * ax) * (1 - ay)
+                     + (at(x0, y0 + 1) * (1 - ax) + at(x0 + 1, y0 + 1) * ax) * ay;
+            };
+            let maxE = 0;
+            for (let py = 1; py < H - 1; py += 2) {
+                for (let px = 1; px < W - 1; px += 2) {
+                    const lx = ((px + 0.5) / W) * 2 - 1, ly = ((py + 0.5) / H) * 2 - 1;
+                    const wx = px0 + sc * (ca * lx - sa * ly), wy = py0 + sc * (sa * lx + ca * ly);
+                    const f = foldPointWithFrameAndPerm(g, [wx, wy], sides, false, 48);
+                    if (!f.inDomain || f.refcount === 0) continue;
+                    const rx = (ca * (f.pnt[0] - px0) + sa * (f.pnt[1] - py0)) / sc;
+                    const ry = (-sa * (f.pnt[0] - px0) + ca * (f.pnt[1] - py0)) / sc;
+                    const fx = (rx * 0.5 + 0.5) * W - 0.5, fy = (ry * 0.5 + 0.5) * H - 0.5;
+                    if (fx < 0 || fx > W - 1 || fy < 0 || fy > H - 1) continue;
+                    const expected = isZ2
+                        ? ((f.invPerm[0] === 1 ? -1 : 1) * sampleB(fx, fy, 0))
+                        : sampleB(fx, fy, f.invPerm[0]);
+                    const e = Math.abs(arr[(py * W + px) * stride] - expected);
+                    if (e > maxE) maxE = e;
+                }
+            }
+            assert.ok(maxE < 0.05, `${file}: FD boundary/fold mismatch maxE=${maxE.toFixed(4)} >= 0.05`);
         }
     }
     assert.equal(existsSync(join(ROOT, 'apps/symsim/swift_hohenberg/img/tmb_wp.png')), true, 'img/tmb_wp.png must exist');

@@ -80,8 +80,9 @@ void main() {
         return;
     }
 
+    // Keep exact sub-pixel uv0 (no nearest-texel snap); apply 0.5 damping when
+    // any bilinear tap leaves F to eliminate 2-cycles without spatial shift.
     vec2 texel = 1.0 / vec2(textureSize(uPhaseLayers, 0).xy);
-    vec2 bestUv = uv0;
     vec2 st = uv0 / texel - vec2(0.5);
     vec2 i0 = floor(st);
     bool allInside = true;
@@ -102,36 +103,6 @@ void main() {
             }
         }
     }
-    if (!allInside) {
-        vec2 baseI = floor(uv0 / texel);
-        float bestD2 = 1e9;
-        bool found = false;
-        for (int dy = -2; dy <= 2; dy++) {
-            for (int dx = -2; dx <= 2; dx++) {
-                vec2 tc = (baseI + vec2(float(dx) + 0.5, float(dy) + 0.5)) * texel;
-                if (tc.x < 0.0 || tc.x > 1.0 || tc.y < 0.0 || tc.y > 1.0) continue;
-                vec3 tp = vec3(tc * 2.0 - vec2(1.0), 0.0);
-                bool inside = true;
-                for (int g = 0; g < domainSize; g++) {
-                    iSPlane sp = fetchSplane(uGroupData, domainSplanesOffset + g * 2);
-                    if (iDistance(sp, tp) > INSIDE_EPS && inWallBounds(uGroupData, wallsOffset, g, tp)) {
-                        inside = false;
-                        break;
-                    }
-                }
-                if (inside) {
-                    vec2 diff = tc - uv0;
-                    float d2 = dot(diff, diff);
-                    if (d2 < bestD2) { bestD2 = d2; bestUv = tc; found = true; }
-                }
-            }
-        }
-        if (!found) {
-            outColor = mix(origVal, vec4(0.0), uSymMix);
-            return;
-        }
-    }
-    uv0 = bestUv;
 
     uvec4 invPerm = shDirectInvertPerm(currentPerm, uPermSize);
     int baseLayer = uSliceIndex * 4;
@@ -153,6 +124,7 @@ void main() {
         res[ch] = shPick4(cachedVal, srcCh);
     }
 
-    outColor = mix(origVal, vec4(res[0], res[1], res[2], res[3]), uSymMix);
+    float mixW = allInside ? uSymMix : (0.5 * uSymMix);
+    outColor = mix(origVal, vec4(res[0], res[1], res[2], res[3]), mixW);
 }
 `;

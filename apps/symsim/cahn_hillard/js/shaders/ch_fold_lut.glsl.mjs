@@ -6,7 +6,10 @@
  *   Attachment 0 (outGeom, RGBA32F):
  *     .xy = folded uv0 in [0, 1]^2 (or own uv when strictly inside F)
  *     .z  = conformal metric factor mu(p)^2
- *     .w  = domain flag: 0.0 = unreachable, 1.0 = strictly inside F, 2.0 = folded halo
+ *     .w  = domain flag: 0.0 = unreachable, 1.0 = strictly inside F,
+ *                        2.0 = halo (all 4 bilinear taps inside F),
+ *                        3.0 = near-wall halo (some bilinear tap leaves F;
+ *                              symmetrized at exact uv0 with 0.5 damping)
  *   Attachment 1 (outPerm, RGBA32UI):
  *     packed invPerm (uvec4, cosets) mapping destination layer k -> source layer invPerm[k]
  *
@@ -95,11 +98,11 @@ void main() {
         return;
     }
 
-    // Guarantee idempotent folding with zero 2-cycles on boundary pixels:
-    // if any bilinear tap of uv0 lands outside the strictly-inside set (fg.w == 1),
-    // snap to the nearest strictly-inside texel center so halo symmetrization of c
-    // and mu can never swap/ping-pong across a fold wall.
-    vec2 bestUv = uv0;
+    // Keep exact sub-pixel uv0 (never snap to an integer texel center, which
+    // creates persistent staircased discontinuities along diagonal / non-aligned
+    // FD walls). Mark halo pixels whose bilinear stencil touches another halo
+    // texel as w=3.0 so chSymLayers applies 0.5 damping: monotone convergence
+    // with zero 2-cycles and zero spatial shift.
     vec2 texel = (uLutTexel.x > 0.0 && uLutTexel.y > 0.0) ? uLutTexel : vec2(1.0 / 256.0);
     vec2 st = uv0 / texel - vec2(0.5);
     vec2 i0 = floor(st);
@@ -114,29 +117,8 @@ void main() {
             }
         }
     }
-    if (!allInside) {
-        vec2 baseI = floor(uv0 / texel);
-        float bestD2 = 1e9;
-        bool found = false;
-        for (int dy = -2; dy <= 2; dy++) {
-            for (int dx = -2; dx <= 2; dx++) {
-                vec2 tc = (baseI + vec2(float(dx) + 0.5, float(dy) + 0.5)) * texel;
-                if (tc.x < 0.0 || tc.x > 1.0 || tc.y < 0.0 || tc.y > 1.0) continue;
-                if (chIsInsideDomain(vec3(tc * 2.0 - vec2(1.0), 0.0), domainSize, wallsOffset, domainSplanesOffset, INSIDE_EPS)) {
-                    vec2 diff = tc - uv0;
-                    float d2 = dot(diff, diff);
-                    if (d2 < bestD2) { bestD2 = d2; bestUv = tc; found = true; }
-                }
-            }
-        }
-        if (!found) {
-            outGeom = vec4(0.0, 0.0, mu2, 0.0);
-            outPerm = uvec4(0u);
-            return;
-        }
-    }
 
-    outGeom = vec4(bestUv, mu2, 2.0);
+    outGeom = vec4(uv0, mu2, allInside ? 2.0 : 3.0);
     outPerm = (uPermSize > 1u) ? chInvertPerm(currentPerm, uPermSize) : uvec4(0u);
 }
 `;

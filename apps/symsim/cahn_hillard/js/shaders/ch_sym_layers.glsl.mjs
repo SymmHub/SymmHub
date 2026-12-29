@@ -60,6 +60,9 @@ void main() {
         res[ch] = chPick4(cachedVal, srcCh);
     }
 
-    outColor = mix(origVal, vec4(res[0], res[1], res[2], res[3]), uSymMix);
+    // w=3.0 marks near-wall halo pixels whose bilinear stencil touches another
+    // halo texel; 0.5 damping kills 2-cycles while converging to exact uv0.
+    float mixW = (fg.w > 2.5) ? (0.5 * uSymMix) : uSymMix;
+    outColor = mix(origVal, vec4(res[0], res[1], res[2], res[3]), mixW);
 }
 `;

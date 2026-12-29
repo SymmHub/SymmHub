@@ -83,6 +83,7 @@ const { BinaryLoader, getDocumentHandler } = await import('../../lib/uilib/uilib
 const {
     CH_programs,
     chFragments,
+    CahnHillardFragments,
     createCahnHillardContext,
     createCHBrushTool,
     isCyclicShiftGroup,
@@ -341,6 +342,13 @@ console.log('=== Multi-Phase & Non-Reciprocal Cahn-Hilliard Verification Suite =
             assert.ok(fs.includes('uSource') && (fs.includes('fPrime') || fs.includes('lapMu')));
         }
     }
+    // Regression: fold LUT & direct fallback must preserve exact sub-pixel uv0 (no 5x5 nearest-texel snap)
+    assert.ok(!/bestUv|bestD2/.test(CahnHillardFragments.CH_foldLut), 'CH_foldLut must not snap halo UVs to integer texels');
+    assert.ok(!/bestUv|bestD2/.test(CahnHillardFragments.CH_symLayersDirect), 'CH_symLayersDirect must not snap halo UVs to integer texels');
+    assert.ok(CahnHillardFragments.CH_foldLut.includes('allInside ? 2.0 : 3.0'), 'CH_foldLut must flag near-wall halo pixels as w=3.0');
+    assert.ok(CahnHillardFragments.CH_symLayers.includes('fg.w > 2.5') && CahnHillardFragments.CH_symLayers.includes('0.5 * uSymMix'), 'CH_symLayers must 0.5-damp w=3.0 near-wall halo pixels');
+    assert.ok(CahnHillardFragments.CH_symLayersDirect.includes('allInside ? uSymMix : (0.5 * uSymMix)'), 'CH_symLayersDirect must 0.5-damp near-wall halo pixels');
+
     console.log(`  PASS  3. All ${names.length} CH_programs compile cleanly with exact defines & single main()`);
 }
 
