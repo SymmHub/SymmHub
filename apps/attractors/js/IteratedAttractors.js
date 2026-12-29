@@ -222,6 +222,14 @@ function IteratedAttractor() {
         mEventDispatcher.addEventListener(evtType, listener);
     }
 
+    function removeEventListener(evtType, listener) {
+        mEventDispatcher.removeEventListener(evtType, listener);
+    }
+
+    function emitEvent(evt) {
+        mEventDispatcher.dispatchEvent(evt);
+    }
+
     function addListener(fn) { mListeners.add(fn); }
     function removeListener(fn) { mListeners.delete(fn); }
 
@@ -606,16 +614,57 @@ function IteratedAttractor() {
         return false;
     }
 
+    function onPointerDown(e) {
+        if (!isInteractiveDragTarget(e?.target)) return;
+        mPointerHeld = true;
+        if (mAutoPerf) mAutoPerf.markInteraction();
+    }
+
     function bindPointerTracker() {
         if (mPointerBound || typeof window === 'undefined' || !window.addEventListener) return;
         mPointerBound = true;
-        window.addEventListener('pointerdown', (e) => {
-            if (!isInteractiveDragTarget(e?.target)) return;
-            mPointerHeld = true;
-            if (mAutoPerf) mAutoPerf.markInteraction();
-        }, { passive: true, capture: true });
+        window.addEventListener('pointerdown', onPointerDown, { passive: true, capture: true });
         window.addEventListener('pointerup', finishPointerDrag, { passive: true, capture: true });
         window.addEventListener('pointercancel', finishPointerDrag, { passive: true, capture: true });
+    }
+
+    function dispose(glOverride = null) {
+        const gl = glOverride || mGL;
+        if (mPointerBound && typeof window !== 'undefined' && window.removeEventListener) {
+            window.removeEventListener('pointerdown', onPointerDown, { capture: true });
+            window.removeEventListener('pointerup', finishPointerDrag, { capture: true });
+            window.removeEventListener('pointercancel', finishPointerDrag, { capture: true });
+            mPointerBound = false;
+        }
+        try { mIteratorCPU?.dispose?.(gl); } catch (_) { /* ignore */ }
+        try { mIteratorGPU?.dispose?.(gl); } catch (_) { /* ignore */ }
+        try { mColorSym?.dispose?.(gl); } catch (_) { /* ignore */ }
+        try { mCrown?.dispose?.(gl); } catch (_) { /* ignore */ }
+        if (gl) {
+            disposeDoubleFBO(gl, mConfig.state.renderedBuffer);
+            disposeDoubleFBO(gl, mConfig.state.histogram);
+            if (mConfig.state.groupSampler && gl.deleteTexture) {
+                try { gl.deleteTexture(mConfig.state.groupSampler); } catch (_) { /* ignore */ }
+            }
+            if (gl.deleteQuery) {
+                for (const p of mGpuTimerPending) {
+                    try { if (p?.query) gl.deleteQuery(p.query); } catch (_) { /* ignore */ }
+                }
+                for (const q of mGpuTimerFree) {
+                    try { if (q) gl.deleteQuery(q); } catch (_) { /* ignore */ }
+                }
+            }
+        }
+        mGpuTimerPending.length = 0;
+        mGpuTimerFree.length = 0;
+        mGpuTimerExt = null;
+        mConfig.state.renderedBuffer = null;
+        mConfig.state.histogram = null;
+        mConfig.state.groupSampler = null;
+        mConfig.iterations.isRunning = false;
+        mListeners.clear();
+        mFlushers.clear();
+        mGL = null;
     }
 
     function currentWorkload() {
@@ -2434,11 +2483,15 @@ function IteratedAttractor() {
 
     myself = {
         getName:          () => MYNAME,
+        getClassName:     () => MYNAME,
         addEventListener,
+        removeEventListener,
+        emitEvent,
         addListener,
         removeListener,
         setGroup,
         init,
+        dispose,
         getParams:        () => mParams,
         getAttractor:     () => mConfig.state.attractor,
         getAttType:       () => mConfig.state.attType,
@@ -2463,6 +2516,7 @@ function IteratedAttractor() {
         render,
         getSimBuffer,
         getPatternData,
+        getFieldSpecs:    () => getFields(mConfig.state.renderedBuffer),
         usesDensityLayers,
         setParamsMap,
 

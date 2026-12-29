@@ -140,6 +140,28 @@ function PatternImageArray(options = {}) {
         mEventDispatcher.addEventListener(evtType, listener);
     }
 
+    function removeEventListener(evtType, listener) {
+        mEventDispatcher.removeEventListener(evtType, listener);
+    }
+
+    function dispose(glOverride = null) {
+        const gl = glOverride || (mGLCtx && mGLCtx.gl) || null;
+        clearCompositeCache();
+        if (mSpriteSet && typeof mSpriteSet.free === 'function') {
+            try { mSpriteSet.free(); } catch (_) { /* ignore */ }
+        }
+        mSpriteSet = null;
+        for (const child of mConfig.images.getChildren()) {
+            if (child && typeof child.removeEventListener === 'function') {
+                child.removeEventListener('imageChanged', onImageChanged);
+            }
+            if (child && typeof child.dispose === 'function') {
+                try { child.dispose(gl); } catch (_) { /* ignore */ }
+            }
+        }
+        mGLCtx = null;
+    }
+
     function informListeners() {
         mEventDispatcher.dispatchEvent({ type: 'imageChanged', target: myself });
     }
@@ -720,6 +742,8 @@ function PatternImageArray(options = {}) {
         getName:        () => MYNAME,
         getClassName:   () => MYNAME, 
         addEventListener,
+        removeEventListener,
+        dispose,
         setGroup,
         init,
         getParams,

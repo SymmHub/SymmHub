@@ -121,11 +121,17 @@ function GinzburgLandauWorker(options = {}) {
                     setParamsFromPlot([alpha, beta]);
                 }
             },
-            backgroundImagePath: 'images/gl_map_2048_trans.png',
+            backgroundImagePath: new URL('../images/gl_map_2048_trans.png', import.meta.url).href,
             plotName:            'Ginzburg-Landau parameters',
             floating:            true,
             storageId:           `${MYNAME}.paramsPlot`,
         });
+    }
+
+    function dispose() {
+        if (mPresetsPlot) {
+            try { mPresetsPlot.dispose?.(); } catch (_) { /* ignore */ }
+        }
     }
 
     function syncPlotMarker() {
@@ -496,6 +502,7 @@ function GinzburgLandauWorker(options = {}) {
 
     return {
         init,
+        dispose,
         getRequiredPrograms,
         setGroup,
         getMetricParams,

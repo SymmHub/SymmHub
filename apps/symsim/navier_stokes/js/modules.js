@@ -155,6 +155,7 @@ export {
 export {
     startSymSim,
     createSymSimVisualizationManager,
+    getSharedProducerRegistry,
     VisualizationField,
     VisualizationImage,
     VisualizationColormap,

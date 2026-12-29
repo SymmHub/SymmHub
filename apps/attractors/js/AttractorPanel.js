@@ -1260,7 +1260,7 @@ export function createAttractorPanel(host) {
 
     // ── 5. SymChaos Exploration Keyboard Shortcuts ───────────────────────────
 
-    if (typeof window !== 'undefined' && window.addEventListener) {
+    if (!host.isSlotHost && typeof window !== 'undefined' && window.addEventListener) {
         window.addEventListener('keydown', (e) => {
             if (!e || e.isConsumed || e.repeat || isTypingTarget(e.target)) return;
             if (e.ctrlKey || e.metaKey) return;

@@ -17,6 +17,8 @@
 import {
     ObjectFactory,
     makePipelineManagerCreator,
+    createPipelinePanel,
+    getSharedProducerRegistry,
     SymmetrizationWorker,
     MaskWorker,
     createCHNSContext,
@@ -208,6 +210,26 @@ export function runCHNavierStokes({
             },
         };
 
+        const panelOptions = {
+            id:    'simulation',
+            label: 'Simulation',
+            title: 'Cahn-Hilliard–Navier-Stokes capillary phase-field fluid pipeline',
+        };
+        getSharedProducerRegistry().registerLoaded('ch_navier_stokes', {
+            typeId:          'ch_navier_stokes',
+            label:           'CH-Navier-Stokes',
+            shortId:         'chns',
+            category:        'PDE Simulations',
+            create:          () => creator.create(),
+            createInspector: (host, slotOpt = {}) => createPipelinePanel(host, { ...panelOptions, ...(slotOpt.panelOptions || {}) }),
+            defaultLayer: {
+                cls:      'VisualizationField',
+                baseName: 'field',
+                config:   { enabled: true, fieldId: 'auto', mapper: 'auto', styleSource: 'layer', inks: 'mix', valueGain: 1.0, paperColor: '#0b0f18', colormap: 'red blue' },
+            },
+            capabilities: { animate: true, bend: true, drawable: true, vector: false, sprites: false, unfolded: false, hasDataPlot: false },
+        });
+
         startSymSim({
             patternCreator: creator,
             visualization,
@@ -218,12 +240,8 @@ export function runCHNavierStokes({
             docFolderId:    'symsim_ch_navier_stokes_doc_folder',
             imageLabel:     'CH-Navier-Stokes',
             defaultUI,
-            panelOptions: {
-                id:    'simulation',
-                label: 'Simulation',
-                title: 'Cahn-Hilliard–Navier-Stokes capillary phase-field fluid pipeline',
-            },
-            rendererOpts: mergedRendererOpts,
+            panelOptions,
+            rendererOpts:   { defaultProducerType: 'ch_navier_stokes', ...mergedRendererOpts },
         });
     } catch (err) {
         console.error('CH-Navier-Stokes startup error:', err);

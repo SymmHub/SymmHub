@@ -7,6 +7,7 @@ export {
     pickUI,
     DataPlotPanel,
     createPipelinePanel,
+    getSharedProducerRegistry,
     makeSamplesArray,
     InversiveNavigator,
     VisualizationManager,
@@ -21,6 +22,8 @@ export {
     OverlayIsolines,
     OverlayWorldGrid,
     OverlayScreenGrid,
+    createUnifiedLayerFactory,
+    UNIFIED_UPGRADE_MAPPING,
 } from '../../../lib/symhublib/symhublib.js';
 
 export {

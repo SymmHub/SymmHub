@@ -504,8 +504,30 @@ export function IteratorGPU() {
         gl.drawArrays(gl.POINTS, 0, Math.ceil(batchSize / CROWN_GROUP));
     }
 
+    function dispose(glOverride = null) {
+        const gl = glOverride || mGL;
+        if (gl) {
+            disposeDoubleFBO(gl, mGpuConfig.pointsData);
+            disposeFBO(gl, mGpuConfig.initialData);
+            disposeFBO(gl, mGpuConfig.scratch);
+            disposeDoubleFBO(gl, mGpuConfig.counters);
+            if (mGpuConfig.indexBuffer && gl.deleteBuffer) {
+                try { gl.deleteBuffer(mGpuConfig.indexBuffer); } catch (_) { /* ignore */ }
+            }
+        }
+        mGpuConfig.pointsData = null;
+        mGpuConfig.initialData = null;
+        mGpuConfig.scratch = null;
+        mGpuConfig.counters = null;
+        mGpuConfig.indexBuffer = null;
+        mGpuConfig.pointDataWidth = 0;
+        mGpuConfig.oldData = {};
+        mGL = null;
+    }
+
     return {
         init,
+        dispose,
         restart,
         updateHistogram,
         getPointsCount: () => mGpuConfig.pointsPerIteration,

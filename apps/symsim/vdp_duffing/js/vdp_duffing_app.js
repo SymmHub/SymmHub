@@ -16,6 +16,8 @@
 import {
     ObjectFactory,
     makePipelineManagerCreator,
+    createPipelinePanel,
+    getSharedProducerRegistry,
     SymmetrizationWorker,
     MaskWorker,
     createVdPDuffingContext,
@@ -233,6 +235,26 @@ export function runVdPDuffing({
             },
         };
 
+        const panelOptions = {
+            id:    'simulation',
+            label: 'Simulation',
+            title: 'Diffusively coupled Van der Pol & Duffing oscillators PDE pipeline',
+        };
+        getSharedProducerRegistry().registerLoaded('vdp_duffing', {
+            typeId:          'vdp_duffing',
+            label:           'Van der Pol & Duffing',
+            shortId:         'vdp',
+            category:        'PDE Simulations',
+            create:          () => creator.create(),
+            createInspector: (host, slotOpt = {}) => createPipelinePanel(host, { ...panelOptions, ...(slotOpt.panelOptions || {}) }),
+            defaultLayer: {
+                cls:      'VisualizationField',
+                baseName: 'field',
+                config:   { enabled: true, fieldId: 'auto', mapper: 'auto', styleSource: 'layer', inks: 'mix', waveMode: 'wave crest', valueGain: 1.05, paperColor: '#0b0f18', colormap: 'red blue', minValue: -2.2, maxValue: 2.2 },
+            },
+            capabilities: { animate: true, bend: true, drawable: true, vector: false, sprites: false, unfolded: false, hasDataPlot: false },
+        });
+
         startSymSim({
             patternCreator: creator,
             visualization,
@@ -243,12 +265,8 @@ export function runVdPDuffing({
             docFolderId:    'symsim_vdp_duffing_doc_folder',
             imageLabel:     'Van der Pol & Duffing',
             defaultUI,
-            panelOptions: {
-                id:    'simulation',
-                label: 'Simulation',
-                title: 'Diffusively coupled Van der Pol & Duffing oscillators PDE pipeline',
-            },
-            rendererOpts: mergedRendererOpts,
+            panelOptions,
+            rendererOpts:   { defaultProducerType: 'vdp_duffing', ...mergedRendererOpts },
         });
     } catch (err) {
         console.error('Van der Pol & Duffing startup error:', err);

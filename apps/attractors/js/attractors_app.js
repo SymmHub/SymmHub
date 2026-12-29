@@ -24,6 +24,8 @@ import {
     AttractorUpgradeData,
     GroupMakerFactory,
     createAttractorPanel,
+    getSharedProducerRegistry,
+    UNIFIED_UPGRADE_MAPPING,
 } from './modules.js';
 
 const BareUI = {
@@ -56,7 +58,7 @@ export function attractorsUIOptions(extra = {}) {
 export function createAttractorVisualizationManager() {
     return VisualizationManager({
         layerFactory:   AttractorLayerFactory,
-        upgradeMapping: ImageLayerUpgradeMapping,
+        upgradeMapping: UNIFIED_UPGRADE_MAPPING,
         visLayers: [
             {
                 name: 'field',
@@ -90,6 +92,7 @@ export function runAttractorApp({ presets, presetsFolder, groupName = null, defa
 
     const patternCreator = {
         ...IteratedAttractorCreator,
+        typeId: 'symchaos',
         create: () => {
             const pat = IteratedAttractorCreator.create();
             pat.setColorStyleGetter?.((n) => findFieldLayer()?.getColorStyle?.(n) || null);
@@ -102,6 +105,22 @@ export function runAttractorApp({ presets, presetsFolder, groupName = null, defa
             return pat;
         },
     };
+
+    getSharedProducerRegistry().registerLoaded('symchaos', {
+        typeId:          'symchaos',
+        label:           'SymChaos Attractors',
+        shortId:         'att',
+        category:        'Chaos',
+        create:          () => patternCreator.create(),
+        upgradeData:     (data) => AttractorUpgradeData.upgrade(data),
+        createInspector: (host) => createAttractorPanel(host),
+        defaultLayer: {
+            cls:      'VisualizationField',
+            baseName: 'field',
+            config:   { enabled: true, fieldId: 'auto', mapper: 'auto', styleSource: 'layer', inks: 'tone', classColoring: 'palette', paperColor: '#ffffff00' },
+        },
+        capabilities: { animate: true, bend: false, drawable: false, vector: false, sprites: false, unfolded: false, hasDataPlot: false },
+    });
 
     const samples = makeSamplesArray(presets, presetsFolder);
     const hash = getHashParams() || {};
@@ -118,6 +137,7 @@ export function runAttractorApp({ presets, presetsFolder, groupName = null, defa
             dataUpgrader:      AttractorUpgradeData,
             docFolderId:       'symchaos_doc_folder',
             samples,
+            defaultProducerType: 'symchaos',
             ...(defaultPreset ? { preset: defaultPreset } : {}),
         });
 

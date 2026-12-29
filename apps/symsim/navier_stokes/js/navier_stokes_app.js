@@ -23,6 +23,8 @@
 import {
     ObjectFactory,
     makePipelineManagerCreator,
+    createPipelinePanel,
+    getSharedProducerRegistry,
     MaskWorker,
     createFluidContext,
     FluidInitializer,
@@ -231,6 +233,27 @@ export function runNavierStokes({
             },
         };
 
+        const panelOptions = {
+            id:    'simulation',
+            label: 'Fluid',
+            title: 'Navier-Stokes Fluid Simulation Pipeline',
+        };
+        getSharedProducerRegistry().registerLoaded('navier_stokes', {
+            typeId:          'navier_stokes',
+            label:           'Navier-Stokes Fluid',
+            shortId:         'ns',
+            category:        'PDE Simulations',
+            create:          () => creator.create(),
+            upgradeData:     (data) => FluidUpgradeData.upgrade(data),
+            createInspector: (host, slotOpt = {}) => createPipelinePanel(host, { ...panelOptions, ...(slotOpt.panelOptions || {}) }),
+            defaultLayer: {
+                cls:      'VisualizationField',
+                baseName: 'field',
+                config:   { enabled: true, fieldId: 'auto', mapper: 'auto', styleSource: 'layer', inks: 'light', valueGain: 1.0, paperColor: '#f7f5ef' },
+            },
+            capabilities: { animate: true, bend: true, drawable: true, vector: false, sprites: false, unfolded: false, hasDataPlot: false },
+        });
+
         startSymSim({
             patternCreator: creator,
             presets,
@@ -242,11 +265,8 @@ export function runNavierStokes({
             imageLabel:     'Fluid Dye',
             visualization,
             defaultParams:  NS_DEFAULT_PARAMS,
-            panelOptions: {
-                label: 'Fluid',
-                title: 'Navier-Stokes Fluid Simulation Pipeline',
-            },
-            rendererOpts: mergedRendererOpts,
+            panelOptions,
+            rendererOpts:   { defaultProducerType: 'navier_stokes', ...mergedRendererOpts },
         });
     } catch (err) {
         console.error('Navier-Stokes startup error:', err);

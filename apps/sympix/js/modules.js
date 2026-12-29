@@ -100,6 +100,8 @@ export {
     programBuilder,
     VisualizationColorSym,
     VisualizationColorTiles,
+    createUnifiedLayerFactory,
+    getSharedProducerRegistry,
     CrownCalculator,
     poseToWorld,
     poseToPattern,

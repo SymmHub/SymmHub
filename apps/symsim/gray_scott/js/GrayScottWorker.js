@@ -258,11 +258,22 @@ function GrayScottWorker(options = {}) {
                     setParamsFromPlot([feed, kill]);
                 }
             },
-            backgroundImagePath: 'images/gs_map_2048_trans.png',
+            backgroundImagePath: new URL('../images/gs_map_2048_trans.png', import.meta.url).href,
             plotName:            'Gray-Scott parameters',
             floating:            true,
             storageId:           'presetParamsPlot',
         });
+    }
+
+    function dispose(gl = null) {
+        if (mPresetsPlot) {
+            try { mPresetsPlot.dispose?.(); } catch (_) { /* ignore */ }
+        }
+        if (gl && mKleinianTex && gl.deleteTexture) {
+            try { gl.deleteTexture(mKleinianTex); } catch (_) { /* ignore */ }
+        }
+        mKleinianTex = null;
+        mKleinianKey = '';
     }
 
     function syncPlotMarker() {
@@ -774,6 +785,7 @@ function GrayScottWorker(options = {}) {
 
     return {
         init,
+        dispose,
         setGroup,
         getMetricParams,
         getRequiredPrograms,

@@ -221,6 +221,33 @@ function PatternImage(options = {}){
         mEventDispatcher.addEventListener( evtType, listener );      
     }
 
+    function removeEventListener( evtType, listener ){
+        mEventDispatcher.removeEventListener( evtType, listener );
+    }
+
+    function dispose(glOverride = null){
+        const gl = glOverride || mGL;
+        if (gl) {
+            if (mRenderedBuffer) freeDoubleFBO(gl, mRenderedBuffer);
+            if (mHeightTex && gl.deleteTexture) {
+                try { gl.deleteTexture(mHeightTex); } catch (_) { /* ignore */ }
+            }
+            if (mGroupData && gl.deleteTexture) {
+                try { gl.deleteTexture(mGroupData); } catch (_) { /* ignore */ }
+            }
+        }
+        mRenderedBuffer = null;
+        mHeightTex = null;
+        mHeightTexSize = 0;
+        mGroupData = null;
+        mHeightCanvas = null;
+        mLiveHeightCanvas = null;
+        mLiveHeightImgData = null;
+        mLiveField = null;
+        mAlphaMaskCache = null;
+        mGL = null;
+    }
+
     function nominalResolution() {
         return parseInt(mConfig.resolution, 10) || 1024;
     }
@@ -1200,7 +1227,9 @@ function PatternImage(options = {}){
         setOnCustomImagePicked: (cb) => { mOnCustomImagePicked = cb; },
         getCustomImage  : () => (mTextureMaker.getCustomImage ? mTextureMaker.getCustomImage() : null),
         setCustomImage  : (entry) => { if (mTextureMaker.setCustomImage) mTextureMaker.setCustomImage(entry); },
-        addEventListener: addEventListener, 
+        addEventListener: addEventListener,
+        removeEventListener: removeEventListener,
+        dispose         : dispose,
         setGroup        : setGroup, 
         init            : init,
         getValue        : getValue,

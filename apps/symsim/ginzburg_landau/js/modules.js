@@ -65,6 +65,7 @@ export {
 export {
     PipelineManager,
     makePipelineManagerCreator,
+    getSharedProducerRegistry,
     SymmetrizationWorker,
     MaskWorker,
     VisualizationField,

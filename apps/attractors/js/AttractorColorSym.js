@@ -541,8 +541,19 @@ export function createAttractorColorSym() {
         };
     }
 
+    function dispose(glOverride = null) {
+        const gl = glOverride || mGL;
+        if (gl && mSampler && gl.deleteTexture) {
+            try { gl.deleteTexture(mSampler); } catch (_) { /* ignore */ }
+        }
+        mSampler = null;
+        mGL = null;
+        mPacked = false;
+    }
+
     return {
         init,
+        dispose,
         update,
         status:    () => mStatus,
         getDomain: () => mDomain,

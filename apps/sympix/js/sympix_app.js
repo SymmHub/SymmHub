@@ -38,6 +38,7 @@ import {
     SympixLayerFactory,
     SympixColorLayerFactory,
     createSymPixPatternPanel,
+    getSharedProducerRegistry,
 } from './modules.js';
 
 const BareUI = {
@@ -113,11 +114,29 @@ export function startSympix(opt = {}) {
     });
 
     const hash = getHashParams() || {};
+    if (!singleImageOnly) {
+        getSharedProducerRegistry().registerLoaded('sympix_images', {
+            typeId:          'sympix_images',
+            label:           'Images (SymPix)',
+            shortId:         'images',
+            category:        'Images & Vector',
+            create:          (createOpt) => patternCreator.create(createOpt),
+            upgradeData:     null,
+            createInspector: (host) => createSymPixPatternPanel(host),
+            defaultLayer: {
+                cls:      'VisualizationImage',
+                baseName: 'image',
+                config:   { enabled: true, useCrown: true },
+            },
+            capabilities: { animate: false, bend: true, drawable: false, vector: false, sprites: true, unfolded: false, hasDataPlot: false },
+        });
+    }
     const boot = () => {
         const app = SymRenderer({
             ui:                opt.ui || sympixUI(),
             uiOptions:         sympixUIOptions({ recording, ...(opt.uiOptions || {}) }),
             patternCreator,
+            ...(singleImageOnly ? {} : { defaultProducerType: 'sympix_images' }),
             visualization:     visManager,
             groupMakerFactory: GroupMakerFactory({ defaultName: opt.groupType || 'Wallpaper' }),
             navigator:         new InversiveNavigator(),

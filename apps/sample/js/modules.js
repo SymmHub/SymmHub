@@ -16,7 +16,7 @@ export {
     programBuilder,
     makeSamplesArray,    
     makePatternData,
-
+    getSharedProducerRegistry,
 } from "../../../lib/symhublib/symhublib.js";
 
 export {

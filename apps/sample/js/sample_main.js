@@ -12,6 +12,7 @@ import {
     makeBufferRenderer, 
     makeSamplesArray,
     makePatternData,
+    getSharedProducerRegistry,
 } from "./modules.js";
 
 import {
@@ -104,10 +105,24 @@ const SymmHubApp = options =>
     };
   }
   const patternCreator = {
+    typeId: 'sample',
     create,
     getName: () => `${options.name}`,
     getClassName: () => `${options.name}`,
-  }
+  };
+  getSharedProducerRegistry().registerLoaded('sample', {
+    typeId:   'sample',
+    label:    'Sample Shader',
+    shortId:  'sample',
+    category: 'Other',
+    create,
+    defaultLayer: {
+      cls:      'VisualizationColormap',
+      baseName: 'colormap',
+      config:   { enabled: true, colormap: 'rainbow' },
+    },
+    capabilities: { animate: true, bend: false, drawable: false, vector: false, sprites: false, unfolded: false, hasDataPlot: false },
+  });
   const app = SymRenderer({
       ui: pickUI({ studio: StudioUI, classic: ClassicUI, simple: SimpleUI }, 'studio'),
       uiOptions: {
@@ -118,6 +133,7 @@ const SymmHubApp = options =>
           transformsWindow:    true,
       },
       patternCreator,
+      defaultProducerType: 'sample',
       groupMakerFactory: options.groupMakerFactory,
       navigator: options.navigator,
       preset:    options.preset,

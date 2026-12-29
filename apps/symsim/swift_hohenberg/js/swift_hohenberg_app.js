@@ -14,6 +14,8 @@
 import {
     ObjectFactory,
     makePipelineManagerCreator,
+    createPipelinePanel,
+    getSharedProducerRegistry,
     SymmetrizationWorker,
     MaskWorker,
     createSwiftHohenbergContext,
@@ -201,6 +203,26 @@ export function runSwiftHohenberg({
             ],
         });
 
+        const panelOptions = {
+            id:    'simulation',
+            label: 'Simulation',
+            title: 'Swift-Hohenberg, Phase-Field Crystal & Lifshitz-Petrich quasicrystal PDE pipeline',
+        };
+        getSharedProducerRegistry().registerLoaded('swift_hohenberg', {
+            typeId:          'swift_hohenberg',
+            label:           'Swift-Hohenberg',
+            shortId:         'sh',
+            category:        'PDE Simulations',
+            create:          () => creator.create(),
+            createInspector: (host, slotOpt = {}) => createPipelinePanel(host, { ...panelOptions, ...(slotOpt.panelOptions || {}) }),
+            defaultLayer: {
+                cls:      'VisualizationField',
+                baseName: 'field',
+                config:   { enabled: true, fieldId: 'auto', mapper: 'auto', styleSource: 'layer', inks: 'mix', waveMode: 'amplitude', valueGain: 1.4, paperColor: '#0b0f18' },
+            },
+            capabilities: { animate: true, bend: true, drawable: true, vector: false, sprites: false, unfolded: false, hasDataPlot: false },
+        });
+
         startSymSim({
             patternCreator: creator,
             visualization,
@@ -211,12 +233,8 @@ export function runSwiftHohenberg({
             docFolderId:    'symsim_swift_hohenberg_doc_folder',
             imageLabel:     'Swift-Hohenberg',
             defaultUI,
-            panelOptions: {
-                id:    'simulation',
-                label: 'Simulation',
-                title: 'Swift-Hohenberg, Phase-Field Crystal & Lifshitz-Petrich quasicrystal PDE pipeline',
-            },
-            rendererOpts,
+            panelOptions,
+            rendererOpts:   { defaultProducerType: 'swift_hohenberg', ...rendererOpts },
         });
     } catch (err) {
         console.error('Swift-Hohenberg startup error:', err);

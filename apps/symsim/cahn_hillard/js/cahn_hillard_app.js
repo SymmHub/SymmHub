@@ -15,6 +15,8 @@
 import {
     ObjectFactory,
     makePipelineManagerCreator,
+    createPipelinePanel,
+    getSharedProducerRegistry,
     SymmetrizationWorker,
     MaskWorker,
     createCahnHillardContext,
@@ -201,6 +203,26 @@ export function runCahnHillard({
             ],
         });
 
+        const panelOptions = {
+            id:    'simulation',
+            label: 'Simulation',
+            title: 'Multi-Phase & Non-Reciprocal Cahn-Hilliard PDE pipeline & subgroup color symmetry',
+        };
+        getSharedProducerRegistry().registerLoaded('cahn_hillard', {
+            typeId:          'cahn_hillard',
+            label:           'Cahn-Hilliard',
+            shortId:         'ch',
+            category:        'PDE Simulations',
+            create:          () => creator.create(),
+            createInspector: (host, slotOpt = {}) => createPipelinePanel(host, { ...panelOptions, ...(slotOpt.panelOptions || {}) }),
+            defaultLayer: {
+                cls:      'VisualizationField',
+                baseName: 'field',
+                config:   { enabled: true, fieldId: 'auto', mapper: 'auto', styleSource: 'layer', inks: 'mix', valueGain: 1.0, paperColor: '#0b0f18' },
+            },
+            capabilities: { animate: true, bend: true, drawable: true, vector: false, sprites: false, unfolded: false, hasDataPlot: false },
+        });
+
         startSymSim({
             patternCreator: creator,
             visualization,
@@ -211,12 +233,8 @@ export function runCahnHillard({
             docFolderId:    'symsim_cahn_hillard_doc_folder',
             imageLabel:     'Cahn-Hilliard',
             defaultUI,
-            panelOptions: {
-                id:    'simulation',
-                label: 'Simulation',
-                title: 'Multi-Phase & Non-Reciprocal Cahn-Hilliard PDE pipeline & subgroup color symmetry',
-            },
-            rendererOpts,
+            panelOptions,
+            rendererOpts:   { defaultProducerType: 'cahn_hillard', ...rendererOpts },
         });
     } catch (err) {
         console.error('Cahn-Hilliard startup error:', err);

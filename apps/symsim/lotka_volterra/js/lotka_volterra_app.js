@@ -16,6 +16,8 @@
 import {
     ObjectFactory,
     makePipelineManagerCreator,
+    createPipelinePanel,
+    getSharedProducerRegistry,
     SymmetrizationWorker,
     MaskWorker,
     createLotkaVolterraContext,
@@ -202,6 +204,26 @@ export function runLotkaVolterra({
             ],
         });
 
+        const panelOptions = {
+            id:    'simulation',
+            label: 'Simulation',
+            title: 'Cyclic Competition (Lotka-Volterra) PDE pipeline & subgroup color symmetry',
+        };
+        getSharedProducerRegistry().registerLoaded('lotka_volterra', {
+            typeId:          'lotka_volterra',
+            label:           'Lotka-Volterra',
+            shortId:         'lv',
+            category:        'PDE Simulations',
+            create:          () => creator.create(),
+            createInspector: (host, slotOpt = {}) => createPipelinePanel(host, { ...panelOptions, ...(slotOpt.panelOptions || {}) }),
+            defaultLayer: {
+                cls:      'VisualizationField',
+                baseName: 'field',
+                config:   { enabled: true, fieldId: 'auto', mapper: 'auto', styleSource: 'layer', inks: 'mix', valueGain: 1.0, paperColor: '#0b0f18' },
+            },
+            capabilities: { animate: true, bend: true, drawable: true, vector: false, sprites: false, unfolded: false, hasDataPlot: false },
+        });
+
         startSymSim({
             patternCreator: creator,
             visualization,
@@ -212,12 +234,8 @@ export function runLotkaVolterra({
             docFolderId:    'symsim_lotka_volterra_doc_folder',
             imageLabel:     'Lotka-Volterra',
             defaultUI,
-            panelOptions: {
-                id:    'simulation',
-                label: 'Simulation',
-                title: 'Cyclic Competition (Lotka-Volterra) PDE pipeline & subgroup color symmetry',
-            },
-            rendererOpts,
+            panelOptions,
+            rendererOpts:   { defaultProducerType: 'lotka_volterra', ...rendererOpts },
         });
     } catch (err) {
         console.error('Lotka-Volterra startup error:', err);

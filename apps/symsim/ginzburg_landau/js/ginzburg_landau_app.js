@@ -14,6 +14,8 @@
 import {
     ObjectFactory,
     makePipelineManagerCreator,
+    getSharedProducerRegistry,
+    createPipelinePanel,
     SymmetrizationWorker,
     MaskWorker,
     createGinzburgLandauContext,
@@ -165,6 +167,29 @@ export function runGinzburgLandau({ presets, presetsPath, groupName, gridSize = 
             ],
         });
 
+        const glPanelOptions = {
+            id:           'simulation',
+            label:        'Simulation',
+            title:        'Ginzburg-Landau PDE pipeline, subgroup color symmetry, \u03B1\u2013\u03B2 phase diagram, and colormap tools',
+            diagramLabel: '\u03B1\u2013\u03B2 Diagram',
+            diagramTitle: 'Open or hide the Ginzburg-Landau interactive \u03B1 vs \u03B2 phase-space map',
+        };
+        getSharedProducerRegistry().registerLoaded('ginzburg_landau', {
+            typeId:          'ginzburg_landau',
+            label:           'Ginzburg-Landau',
+            shortId:         'gl',
+            category:        'PDE Simulations',
+            create:          () => creator.create(),
+            upgradeData:     (data) => GinzburgLandauUpgradeData.upgrade(data),
+            createInspector: (host, slotOpt = {}) => createPipelinePanel(host, { ...glPanelOptions, ...(slotOpt.panelOptions || {}) }),
+            defaultLayer: {
+                cls:      'VisualizationField',
+                baseName: 'field',
+                config:   { enabled: true, fieldId: 'auto', mapper: 'auto', styleSource: 'layer', inks: 'light', valueGain: 1.15, waveMode: 'wave crest', paperColor: '#090d16' },
+            },
+            capabilities: { animate: true, bend: true, drawable: true, vector: false, sprites: false, unfolded: false, hasDataPlot: true },
+        });
+
         startSymSim({
             patternCreator: creator,
             visualization,
@@ -176,14 +201,8 @@ export function runGinzburgLandau({ presets, presetsPath, groupName, gridSize = 
             docFolderId:    'symsim_ginzburg_landau_doc_folder',
             imageLabel:     'Ginzburg-Landau',
             defaultUI,
-            panelOptions:   {
-                id:           'simulation',
-                label:        'Simulation',
-                title:        'Ginzburg-Landau PDE pipeline, subgroup color symmetry, \u03B1\u2013\u03B2 phase diagram, and colormap tools',
-                diagramLabel: '\u03B1\u2013\u03B2 Diagram',
-                diagramTitle: 'Open or hide the Ginzburg-Landau interactive \u03B1 vs \u03B2 phase-space map',
-            },
-            rendererOpts,
+            panelOptions:   glPanelOptions,
+            rendererOpts:   { defaultProducerType: 'ginzburg_landau', ...rendererOpts },
             onStart: (app) => { appRef = app; },
         });
 

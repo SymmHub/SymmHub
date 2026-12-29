@@ -14,6 +14,8 @@ export {
     VisualizationColorTiles,
     VisualizationImage,
     VisualizationOverlay,
+    createUnifiedLayerFactory,
+    getSharedProducerRegistry,
     InversiveNavigator,
     makeSamplesArray,
     appendThumbnails2,

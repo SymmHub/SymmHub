@@ -114,6 +114,8 @@ export {
 export {
     startSymSim,
     createSymSimVisualizationManager,
+    createPipelinePanel,
+    getSharedProducerRegistry,
     VisualizationField,
     VisualizationImage,
     VisualizationColormap,

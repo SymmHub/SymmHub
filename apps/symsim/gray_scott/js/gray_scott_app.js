@@ -15,6 +15,8 @@
 import {
     ObjectFactory,
     makePipelineManagerCreator,
+    getSharedProducerRegistry,
+    createPipelinePanel,
     SymmetrizationWorker,
     MaskWorker,
     createGrayScottContext,
@@ -172,6 +174,29 @@ export function runGrayScott({ presets, presetsPath, groupName, gridSize = 512, 
             ],
         });
 
+        const gsPanelOptions = {
+            id:           'simulation',
+            label:        'Simulation',
+            title:        'Gray-Scott PDE pipeline, subgroup color symmetry, F\u2013k phase diagram, and colormap tools',
+            diagramLabel: 'F\u2013k Diagram',
+            diagramTitle: 'Open or hide the Gray-Scott interactive Feed vs Kill phase-space map',
+        };
+        getSharedProducerRegistry().registerLoaded('gray_scott', {
+            typeId:          'gray_scott',
+            label:           'Gray-Scott',
+            shortId:         'gs',
+            category:        'PDE Simulations',
+            create:          () => creator.create(),
+            upgradeData:     (data) => GrayScottUpgradeData.upgrade(data),
+            createInspector: (host, slotOpt = {}) => createPipelinePanel(host, { ...gsPanelOptions, ...(slotOpt.panelOptions || {}) }),
+            defaultLayer: {
+                cls:      'VisualizationField',
+                baseName: 'field',
+                config:   { enabled: true, fieldId: 'auto', mapper: 'auto', styleSource: 'layer', inks: 'light', valueGain: 2.8, waveMode: 'amplitude', paperColor: '#090d16' },
+            },
+            capabilities: { animate: true, bend: true, drawable: true, vector: false, sprites: false, unfolded: false, hasDataPlot: true },
+        });
+
         startSymSim({
             patternCreator: creator,
             visualization,
@@ -183,14 +208,8 @@ export function runGrayScott({ presets, presetsPath, groupName, gridSize = 512, 
             docFolderId:    'symsim_gray_scott_doc_folder',
             imageLabel:     'Gray-Scott',
             defaultUI,
-            panelOptions:   {
-                id:           'simulation',
-                label:        'Simulation',
-                title:        'Gray-Scott PDE pipeline, subgroup color symmetry, F\u2013k phase diagram, and colormap tools',
-                diagramLabel: 'F\u2013k Diagram',
-                diagramTitle: 'Open or hide the Gray-Scott interactive Feed vs Kill phase-space map',
-            },
-            rendererOpts,
+            panelOptions:   gsPanelOptions,
+            rendererOpts:   { defaultProducerType: 'gray_scott', ...rendererOpts },
         });
 
     } catch (err) {

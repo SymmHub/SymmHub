@@ -280,8 +280,19 @@ export function createAttractorCrown() {
         return row * n + (c >= 0 ? c : q);
     }
 
+    function dispose(glOverride = null) {
+        const gl = glOverride || mGL;
+        if (gl && mTexture && gl.deleteTexture) {
+            try { gl.deleteTexture(mTexture); } catch (_) { /* ignore */ }
+        }
+        mTexture = null;
+        mGL = null;
+        mUploaded = false;
+    }
+
     return {
         init,
+        dispose,
         update,
         uniforms,
         images:   (x, y, r, out) => CrownCalculator.boundaryImages(mCrown, x, y, r, out),

@@ -15,6 +15,7 @@ import {
     GroupMakerFactory,
     PatternDrawingCreator,
     SymdrawLayerFactory,
+    getSharedProducerRegistry,
 } from './modules.js';
 
 //
@@ -59,9 +60,25 @@ function startSymdraw(opt = {}) {
     };
 
     const hash = getHashParams() || {};
+    getSharedProducerRegistry().registerLoaded('symdraw', {
+        typeId:          'symdraw',
+        label:           'Vector Drawing (SymDraw)',
+        shortId:         'draw',
+        category:        'Images & Vector',
+        create:          (createOpt) => PatternDrawingCreator.create(createOpt),
+        upgradeData:     null,
+        createInspector: null,
+        defaultLayer: {
+            cls:      'VisualizationColorSym',
+            baseName: 'drawing',
+            config:   { enabled: true, useCrown: true },
+        },
+        capabilities: { animate: false, bend: false, drawable: false, vector: true, sprites: true, unfolded: true, hasDataPlot: false },
+    });
     const boot = () => {
         const app = SymRenderer({
             patternCreator:    PatternDrawingCreator,
+            defaultProducerType: 'symdraw',
             visualization:     visManager,
             groupMakerFactory: GroupMakerFactory({ defaultName: opt.groupType || 'Wallpaper' }),
             navigator:         new InversiveNavigator(),

@@ -17,6 +17,8 @@
 import {
     ObjectFactory,
     makePipelineManagerCreator,
+    createPipelinePanel,
+    getSharedProducerRegistry,
     SymmetrizationWorker,
     MaskWorker,
     createSPHContext,
@@ -226,6 +228,26 @@ export function runSPHFluid({
             },
         };
 
+        const panelOptions = {
+            id:    'simulation',
+            label: 'Simulation',
+            title: 'Grid-clustered multi-species SPH fluid pipeline (RGBA32UI)',
+        };
+        getSharedProducerRegistry().registerLoaded('sph_fluid', {
+            typeId:          'sph_fluid',
+            label:           'SPH Fluid',
+            shortId:         'sph',
+            category:        'PDE Simulations',
+            create:          () => creator.create(),
+            createInspector: (host, slotOpt = {}) => createPipelinePanel(host, { ...panelOptions, ...(slotOpt.panelOptions || {}) }),
+            defaultLayer: {
+                cls:      'VisualizationField',
+                baseName: 'field',
+                config:   { enabled: true, fieldId: 'auto', mapper: 'auto', styleSource: 'layer', inks: 'mix', valueGain: 1.0, paperColor: '#0b0f18', colormap: 'red blue', minValue: 0.0, maxValue: 1.4 },
+            },
+            capabilities: { animate: true, bend: true, drawable: true, vector: false, sprites: false, unfolded: false, hasDataPlot: false },
+        });
+
         startSymSim({
             patternCreator: creator,
             visualization,
@@ -236,12 +258,8 @@ export function runSPHFluid({
             docFolderId:    'symsim_sph_fluid_doc_folder',
             imageLabel:     'SPH Fluid',
             defaultUI,
-            panelOptions: {
-                id:    'simulation',
-                label: 'Simulation',
-                title: 'Grid-clustered multi-species SPH fluid pipeline (RGBA32UI)',
-            },
-            rendererOpts: mergedRendererOpts,
+            panelOptions,
+            rendererOpts:   { defaultProducerType: 'sph_fluid', ...mergedRendererOpts },
         });
     } catch (err) {
         console.error('SPH Fluid startup error:', err);

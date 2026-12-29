@@ -617,8 +617,18 @@ export function IteratorCPU() {
         }
     }
 
+    function dispose(glOverride = null) {
+        const gl = glOverride || mGL;
+        if (gl && mCpuConfig.posBuffer && gl.deleteBuffer) {
+            try { gl.deleteBuffer(mCpuConfig.posBuffer); } catch (_) { /* ignore */ }
+        }
+        mCpuConfig.posBuffer = null;
+        mGL = null;
+    }
+
     return {
         init,
+        dispose,
         restart,
         updateHistogram,
         getPointsCount: () => mCpuConfig.pointsPerIteration,
