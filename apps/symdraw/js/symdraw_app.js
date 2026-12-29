@@ -67,7 +67,10 @@ function startSymdraw(opt = {}) {
         category:        'Images & Vector',
         create:          (createOpt) => PatternDrawingCreator.create(createOpt),
         upgradeData:     null,
-        createInspector: null,
+        createInspector: (host) => {
+            const p = host.getPattern?.();
+            return p && typeof p.createInspector === 'function' ? p.createInspector(host) : null;
+        },
         defaultLayer: {
             cls:      'VisualizationColorSym',
             baseName: 'drawing',
@@ -98,9 +101,9 @@ function startSymdraw(opt = {}) {
                 symmetryWindow:      true,
                 // and the conformal transformations: a list with the selected one's settings
                 transformsWindow:    true,
-                // StudioUI right-dock defaults: Layers on top, Style in the lower split pane
-                defaultTab:          'layers',
-                defaultSplitTab:     'style',
+                // StudioUI right-dock default: Producers tab mounts Layers + Style for the active drawing slot
+                defaultTab:          'producers',
+                toolUIWindows:       false,
                 // SymDraw has no animation; omit the red video-recording button from toolbars
                 recording:           false,
                 // ?ui=simple (catalog Live preview & Explore): bare-minimum viewer toolbar

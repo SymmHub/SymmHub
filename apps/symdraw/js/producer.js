@@ -29,7 +29,10 @@ export const producer = {
     category:      'Images & Vector',
     create:        createSymDrawProducer,
     upgradeData:   null,
-    createInspector: null, // SymDraw exposes its own Layers/Style tool windows via createToolUI
+    createInspector: (host) => {
+        const p = host.getPattern?.();
+        return p && typeof p.createInspector === 'function' ? p.createInspector(host) : null;
+    },
     defaultLayer: {
         cls: 'VisualizationColorSym',
         baseName: 'drawing',

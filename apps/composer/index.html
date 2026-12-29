@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Cache-Control" content="no-cache">
+    <link rel="icon" type="image/svg+xml" href="./css/icon_composer.svg">
+    <title>SymmHub — Composer Examples</title>
+    <style>
+      :root {
+        --bg: #f4f3ef;
+        --card: #ffffff;
+        --fg: #1b1f27;
+        --muted: #5a6372;
+        --border: rgba(27, 31, 39, 0.12);
+        --accent: #2563eb;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #11141a;
+          --card: #181d26;
+          --fg: #e6edf3;
+          --muted: #9aa5b5;
+          --border: rgba(230, 237, 243, 0.14);
+          --accent: #60a5fa;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 36px 24px 56px;
+        font: 15px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--fg);
+      }
+      .wrap { max-width: 980px; margin: 0 auto; }
+      header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 28px; }
+      .brand { display: flex; align-items: center; gap: 12px; }
+      .brand img { width: 40px; height: 40px; }
+      h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
+      .sub { margin: 2px 0 0; color: var(--muted); font-size: 14px; }
+      .actions { display: flex; gap: 10px; }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        padding: 9px 16px;
+        border-radius: 8px;
+        font-weight: 600;
+        font-size: 14px;
+        text-decoration: none;
+        border: 1px solid var(--border);
+        color: var(--fg);
+        background: var(--card);
+      }
+      .btn--primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
+      .card {
+        display: flex;
+        flex-direction: column;
+        text-decoration: none;
+        color: inherit;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        overflow: hidden;
+        transition: transform 0.14s ease, border-color 0.14s ease;
+      }
+      .card:hover { transform: translateY(-2px); border-color: var(--accent); }
+      .thumb { aspect-ratio: 16 / 10; width: 100%; display: block; object-fit: cover; background: #0f131b; }
+      .meta { padding: 14px 16px 16px; }
+      .meta h2 { margin: 0 0 6px; font-size: 16px; }
+      .meta p { margin: 0; font-size: 13px; color: var(--muted); }
+      .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+      .tag {
+        font-size: 11px;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: rgba(37, 99, 235, 0.12);
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <div class="brand">
+          <img src="./css/icon_composer.svg" alt="Composer icon">
+          <div>
+            <h1>SymmHub Composer</h1>
+            <p class="sub">Combine dynamically loaded PDE simulations, images, vector drawings, and attractors in one symmetric scene.</p>
+          </div>
+        </div>
+        <div class="actions">
+          <a class="btn" href="../../index.html">All Apps</a>
+          <a class="btn btn--primary" href="./composer.html">Open Composer</a>
+        </div>
+      </header>
+
+      <div class="grid">
+        <a class="card" href="./composer.html#%7B%22preset%22%3A%22presets%2Fgl_and_haeckel.json%22%7D">
+          <img class="thumb" src="./img/gl_and_haeckel.svg" alt="GL Waves + Haeckel Overlay">
+          <div class="meta">
+            <h2>GL Waves + Haeckel Overlay</h2>
+            <p>Live Ginzburg-Landau spirals with a translucent SymPix Haeckel image layer in an independent pattern box (Wallpaper 333).</p>
+            <div class="tags"><span class="tag">Ginzburg-Landau</span><span class="tag">SymPix Image</span><span class="tag">333</span></div>
+          </div>
+        </a>
+
+        <a class="card" href="./composer.html#%7B%22preset%22%3A%22presets%2Fgs_and_images.json%22%7D">
+          <img class="thumb" src="./img/gs_and_images.svg" alt="Gray-Scott Maze + Layered Images">
+          <div class="meta">
+            <h2>Gray-Scott Maze + Layered Images</h2>
+            <p>Reaction-diffusion mazes beneath two stacked SymPix Haeckel image layers with independent opacities and crown tiling (Wallpaper *632).</p>
+            <div class="tags"><span class="tag">Gray-Scott</span><span class="tag">2 Image Layers</span><span class="tag">*632</span></div>
+          </div>
+        </a>
+
+        <a class="card" href="./composer.html#%7B%22preset%22%3A%22presets%2Fdual_pde_and_image.json%22%7D">
+          <img class="thumb" src="./img/dual_pde_and_image.svg" alt="Dual PDE: GL + GS + Image">
+          <div class="meta">
+            <h2>Dual PDE: GL + GS + Image</h2>
+            <p>Two PDE simulations running simultaneously (Ginzburg-Landau and rotated Gray-Scott) composited under a Haeckel overlay (Wallpaper 442).</p>
+            <div class="tags"><span class="tag">Ginzburg-Landau</span><span class="tag">Gray-Scott</span><span class="tag">SymPix Image</span><span class="tag">442</span></div>
+          </div>
+        </a>
+      </div>
+    </div>
+  </body>
+</html>

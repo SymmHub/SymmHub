@@ -492,7 +492,7 @@
 
 .studio-right__head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-input);
   min-height: 30px;
@@ -520,6 +520,22 @@
   font: 500 11px/1 var(--font-sans);
   cursor: pointer;
   white-space: nowrap;
+}
+
+.studio-tab--icon {
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.studio-tab--icon svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+  pointer-events: none;
 }
 
 .studio-tab:hover {

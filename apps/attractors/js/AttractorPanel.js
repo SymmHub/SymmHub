@@ -1260,8 +1260,9 @@ export function createAttractorPanel(host) {
 
     // ── 5. SymChaos Exploration Keyboard Shortcuts ───────────────────────────
 
-    if (!host.isSlotHost && typeof window !== 'undefined' && window.addEventListener) {
-        window.addEventListener('keydown', (e) => {
+    let onKeyDown = null;
+    if (typeof window !== 'undefined' && window.addEventListener) {
+        onKeyDown = (e) => {
             if (!e || e.isConsumed || e.repeat || isTypingTarget(e.target)) return;
             if (e.ctrlKey || e.metaKey) return;
 
@@ -1300,7 +1301,8 @@ export function createAttractorPanel(host) {
                     e.preventDefault();
                 }
             }
-        });
+        };
+        window.addEventListener('keydown', onKeyDown);
     }
 
     if (typeof ResizeObserver !== 'undefined') {
@@ -1315,5 +1317,11 @@ export function createAttractorPanel(host) {
         title:   'Chaotic attractor parameters, randomization, locks, history, and tone mapping',
         window:  win,
         refresh: refreshAll,
+        dispose: () => {
+            if (onKeyDown && typeof window !== 'undefined' && window.removeEventListener) {
+                window.removeEventListener('keydown', onKeyDown);
+                onKeyDown = null;
+            }
+        },
     };
 }

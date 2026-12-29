@@ -198,12 +198,12 @@ const {
 
     const opts = attractorsUIOptions();
     assert.deepEqual(opts.tools, ['move', 'symmetry']);
-    assert.equal(opts.defaultTab, 'attractor');
+    assert.equal(opts.defaultTab, 'producers');
     assert.deepEqual(opts.leaveOut, ['pattern']);
     assert.equal(opts.visualizationWindow, true);
     assert.equal(opts.symmetryWindow, true);
     assert.equal(opts.transformsWindow, true);
-    assert.equal(typeof opts.patternPanel, 'function');
+    assert.equal(opts.patternPanel, undefined);
 }
 
 // ═════════════════════════════════════════════════════════════════════════════

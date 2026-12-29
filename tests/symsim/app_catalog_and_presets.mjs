@@ -231,13 +231,13 @@ const { GinzburgLandauUpgradeData } = await import('../../apps/symsim/ginzburg_l
     globalThis.window.location.search = '';
     const opts = symsimUIOptions({}, { diagramLabel: 'F–k Diagram' });
     assert.deepEqual(opts.tools, ['move', 'patternTransform', 'symmetry', 'draw', 'pick']);
-    assert.equal(opts.defaultTab, 'simulation');
+    assert.equal(opts.defaultTab, 'producers');
     assert.equal(opts.visualizationWindow, true);
     assert.equal(opts.symmetryWindow, true);
     assert.equal(opts.transformsWindow, true);
     assert.equal(opts.simpleMinimal, true);
     assert.ok(opts.panels.includes(DataPlotPanel));
-    assert.equal(typeof opts.patternPanel, 'function');
+    assert.equal(opts.patternPanel, undefined);
 
     // SymSimLayerFactory & VisualizationManager parity (Color Tiles, Image, Color Images + PDE layers)
     const vm = createSymSimVisualizationManager({ imageLabel: 'Gray-Scott' });

@@ -381,6 +381,7 @@
       line-height: 1.6;
       color: #7ee787;
       overflow-x: auto;
+      white-space: pre;
     }
 
     .code-comment {
@@ -536,6 +537,7 @@
       <nav class="quick-links" aria-label="Section Quick Links">
         <a class="quick-chip" href="#math">&sect; 1. Mathematics</a>
         <a class="quick-chip" href="#architecture">&sect; 2. Architecture</a>
+        <a class="quick-chip" href="#producers">Dynamic Producers</a>
         <a class="quick-chip" href="#modules">&sect; 3. Library Modules</a>
         <a class="quick-chip" href="#apps">&sect; 4. Applications</a>
         <a class="quick-chip" href="#tutorials">&sect; 5. Tutorials</a>
@@ -630,8 +632,10 @@
 ├── <span class="code-file">index.html</span>                 <span class="code-comment"># Main landing portal and application gallery</span>
 ├── <span class="code-dir">apps/</span>                      <span class="code-comment"># Standalone interactive applications</span>
 │   ├── <span class="code-dir">sympix/</span>                <span class="code-comment"># Image &amp; video symmetry explorer + color symmetry</span>
-│   ├── <span class="code-dir">symsim/</span>                <span class="code-comment"># Gray-Scott &amp; Ginzburg-Landau symmetric PDEs</span>
+│   ├── <span class="code-dir">symdraw/</span>               <span class="code-comment"># Symmetric vector drawing, curved tiles, sprites &amp; SVG export</span>
+│   ├── <span class="code-dir">symsim/</span>                <span class="code-comment"># 9 symmetric GPU PDE, fluid, oscillator &amp; SPH simulations</span>
 │   ├── <span class="code-dir">attractors/</span>            <span class="code-comment"># Chaotic symmetric dynamical systems (SymChaos)</span>
+│   ├── <span class="code-dir">composer/</span>              <span class="code-comment"># Multi-producer scene composer (PDEs + images + drawings + attractors)</span>
 │   ├── <span class="code-dir">orbifold/</span>              <span class="code-comment"># General hyperbolic orbifolds with draggable edges</span>
 │   ├── <span class="code-dir">groups/</span>                <span class="code-comment"># Subgroup enumeration playground</span>
 │   └── <span class="code-dir">sample/</span>                <span class="code-comment"># Minimal starter template for new apps</span>
@@ -639,14 +643,66 @@
 │   ├── <span class="code-file">orbifold-notation.html</span> <span class="code-comment"># "Two Dollars of Symmetry" (Conway &amp; Deaton)</span>
 │   └── <span class="code-file">orbifold-showcase.html</span> <span class="code-comment"># 30+ clickable hyperbolic orbifold models</span>
 ├── <span class="code-dir">lib/</span>                       <span class="code-comment"># Reusable core mathematical &amp; graphics libraries</span>
-│   ├── <span class="code-dir">symhublib/</span>             <span class="code-comment"># Pipeline coordinator, renderer, document management</span>
+│   ├── <span class="code-dir">symhublib/</span>             <span class="code-comment"># Renderer, dynamic producer registry, PatternManager &amp; color layers</span>
+│   ├── <span class="code-dir">drawlib/</span>               <span class="code-comment"># Vector document model, drawing tools, sprites, SDF &amp; SVG I/O</span>
 │   ├── <span class="code-dir">sublib/</span>                <span class="code-comment"># Standalone coset enumeration engine</span>
+│   ├── <span class="code-dir">color_groups/</span>          <span class="code-comment"># Precomputed color-group definitions and coset data</span>
 │   ├── <span class="code-dir">invlib/</span>                <span class="code-comment"># Inversive geometry, complex arithmetic &amp; Dirichlet domains</span>
 │   ├── <span class="code-dir">grouplib/</span>              <span class="code-comment"># Group constructors (Wallpaper, Frieze, KLM, Spherical)</span>
 │   ├── <span class="code-dir">orbilib/</span>               <span class="code-comment"># Hyperbolic orbifold geometrization solver</span>
 │   ├── <span class="code-dir">shaders/</span>               <span class="code-comment"># Modular WebGL2 GLSL shaders</span>
-│   └── <span class="code-dir">uilib/</span>                 <span class="code-comment"># UI controls, Dat.GUI mod, image/video recorders</span>
-└── <span class="code-dir">tests/</span>                     <span class="code-comment"># Unit and integration test suites</span>
+│   └── <span class="code-dir">uilib/</span>                 <span class="code-comment"># DockShell workspace, LayerList, Dat.GUI mod &amp; export dialogs</span>
+└── <span class="code-dir">tests/</span>                     <span class="code-comment"># Structure guards, preset checks, Node unit &amp; browser tests</span>
+      </div>
+    </section>
+
+    <!-- Section 2.1: Dynamic Pattern Producer Architecture -->
+    <section id="producers">
+      <h2 class="section-title">Dynamic Pattern Producer &amp; Studio Architecture</h2>
+      <p class="section-desc">
+        All applications now share a unified, lazily loaded pattern producer architecture rather than statically binding each app to a single simulation or image factory.
+      </p>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>
+            Lazy Producer Registry
+            <span class="tag tag-teal">On-Demand</span>
+          </h3>
+          <p>
+            <code>PatternProducerCatalog.js</code> and <code>PatternProducerRegistry.js</code> register all 13 producers across four categories (<em>PDE Simulations</em> [9], <em>Images &amp; Vector</em> [2], <em>Chaos</em> [1], <em>Other</em> [1]). Each app pre-registers its default producer for zero extra startup fetches while loading any other producer on demand via ES dynamic <code>import()</code>.
+          </p>
+        </div>
+
+        <div class="card">
+          <h3>
+            Multi-Producer Scenes
+            <span class="tag tag-blue">PatternManager</span>
+          </h3>
+          <p>
+            <code>PatternManager.js</code> manages 0&ndash;N concurrent producers inside one scene with independent <code>enabled</code> and simulation <code>running</code> toggles, in-place type swapping, renaming, duplication, disposal, and per-slot <code>shared</code> vs <code>own</code> pattern box poses.
+          </p>
+        </div>
+
+        <div class="card">
+          <h3>
+            Unified Visualization Binding
+            <span class="tag tag-purple">Layer Sources</span>
+          </h3>
+          <p>
+            <code>ComponentRef.js</code> addresses outputs using <code>producerId:componentId</code>, while <code>LayerSourceBinding.js</code> and <code>UnifiedLayerFactory.js</code> let visualization layers bind to any active producer component. <code>VisualizationField.js</code> unifies color-group rendering across PDEs and attractors with sharp per-channel hue-rotated colormaps.
+          </p>
+        </div>
+
+        <div class="card">
+          <h3>
+            Docked Studio Workspace
+            <span class="tag tag-gold">StudioUI</span>
+          </h3>
+          <p>
+            <code>StudioUI.js</code> and <code>DockShell.js</code> organize right-dock inspector panels (<code>Producers</code>, <code>Visual</code>, <code>Symmetry</code>, <code>Transforms</code>, <code>Settings</code>) as compact SVG icon buttons with tooltips, split/undock support, and automatic recovery from stale persisted split tabs. <code>ProducersPanel.js</code> embeds each active producer's controls directly—including SymDraw's live <code>Layers</code> tree and <code>Style</code> bar—while swapping left-rail tools and SymDraw's stroke/fill <code>SwatchPair</code> on producer change.
+          </p>
+        </div>
       </div>
     </section>
 
@@ -669,8 +725,13 @@
           <tbody>
             <tr>
               <td><strong><a href="lib/symhublib/symhublib.js" class="text-link">symhublib</a></strong></td>
-              <td><code>SymRenderer</code>, <code>VisualizationManager</code>, <code>CrownCalculator</code>, <code>SymDocumentManager</code></td>
-              <td>Central rendering and state coordination. Handles multi-pass WebGL framebuffers, layer composition (textures, colormaps, bumpmaps), and preset JSON serialization.</td>
+              <td><code>SymRenderer</code>, <code>PatternManager</code>, <code>PatternProducerRegistry</code>, <code>ComponentRef</code>, <code>UnifiedLayerFactory</code>, <code>VisualizationManager</code>, <code>VisualizationField</code>, <code>ProducersPanel</code>, <code>StudioUI</code></td>
+              <td>Central rendering and state coordination. Manages multi-producer scenes, lazy ES module loading, multi-pass WebGL framebuffers, unified color-group visualization (with per-channel sharp colormaps), scene-level undo, and preset JSON serialization.</td>
+            </tr>
+            <tr>
+              <td><strong><a href="lib/drawlib/drawlib.js" class="text-link">drawlib</a></strong></td>
+              <td><code>PatternDrawing</code>, <code>DrawingEditor</code>, <code>DrawingDocument</code>, <code>Sprites</code>, <code>TileTool</code>, <code>DepthTool</code>, <code>SvgImport</code>, <code>SvgExport</code></td>
+              <td>Vector drawing engine with live symmetry folding, curved tiles, node/path/shape editing, depth paint, sprite caching, SVG import/export, and an embeddable <code>Layers</code> + <code>Style</code> producer inspector (<code>createInspector</code>).</td>
             </tr>
             <tr>
               <td><strong><a href="lib/sublib/README.md" class="text-link">sublib</a></strong></td>
@@ -699,8 +760,8 @@
             </tr>
             <tr>
               <td><strong><a href="lib/uilib/uilib.js" class="text-link">uilib</a></strong></td>
-              <td><code>ParamUI</code>, <code>ImageSelector</code>, <code>BinaryStore</code>, <code>VideoRecorder</code></td>
-              <td>UI widgets, modified <code>dat.gui</code> controls, color palette pickers, file import/export handlers, and canvas WebM video export.</td>
+              <td><code>DockShell</code>, <code>LayerList</code>, <code>SwatchPair</code>, <code>PropertyBar</code>, <code>ParamPanel</code>, <code>UndoStack</code>, <code>ThemeManager</code>, <code>ExportImageDialog</code>, <code>VideoRecorder</code></td>
+              <td>Docked studio shell (icon tabs, split/undock panes, layout persistence), reusable layer trees and property bars, modified <code>dat.gui</code> controls, color palette pickers, PNG/TIFF export, and canvas WebM video recording.</td>
             </tr>
           </tbody>
         </table>
@@ -730,14 +791,29 @@
           </div>
         </a>
 
+        <a href="apps/symdraw/index.html" class="app-card">
+          <div class="app-body">
+            <div class="app-header">
+              <span class="app-title">SymDraw</span>
+              <span class="tag tag-purple">Vector</span>
+            </div>
+            <p class="app-desc">
+              Symmetric vector drawing with live folding, curved tiles, node editing, depth paint, SVG import/export, and an integrated <code>Layers</code> + <code>Style</code> inspector inside the <code>Producers</code> tab.
+            </p>
+          </div>
+          <div class="app-footer">
+            <span>Launch SymDraw &rarr;</span>
+          </div>
+        </a>
+
         <a href="apps/symsim/index.html" class="app-card">
           <div class="app-body">
             <div class="app-header">
               <span class="app-title">SymSim</span>
-              <span class="tag tag-teal">PDEs</span>
+              <span class="tag tag-teal">PDEs &amp; Fluid</span>
             </div>
             <p class="app-desc">
-              Simulate non-linear partial differential equations on GPU floating-point textures folded into symmetry groups. Includes Gray&ndash;Scott reaction-diffusion and Ginzburg&ndash;Landau models.
+              Nine GPU-accelerated symmetric simulations: Gray&ndash;Scott, Ginzburg&ndash;Landau, Navier&ndash;Stokes, Lotka&ndash;Volterra (arbitrary $Z_N$/$S_N$ colorings), Cahn&ndash;Hilliard, Swift&ndash;Hohenberg / Phase-Field Crystal (seam-free fold LUT), CH&ndash;Navier&ndash;Stokes, Van der Pol &amp; Duffing oscillators, and Lagrangian SPH Fluid.
             </p>
           </div>
           <div class="app-footer">
@@ -757,6 +833,21 @@
           </div>
           <div class="app-footer">
             <span>Launch SymChaos &rarr;</span>
+          </div>
+        </a>
+
+        <a href="apps/composer/index.html" class="app-card">
+          <div class="app-body">
+            <div class="app-header">
+              <span class="app-title">Composer</span>
+              <span class="tag tag-gold">Multi-Layer</span>
+            </div>
+            <p class="app-desc">
+              Combine multiple dynamically loaded producers—simulations, SymPix images, SymDraw vectors, and SymChaos attractors—in one scene. Includes GL + Haeckel, Gray&ndash;Scott + 2 Images, and Dual PDE + Image examples.
+            </p>
+          </div>
+          <div class="app-footer">
+            <span>Launch Composer &rarr;</span>
           </div>
         </a>
 
@@ -856,23 +947,23 @@
 
       <div class="grid-3">
         <div class="card">
-          <h3>sublib Tests</h3>
+          <h3>Structure &amp; Producer Guards</h3>
           <p>
-            Validates coset table calculations and subgroup counts against verified GAP algebra benchmarks across wallpaper and triangle groups.
+            <code>tests/structure/</code> enforces zero cross-app imports, zero <code>lib &rarr; app</code> imports, zero package cycles, a UI-free <code>SymRenderer</code> core, and valid lazy producer catalog entries (13/13), alongside <code>tests/symhublib/pattern_producers.mjs</code>.
           </p>
         </div>
 
         <div class="card">
-          <h3>Splane &amp; Inversive Tests</h3>
+          <h3>Preset, Drawlib &amp; UI Tests</h3>
           <p>
-            Ensures numerical precision of 4-vector circle reflections, Möbius transformations, and conformal projections.
+            App catalog and preset validation across SymSim (264 presets) and SymChaos (131 presets), plus 32 Node suites in <code>tests/drawlib/</code> and 9 suites in <code>tests/uilib/</code> (including <code>dock_shell.mjs</code>, undo, export, and theming).
           </p>
         </div>
 
         <div class="card">
-          <h3>Shader &amp; FBO Tests</h3>
+          <h3>sublib, Inversive &amp; Shader Tests</h3>
           <p>
-            Validates WebGL2 floating point texture support, multi-target framebuffers, and pixel read-back routines.
+            Validates coset table calculations against GAP benchmarks, numerical precision of 4-vector circle reflections and Möbius transforms, WebGL2 floating-point FBOs, and pixel read-back routines.
           </p>
         </div>
       </div>

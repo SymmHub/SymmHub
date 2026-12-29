@@ -15,7 +15,6 @@ import {
     SimpleUI,
     pickUI,
     DataPlotPanel,
-    createPipelinePanel,
     makeSamplesArray,
     InversiveNavigator,
     GroupMakerFactory,
@@ -39,16 +38,15 @@ export function symsimUI(defaultUI = 'studio') {
     );
 }
 
-export function symsimUIOptions(extra = {}, panelOptions = {}) {
+export function symsimUIOptions(extra = {}, _panelOptions = {}) {
     return {
         tools:               ['move', 'patternTransform', 'symmetry', 'draw', 'pick'],
         startTool:           'move',
         visualizationWindow: true,
         symmetryWindow:      true,
         transformsWindow:    true,
-        patternPanel:        (host) => createPipelinePanel(host, panelOptions),
         leaveOut:            ['pattern'],
-        defaultTab:          'simulation',
+        defaultTab:          'producers',
         panels:              [DataPlotPanel],
         simpleMinimal:       true,
         ...extra,

@@ -1,0 +1,258 @@
+{
+  "name": "Gray-Scott Maze + Layered Images",
+  "appInfo": {
+    "appName": "SymRenderer.Group_WP.Composer.InversiveNavigator_v1",
+    "fileFormatRelease": 1
+  },
+  "params": {
+    "display": {
+      "backgroundColor": "#090d16FF"
+    },
+    "symmetry": {
+      "groupType": "Wallpaper",
+      "group": {
+        "className": "Group_WP",
+        "params": {
+          "type": "*632",
+          "a": 0.65,
+          "b": 0.65,
+          "c": 0,
+          "angle_a": 0,
+          "angle_b": 60
+        }
+      },
+      "options": {
+        "symIterations": 24
+      }
+    },
+    "pattern": {
+      "activeProducerId": "gs",
+      "patternTransform": {
+        "centerX": 0,
+        "centerY": 0,
+        "scale": 0.5,
+        "angle": 0,
+        "pivotX": 0,
+        "pivotY": 0,
+        "bendX": 0,
+        "bendY": 0,
+        "geometric": true
+      },
+      "producers": {
+        "className": "ObjArray",
+        "params": {
+          "id": "producers",
+          "children": [
+            {
+              "className": "ProducerSlot",
+              "params": {
+                "id": "gs",
+                "typeId": "gray_scott",
+                "enabled": true,
+                "running": true,
+                "transformMode": "shared",
+                "patternTransform": {
+                  "centerX": 0,
+                  "centerY": 0,
+                  "scale": 0.5,
+                  "angle": 0,
+                  "pivotX": 0,
+                  "pivotY": 0,
+                  "bendX": 0,
+                  "bendY": 0,
+                  "geometric": true
+                },
+                "producer": {
+                  "className": "PipelineManager",
+                  "params": {
+                    "enabled": true,
+                    "stepsPerFrame": 1,
+                    "gridSize": 256,
+                    "workers": {
+                      "className": "ObjArray",
+                      "params": {
+                        "id": "workers",
+                        "children": [
+                          {
+                            "className": "GrayScottInitializer",
+                            "params": {
+                              "initType": "sym noise",
+                              "feedCoeff": 0.029,
+                              "killCoeff": 0.057
+                            }
+                          },
+                          {
+                            "className": "GrayScottWorker",
+                            "params": {
+                              "enabled": true,
+                              "preset": "Mazes",
+                              "feedCoeff": 0.029,
+                              "killCoeff": 0.057,
+                              "stepsCount": 8
+                            }
+                          },
+                          {
+                            "className": "GSSymmetrizationWorker",
+                            "params": {
+                              "enabled": true,
+                              "symIterations": 12,
+                              "symMix": 1.0
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "className": "ProducerSlot",
+              "params": {
+                "id": "images",
+                "typeId": "sympix_images",
+                "enabled": true,
+                "running": false,
+                "transformMode": "own",
+                "patternTransform": {
+                  "centerX": 0,
+                  "centerY": 0,
+                  "scale": 0.36,
+                  "angle": 0,
+                  "pivotX": 0,
+                  "pivotY": 0,
+                  "bendX": 0,
+                  "bendY": 0,
+                  "geometric": true
+                },
+                "producer": {
+                  "className": "PatternImageArray",
+                  "params": {
+                    "id": "images",
+                    "active": true,
+                    "transparency": 0,
+                    "sprites": true,
+                    "spriteResolution": "1024",
+                    "images": {
+                      "className": "ObjArray",
+                      "params": {
+                        "id": "",
+                        "children": [
+                          {
+                            "className": "PatternImage",
+                            "params": {
+                              "id": "img1",
+                              "transparency": 0,
+                              "useCrown": true,
+                              "transform": {
+                                "centerX": 0,
+                                "centerY": 0,
+                                "scale": 1,
+                                "angle": 0
+                              },
+                              "texture": {
+                                "className": "TextureFile",
+                                "params": {
+                                  "texName": "haeckel 13",
+                                  "showFrame": false,
+                                  "texSize": 512
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "className": "PatternImage",
+                            "params": {
+                              "id": "img2",
+                              "transparency": 0,
+                              "useCrown": false,
+                              "transform": {
+                                "centerX": 0.14,
+                                "centerY": 0.08,
+                                "scale": 0.65,
+                                "angle": 30
+                              },
+                              "texture": {
+                                "className": "TextureFile",
+                                "params": {
+                                  "texName": "haeckel 07",
+                                  "showFrame": false,
+                                  "texSize": 512
+                                }
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "visualization": {
+      "className": "VisualizationManager",
+      "params": {
+        "layers": {
+          "className": "ObjArray",
+          "params": {
+            "id": "layers",
+            "children": [
+              {
+                "className": "VisualizationField",
+                "params": {
+                  "id": "gs_field",
+                  "enabled": true,
+                  "useSymmetry": true,
+                  "opacity": 1.0,
+                  "sourceProducer": "gs",
+                  "fieldId": "auto",
+                  "mapper": "auto",
+                  "styleSource": "layer",
+                  "inks": "light",
+                  "valueGain": 2.8,
+                  "waveMode": "amplitude",
+                  "paperColor": "#090d16"
+                }
+              },
+              {
+                "className": "VisualizationImage",
+                "params": {
+                  "id": "images_haeckel",
+                  "enabled": true,
+                  "useSymmetry": true,
+                  "opacity": 0.68,
+                  "useCrown": true,
+                  "sourceProducer": "images",
+                  "imageId": "images:img1"
+                }
+              },
+              {
+                "className": "VisualizationImage",
+                "params": {
+                  "id": "images_accent",
+                  "enabled": true,
+                  "useSymmetry": true,
+                  "opacity": 0.5,
+                  "useCrown": false,
+                  "sourceProducer": "images",
+                  "imageId": "images:img2"
+                }
+              },
+              {
+                "className": "VisualizationOverlay",
+                "params": {
+                  "id": "overlay",
+                  "enabled": false
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
