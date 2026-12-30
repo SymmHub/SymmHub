@@ -77,9 +77,10 @@ function boot() {
         },
         visualization,
         groupMakerFactory: GroupMakerFactory({ defaultName: 'Wallpaper' }),
-        navigator:         new InversiveNavigator(),
-        docFolderId:       'composer_doc_folder',
-        samples:           COMPOSER_SAMPLES,
+        navigator:            new InversiveNavigator(),
+        docFolderId:          'composer_doc_folder',
+        alwaysSerializeMulti: true,
+        samples:              COMPOSER_SAMPLES,
         ...(defaultPreset ? { preset: defaultPreset } : {}),
     });
 
