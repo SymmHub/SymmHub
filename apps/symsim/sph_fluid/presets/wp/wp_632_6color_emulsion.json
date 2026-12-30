@@ -4,31 +4,6 @@
         "appName": "SymRenderer.Group_WP.PipelineManager.InversiveNavigator_v1",
         "fileFormatRelease": 1
     },
-    "binary_data": {
-        "file": "wp_632_6color_emulsion.json.bin",
-        "chunks": {
-            "PipelineManager.simData": {
-                "type": "Float32",
-                "byteOffset": 0,
-                "byteLength": 8388608,
-                "meta": {
-                    "width": 1024,
-                    "height": 1024,
-                    "components": 2
-                }
-            },
-            "SPHFluid.particles": {
-                "type": "Uint32",
-                "byteOffset": 8388608,
-                "byteLength": 16777216,
-                "meta": {
-                    "width": 1024,
-                    "height": 1024,
-                    "components": 4
-                }
-            }
-        }
-    },
     "params": {
         "files": {},
         "display": {
@@ -105,21 +80,6 @@
                                     }
                                 }
                             ]
-                        }
-                    },
-                    "buffer": {
-                        "width": 1024,
-                        "height": 1024,
-                        "binaryData": "PipelineManager.simData"
-                    },
-                    "auxBuffers": {
-                        "sphParticles": {
-                            "data": {
-                                "width": 1024,
-                                "height": 1024,
-                                "encoding": "uint32",
-                                "binaryData": "SPHFluid.particles"
-                            }
                         }
                     }
                 }

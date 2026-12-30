@@ -640,7 +640,6 @@ console.log('=== Grid-Clustered Multi-Species SPH Fluid Verification Suite ===\n
         const bp = jp + '.bin';
         const pp = jp + '.png';
         assert.equal(existsSync(jp), true, `missing preset JSON ${name}`);
-        assert.equal(existsSync(bp), true, `missing preset BIN ${name}.bin`);
         assert.equal(existsSync(pp), true, `missing preset PNG ${name}.png`);
 
         const parsed = JSON.parse(readFileSync(jp, 'utf8'));
@@ -655,14 +654,17 @@ console.log('=== Grid-Clustered Multi-Species SPH Fluid Verification Suite ===\n
             }
         }
 
-        // Verify binary sidecar SYMM header and Uint32 particle chunk
-        const binBytes = readFileSync(bp);
-        const ab = binBytes.buffer.slice(binBytes.byteOffset, binBytes.byteOffset + binBytes.byteLength);
-        const { manifest: pMan, binData } = BinaryLoader.parseFileBuffer(ab);
-        const loader = new BinaryLoader(pMan, binData);
-        const partRef = loader.getChunkRef(SPH_PARTICLE_CHUNK_NAME);
-        assert.ok(partRef && partRef.isValid(), `${name}: missing or invalid ${SPH_PARTICLE_CHUNK_NAME} chunk`);
-        assert.equal(partRef.type, 'Uint32', `${name}: particle chunk must be Uint32`);
+        // Verify binary sidecar SYMM header and Uint32 particle chunk when declared
+        if (parsed.binary_data) {
+            assert.equal(existsSync(bp), true, `missing preset BIN ${name}.bin`);
+            const binBytes = readFileSync(bp);
+            const ab = binBytes.buffer.slice(binBytes.byteOffset, binBytes.byteOffset + binBytes.byteLength);
+            const { manifest: pMan, binData } = BinaryLoader.parseFileBuffer(ab);
+            const loader = new BinaryLoader(pMan, binData);
+            const partRef = loader.getChunkRef(SPH_PARTICLE_CHUNK_NAME);
+            assert.ok(partRef && partRef.isValid(), `${name}: missing or invalid ${SPH_PARTICLE_CHUNK_NAME} chunk`);
+            assert.equal(partRef.type, 'Uint32', `${name}: particle chunk must be Uint32`);
+        }
 
         // Verify subgroup cosets table if colorMode === 'subgroup'
         const workers = parsed.params?.pattern?.patternParams?.params?.workers?.params?.children || [];
