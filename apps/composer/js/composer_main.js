@@ -13,8 +13,6 @@ import {
     InversiveNavigator,
     SymRenderer,
     StudioUI,
-    ClassicUI,
-    WorkspaceUI,
     SimpleUI,
     pickUI,
     VisualizationManager,
@@ -60,8 +58,6 @@ function boot() {
     const app = SymRenderer({
         ui: pickUI({
             studio:    StudioUI,
-            classic:   ClassicUI,
-            workspace: WorkspaceUI,
             simple:    SimpleUI,
         }, 'studio'),
         uiOptions: {

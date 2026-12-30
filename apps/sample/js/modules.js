@@ -7,7 +7,6 @@ export {
     EventDispatcher, 
     InversiveNavigator,
     SymRenderer, 
-    ClassicUI,
     StudioUI,
     SimpleUI,
     pickUI,

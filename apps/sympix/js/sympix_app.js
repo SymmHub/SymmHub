@@ -1,6 +1,6 @@
 //
 //  sympix_app.js: shared StudioUI configuration and bootstrap for all SymPix pages.
-//  Defaults to StudioUI while keeping ?ui=classic, ?ui=workspace, ?ui=simple, and ?ui=bare available.
+//  Defaults to StudioUI while keeping ?ui=simple and ?ui=bare available.
 //
 //  startSympix(opt):
 //    opt.groupType      default group maker, e.g. 'Wallpaper', 'KLM', 'Orbifold'
@@ -20,8 +20,6 @@
 import {
     SymRenderer,
     StudioUI,
-    ClassicUI,
-    WorkspaceUI,
     SimpleUI,
     pickUI,
     VisualizationManager,
@@ -60,7 +58,7 @@ const SYMPIX_UPGRADE_MAPPING = [
 
 export function sympixUI() {
     return pickUI(
-        { studio: StudioUI, classic: ClassicUI, workspace: WorkspaceUI, simple: SimpleUI, bare: BareUI },
+        { studio: StudioUI, simple: SimpleUI, bare: BareUI },
         'studio',
     );
 }

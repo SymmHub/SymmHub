@@ -111,8 +111,6 @@ export {
     getTime,
     PlaneNavigator,
     SymRenderer,
-    ClassicUI,
-    WorkspaceUI,
     StudioUI,
     SimpleUI,
     pickUI,

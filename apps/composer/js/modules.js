@@ -7,8 +7,6 @@ export {
     InversiveNavigator,
     SymRenderer,
     StudioUI,
-    ClassicUI,
-    WorkspaceUI,
     SimpleUI,
     pickUI,
     VisualizationManager,

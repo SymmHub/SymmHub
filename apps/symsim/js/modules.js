@@ -1,8 +1,6 @@
 export {
     SymRenderer,
     StudioUI,
-    ClassicUI,
-    WorkspaceUI,
     SimpleUI,
     pickUI,
     DataPlotPanel,

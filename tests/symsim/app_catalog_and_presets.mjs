@@ -46,8 +46,6 @@ globalThis.document = {
 const {
     APP_CATALOG,
     StudioUI,
-    ClassicUI,
-    WorkspaceUI,
     SimpleUI,
     DataPlotPanel,
 } = await import('../../lib/symhublib/symhublib.js');
@@ -208,18 +206,12 @@ const { GinzburgLandauUpgradeData } = await import('../../apps/symsim/ginzburg_l
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-//  4. Shared Bootstrap (symsimUI & symsimUIOptions) Across All 5 UI Modes
+//  4. Shared Bootstrap (symsimUI & symsimUIOptions) Across UI Modes
 // ═════════════════════════════════════════════════════════════════════════════
 {
     globalThis.window.location.search = '';
     assert.equal(symsimUI(), StudioUI, 'default UI is StudioUI');
     assert.equal(symsimUI('simple'), SimpleUI, 'defaultUI="simple" resolves to SimpleUI');
-
-    globalThis.window.location.search = '?ui=classic';
-    assert.equal(symsimUI(), ClassicUI);
-
-    globalThis.window.location.search = '?ui=workspace';
-    assert.equal(symsimUI(), WorkspaceUI);
 
     globalThis.window.location.search = '?ui=simple';
     assert.equal(symsimUI(), SimpleUI);

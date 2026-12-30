@@ -1,6 +1,6 @@
 //
 //  attractors_app.js: shared StudioUI startup helper for all SymChaos variants.
-//  Defaults to StudioUI while keeping ?ui=classic, ?ui=workspace, ?ui=simple,
+//  Defaults to StudioUI while keeping ?ui=simple and ?ui=bare available.
 //  and ?ui=bare available.
 //
 
@@ -14,8 +14,6 @@ import {
     ImageLayerUpgradeMapping,
     SymRenderer,
     StudioUI,
-    ClassicUI,
-    WorkspaceUI,
     SimpleUI,
     pickUI,
     makeSamplesArray,
@@ -34,7 +32,7 @@ const BareUI = {
 
 export function attractorsUI(defaultUI = 'studio') {
     return pickUI(
-        { studio: StudioUI, classic: ClassicUI, workspace: WorkspaceUI, simple: SimpleUI, bare: BareUI },
+        { studio: StudioUI, simple: SimpleUI, bare: BareUI },
         defaultUI,
     );
 }

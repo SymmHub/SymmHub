@@ -99,8 +99,6 @@ export {
     fieldSpecFromFluidLayers,
     fieldSpecFromBufferComponent,
     SymRenderer,
-    ClassicUI,
-    WorkspaceUI,
     StudioUI,
     SimpleUI,
     pickUI,

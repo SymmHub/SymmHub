@@ -8,7 +8,6 @@ import {
     ImageLayerFactory,
     ImageLayerUpgradeMapping,
     SymRenderer,
-    ClassicUI,
     StudioUI,
     SimpleUI,
     pickUI,
@@ -30,7 +29,7 @@ const visManager = VisualizationManager({
 });
 
 const app = SymRenderer({
-      ui:             pickUI({ studio: StudioUI, classic: ClassicUI, simple: SimpleUI }, 'studio'),
+      ui:             pickUI({ studio: StudioUI, simple: SimpleUI }, 'studio'),
       uiOptions: {
           tools:               ['move', 'patternTransform', 'symmetry'],
           startTool:           'move',

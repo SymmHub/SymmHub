@@ -3,15 +3,13 @@
  *
  * Shared StudioUI configuration and bootstrap for all SymSim apps
  * (Gray-Scott, Ginzburg-Landau, and future PDE pipelines).
- * Defaults to StudioUI while keeping ?ui=classic, ?ui=workspace, ?ui=simple,
+ * Defaults to StudioUI while keeping ?ui=simple and ?ui=bare available.
  * and ?ui=bare available.
  */
 
 import {
     SymRenderer,
     StudioUI,
-    ClassicUI,
-    WorkspaceUI,
     SimpleUI,
     pickUI,
     DataPlotPanel,
@@ -33,7 +31,7 @@ const START_PARAMS = {
 
 export function symsimUI(defaultUI = 'studio') {
     return pickUI(
-        { studio: StudioUI, classic: ClassicUI, workspace: WorkspaceUI, simple: SimpleUI, bare: BareUI },
+        { studio: StudioUI, simple: SimpleUI, bare: BareUI },
         defaultUI,
     );
 }

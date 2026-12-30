@@ -5,7 +5,6 @@
 
 export {
     SymRenderer,
-    WorkspaceUI,
     StudioUI,
     SimpleUI,
     pickUI,

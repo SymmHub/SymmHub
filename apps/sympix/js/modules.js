@@ -71,8 +71,6 @@ export {
     EventDispatcher, 
     InversiveNavigator,
     SymRenderer, 
-    ClassicUI,
-    WorkspaceUI,
     StudioUI,
     SimpleUI,
     pickUI,
@@ -153,9 +151,6 @@ export {
     SympixColorLayerFactory,
 } from './SympixLayerFactory.js';
 
-export {
-    buildOrbifoldMenu,
-} from './OrbifoldMenu.js';
 
 export {
     createSymPixPatternPanel,

@@ -4,7 +4,6 @@ import {
     EventDispatcher,
     InversiveNavigator,
     SymRenderer,
-    ClassicUI,
     StudioUI,
     SimpleUI,
     pickUI,
@@ -124,7 +123,7 @@ const SymmHubApp = options =>
     capabilities: { animate: true, bend: false, drawable: false, vector: false, sprites: false, unfolded: false, hasDataPlot: false },
   });
   const app = SymRenderer({
-      ui: pickUI({ studio: StudioUI, classic: ClassicUI, simple: SimpleUI }, 'studio'),
+      ui: pickUI({ studio: StudioUI, simple: SimpleUI }, 'studio'),
       uiOptions: {
           tools:               ['move', 'patternTransform', 'symmetry'],
           startTool:           'move',

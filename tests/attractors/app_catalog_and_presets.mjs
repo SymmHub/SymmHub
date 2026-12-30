@@ -46,8 +46,6 @@ globalThis.document = {
 const {
     APP_CATALOG,
     StudioUI,
-    ClassicUI,
-    WorkspaceUI,
     SimpleUI,
 } = await import('../../lib/symhublib/symhublib.js');
 const { SymRendererUpgradeData } = await import('../../lib/symhublib/SymRendererUpgradeData.js');
@@ -188,8 +186,6 @@ const {
     const setSearch = (s) => { globalThis.window.location.search = s; };
     setSearch('');              assert.equal(attractorsUI(), StudioUI, 'default UI must be StudioUI');
     setSearch('?ui=studio');    assert.equal(attractorsUI(), StudioUI);
-    setSearch('?ui=classic');   assert.equal(attractorsUI(), ClassicUI);
-    setSearch('?ui=workspace'); assert.equal(attractorsUI(), WorkspaceUI);
     setSearch('?ui=simple');    assert.equal(attractorsUI(), SimpleUI);
     setSearch('?ui=bare');
     const bare = attractorsUI();

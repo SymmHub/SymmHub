@@ -606,7 +606,7 @@ export function createSymPixPatternPanel(host) {
 
         const sharedParams = {
             ...buildSpriteSettingsParams(pattern),
-            ...buildPatternBoxParams(patParam?.patternTransform),
+            ...(host.isSlotHost ? {} : buildPatternBoxParams(patParam?.patternTransform)),
         };
         if (Object.keys(sharedParams).length > 0) {
             const boxHost = document.createElement('div');
@@ -666,7 +666,7 @@ export function createSymPixPatternPanel(host) {
                     hideBrowse:       true,
                     onPaintDepth:     openDepthEditor,
                 }),
-                ...buildPatternBoxParams(patParam?.patternTransform),
+                ...(host.isSlotHost ? {} : buildPatternBoxParams(patParam?.patternTransform)),
             };
             createParamUI(gui, uiParams);
             if (pattern.addEventListener) {

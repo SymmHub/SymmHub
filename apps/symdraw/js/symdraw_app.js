@@ -1,6 +1,5 @@
 import {
     SymRenderer,
-    WorkspaceUI,
     StudioUI,
     SimpleUI,
     pickUI,
@@ -88,8 +87,8 @@ function startSymdraw(opt = {}) {
             samples:           makeSamplesArray(opt.presets || '', opt.presetsFolder || ''),
             docFolderId:       'symdraw_doc_folder',
             params:            (hash.preset || hash.params) ? undefined : START_PARAMS,
-            // docked studio workspace by default; ?ui=classic, ?ui=simple, and ?ui=bare remain available
-            ui:                pickUI({ studio: StudioUI, classic: WorkspaceUI, simple: SimpleUI, bare: BareUI }, 'studio'),
+            // docked studio workspace by default; ?ui=simple and ?ui=bare remain available
+            ui:                pickUI({ studio: StudioUI, simple: SimpleUI, bare: BareUI }, 'studio'),
             uiOptions: {
                 // of the renderer's own tools the orientation, the pattern box and the symmetry
                 tools:               ['move', 'patternTransform', 'symmetry'],
