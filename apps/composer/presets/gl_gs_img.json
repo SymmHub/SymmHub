@@ -4,38 +4,13 @@
         "appName": "SymRenderer.Group_WP.ComposerEmpty.InversiveNavigator_v1",
         "fileFormatRelease": 1
     },
-    "binary_data": {
-        "file": "gl_gs_img.json.bin",
-        "chunks": {
-            "PipelineManager.simData": {
-                "type": "Float32",
-                "byteOffset": 0,
-                "byteLength": 524288,
-                "meta": {
-                    "width": 256,
-                    "height": 256,
-                    "components": 2
-                }
-            },
-            "PipelineManager.simData_1": {
-                "type": "Float32",
-                "byteOffset": 524288,
-                "byteLength": 2097152,
-                "meta": {
-                    "width": 512,
-                    "height": 512,
-                    "components": 2
-                }
-            }
-        }
-    },
     "params": {
         "files": {},
         "display": {
             "backgroundColor": "#090d16FF"
         },
         "recording": {
-            "animTime": 0,
+            "animTime": 3.516999999999992,
             "animSpeed": 1,
             "startFrame": 0,
             "endFrame": 100,
@@ -44,8 +19,8 @@
         "pattern": {
             "activeProducerId": "gs",
             "patternTransform": {
-                "centerX": 0,
-                "centerY": 0,
+                "centerX": 0.008254063313617443,
+                "centerY": 0.008251349978057432,
                 "scale": 0.5,
                 "angle": 0,
                 "pivotX": 0,
@@ -94,7 +69,7 @@
                                                         "params": {
                                                             "id": "GL initialization",
                                                             "enabled": true,
-                                                            "initType": "sym noise",
+                                                            "initType": "noise",
                                                             "colorInitType": "color patches",
                                                             "seed": 1,
                                                             "noiseForce": 0.5,
@@ -151,13 +126,7 @@
                                                     }
                                                 ]
                                             }
-                                        },
-                                        "buffer": {
-                                            "width": 256,
-                                            "height": 256,
-                                            "binaryData": "PipelineManager.simData"
-                                        },
-                                        "auxBuffers": null
+                                        }
                                     }
                                 }
                             }
@@ -171,10 +140,10 @@
                                 "running": false,
                                 "transformMode": "own",
                                 "patternTransform": {
-                                    "centerX": 0.08,
-                                    "centerY": -0.04,
-                                    "scale": 0.42,
-                                    "angle": 12,
+                                    "centerX": -0.04146011281382407,
+                                    "centerY": 0.09692163747098631,
+                                    "scale": 0.25701129908194487,
+                                    "angle": 11.928236064164134,
                                     "pivotX": 0,
                                     "pivotY": 0,
                                     "bendX": 0,
@@ -206,17 +175,17 @@
                                                             "heightScale": 0,
                                                             "heightMap": null,
                                                             "transform": {
-                                                                "centerX": 0,
-                                                                "centerY": 0,
-                                                                "scale": 1,
-                                                                "angle": 0,
+                                                                "centerX": -0.0019727428328325664,
+                                                                "centerY": -0.017595555849533345,
+                                                                "scale": 0.7595262255286832,
+                                                                "angle": 86.40214396017677,
                                                                 "flipX": false,
                                                                 "flipY": false
                                                             },
                                                             "texture": {
                                                                 "className": "TextureFile",
                                                                 "params": {
-                                                                    "texName": "haeckel 01",
+                                                                    "texName": "arrow_lime",
                                                                     "image": null,
                                                                     "showFrame": false,
                                                                     "interpolation": "linear",
@@ -300,9 +269,9 @@
                                                         "params": {
                                                             "id": "GS simulation",
                                                             "enabled": true,
-                                                            "preset": "The U-Skate",
-                                                            "feedCoeff": 0.062,
-                                                            "killCoeff": 0.0609,
+                                                            "preset": "Pulsating worms and spots",
+                                                            "feedCoeff": 0.0246,
+                                                            "killCoeff": 0.0565,
                                                             "feedGradient": 0,
                                                             "killGradient": 0,
                                                             "stepsCount": 8,
@@ -340,13 +309,7 @@
                                                     }
                                                 ]
                                             }
-                                        },
-                                        "buffer": {
-                                            "width": 512,
-                                            "height": 512,
-                                            "binaryData": "PipelineManager.simData_1"
-                                        },
-                                        "auxBuffers": null
+                                        }
                                     }
                                 }
                             }
@@ -418,8 +381,124 @@
                                     },
                                     "dataSource": "u",
                                     "imageChannel": "rgba",
-                                    "colormap": "red blue 2",
-                                    "customColormap": null,
+                                    "colormap": "custom",
+                                    "customColormap": {
+                                        "name": "custom",
+                                        "intervals": [
+                                            {
+                                                "x0": 0.1,
+                                                "x1": 0.2,
+                                                "color0": [
+                                                    0.406,
+                                                    0.537,
+                                                    0.934,
+                                                    1
+                                                ],
+                                                "color1": [
+                                                    0.406,
+                                                    0.537,
+                                                    0.934,
+                                                    1
+                                                ]
+                                            },
+                                            {
+                                                "x0": 0.2,
+                                                "x1": 0.3,
+                                                "color0": [
+                                                    0.602,
+                                                    0.731,
+                                                    0.999,
+                                                    1
+                                                ],
+                                                "color1": [
+                                                    0.602,
+                                                    0.731,
+                                                    0.999,
+                                                    1
+                                                ]
+                                            },
+                                            {
+                                                "x0": 0.3,
+                                                "x1": 0.4,
+                                                "color0": [
+                                                    0.788,
+                                                    0.845,
+                                                    0.939,
+                                                    1
+                                                ],
+                                                "color1": [
+                                                    0.788,
+                                                    0.845,
+                                                    0.939,
+                                                    1
+                                                ]
+                                            },
+                                            {
+                                                "x0": 0.4,
+                                                "x1": 0.5,
+                                                "color0": [
+                                                    0.93,
+                                                    0.82,
+                                                    0.761,
+                                                    1
+                                                ],
+                                                "color1": [
+                                                    0.93,
+                                                    0.82,
+                                                    0.761,
+                                                    1
+                                                ]
+                                            },
+                                            {
+                                                "x0": 0.5,
+                                                "x1": 0.6,
+                                                "color0": [
+                                                    0.967,
+                                                    0.657,
+                                                    0.537,
+                                                    1
+                                                ],
+                                                "color1": [
+                                                    0.967,
+                                                    0.657,
+                                                    0.537,
+                                                    1
+                                                ]
+                                            },
+                                            {
+                                                "x0": 0.6,
+                                                "x1": 0.7,
+                                                "color0": [
+                                                    0.887,
+                                                    0.413,
+                                                    0.324,
+                                                    1
+                                                ],
+                                                "color1": [
+                                                    0.887,
+                                                    0.413,
+                                                    0.324,
+                                                    1
+                                                ]
+                                            },
+                                            {
+                                                "x0": 0.7,
+                                                "x1": 0.8,
+                                                "color0": [
+                                                    0.706,
+                                                    0.015,
+                                                    0.15,
+                                                    1
+                                                ],
+                                                "color1": [
+                                                    0.706,
+                                                    0.015,
+                                                    0.15,
+                                                    1
+                                                ]
+                                            }
+                                        ]
+                                    },
                                     "minValue": 0,
                                     "maxValue": 1,
                                     "cmBanding": 0.5,
@@ -431,24 +510,6 @@
                                     "flowGain": 1,
                                     "useMipmap": false,
                                     "interpolation": "linear"
-                                }
-                            },
-                            {
-                                "className": "VisualizationImage",
-                                "params": {
-                                    "id": "images_overlay",
-                                    "enabled": true,
-                                    "useSymmetry": true,
-                                    "opacity": 0.78,
-                                    "sourceProducer": "images",
-                                    "frame": "fit",
-                                    "interpolation": "linear",
-                                    "dataSource": "rgba",
-                                    "useMipmap": false,
-                                    "imageId": "images:img1",
-                                    "useCrown": true,
-                                    "useTilt": false,
-                                    "patternTiltDirection": 0
                                 }
                             },
                             {
@@ -620,8 +681,108 @@
                                     },
                                     "dataSource": "u",
                                     "imageChannel": "rgba",
-                                    "colormap": "red blue 2",
-                                    "customColormap": null,
+                                    "colormap": "custom",
+                                    "customColormap": {
+                                        "name": "custom",
+                                        "intervals": [
+                                            {
+                                                "x0": 0.0833,
+                                                "x1": 0.1667,
+                                                "color0": [
+                                                    0.988,
+                                                    0.376,
+                                                    0.039,
+                                                    1
+                                                ],
+                                                "color1": [
+                                                    0.988,
+                                                    0.376,
+                                                    0.039,
+                                                    1
+                                                ]
+                                            },
+                                            {
+                                                "x0": 0.1667,
+                                                "x1": 0.25,
+                                                "color0": [
+                                                    0.984,
+                                                    0.6,
+                                                    0.007,
+                                                    1
+                                                ],
+                                                "color1": [
+                                                    0.984,
+                                                    0.6,
+                                                    0.007,
+                                                    1
+                                                ]
+                                            },
+                                            {
+                                                "x0": 0.25,
+                                                "x1": 0.3333,
+                                                "color0": [
+                                                    0.988,
+                                                    0.8,
+                                                    0.101,
+                                                    1
+                                                ],
+                                                "color1": [
+                                                    0.988,
+                                                    0.8,
+                                                    0.101,
+                                                    1
+                                                ]
+                                            },
+                                            {
+                                                "x0": 0.5833,
+                                                "x1": 0.6667,
+                                                "color0": [
+                                                    0.203,
+                                                    0.486,
+                                                    0.596,
+                                                    1
+                                                ],
+                                                "color1": [
+                                                    0.203,
+                                                    0.486,
+                                                    0.596,
+                                                    1
+                                                ]
+                                            },
+                                            {
+                                                "x0": 0.6667,
+                                                "x1": 0.75,
+                                                "color0": [
+                                                    0.007,
+                                                    0.278,
+                                                    0.996,
+                                                    1
+                                                ],
+                                                "color1": [
+                                                    0.007,
+                                                    0.278,
+                                                    0.996,
+                                                    1
+                                                ]
+                                            },
+                                            {
+                                                "x0": 0.75,
+                                                "x1": 0.8333,
+                                                "color0": [
+                                                    0.266,
+                                                    0.141,
+                                                    0.839,
+                                                    1
+                                                ],
+                                                "color1": [
+                                                    0.266,
+                                                    0.141,
+                                                    0.839,
+                                                    1
+                                                ]
+                                            }
+                                        ]
+                                    },
                                     "minValue": 0,
                                     "maxValue": 1,
                                     "cmBanding": 0.5,
@@ -633,6 +794,24 @@
                                     "flowGain": 1,
                                     "useMipmap": false,
                                     "interpolation": "linear"
+                                }
+                            },
+                            {
+                                "className": "VisualizationImage",
+                                "params": {
+                                    "id": "images_overlay",
+                                    "enabled": true,
+                                    "useSymmetry": true,
+                                    "opacity": 0.78,
+                                    "sourceProducer": "images",
+                                    "frame": "fit",
+                                    "interpolation": "linear",
+                                    "dataSource": "rgba",
+                                    "useMipmap": false,
+                                    "imageId": "images:img1",
+                                    "useCrown": true,
+                                    "useTilt": false,
+                                    "patternTiltDirection": 0
                                 }
                             }
                         ]
@@ -733,11 +912,11 @@
                         }
                     },
                     "euclidean": {
-                        "centerX": 0,
-                        "centerY": 0,
-                        "zoom": 1,
+                        "centerX": 0.05477148240400083,
+                        "centerY": -0.00435995676303802,
+                        "zoom": 1.7754380175878903,
                         "angle": 0,
-                        "aspect": 1
+                        "aspect": 0.9419862340216323
                     },
                     "options": {
                         "animation": true,

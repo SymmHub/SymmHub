@@ -229,7 +229,31 @@ async function testRegistry() {
     assert.equal(reg.inferTypeId({ className: 'PatternImageArray', params: {} }), 'sympix_images');
     assert.equal(reg.inferTypeId({ className: 'PatternDrawing', params: {} }), 'symdraw');
     assert.equal(reg.inferTypeId({ className: 'IteratedAttractor', params: {} }), 'symchaos');
+    assert.equal(reg.inferTypeId({ className: 'IteratedAttractor-class', params: {} }), 'symchaos');
     assert.equal(reg.inferTypeId({ className: 'SampleApp', params: {} }), 'sample');
+
+    // appInfo.appName fallback helper for legacy presets without className
+    assert.equal(reg.inferTypeIdFromAppInfo({ appName: 'SymRenderer.Group_WP.IteratedAttractor-class.InversiveNavigator_v1' }), 'symchaos');
+    assert.equal(reg.inferTypeIdFromAppInfo({ appName: 'SymRenderer.Group_WP.IteratedAttractor.InversiveNavigator_v1' }), 'symchaos');
+    assert.equal(reg.inferTypeIdFromAppInfo({ appName: 'SymRenderer.Group_KLM.PatternImage.InversiveNavigator_v1' }), 'sympix_images');
+    assert.equal(reg.inferTypeIdFromAppInfo({ appName: 'SymRenderer.Group_WP.PatternImageArray.InversiveNavigator_v1' }), 'sympix_images');
+    assert.equal(reg.inferTypeIdFromAppInfo({ appName: 'SymRenderer.Group_5splanes.SampleApp-class.InversiveNavigator_v1' }), 'sample');
+    assert.equal(reg.inferTypeIdFromAppInfo({ appName: 'SymRenderer.Group_WP.PipelineManager.InversiveNavigator_v1' }), null);
+    assert.equal(reg.inferTypeIdFromAppInfo({ appName: 'SymRenderer.Group_WP.ComposerEmpty.InversiveNavigator_v1' }), null);
+    assert.equal(reg.inferTypeIdFromAppInfo({ appName: 'OtherApp.Group_WP.PatternImage.Nav' }), null);
+    assert.equal(
+        reg.inferTypeId({ attType: 'Clifford', attractor: {} }, 'composer_empty', {
+            appInfo: { appName: 'SymRenderer.Group_WP.IteratedAttractor-class.InversiveNavigator_v1' },
+        }),
+        'symchaos',
+    );
+    // Explicit payload className always wins over appInfo.appName
+    assert.equal(
+        reg.inferTypeId({ className: 'PatternDrawing', params: {} }, 'composer_empty', {
+            appInfo: { appName: 'SymRenderer.Group_WP.PatternImage.InversiveNavigator_v1' },
+        }),
+        'symdraw',
+    );
 
     // Missing stub preserves raw JSON
     const stub = createMissingProducerStub({ id: 'broken', typeId: 'foo', reason: '404', rawData: { a: 42 } });
@@ -421,6 +445,71 @@ async function testPatternManager() {
     };
     await pm.ensureProducersLoaded(legacyGlDoc);
     assert.equal(legacyGlDoc.params.pattern.patternParams.__glUpgraded, true);
+
+    // Universal Composer host (defaultTypeId: 'composer_empty') using appInfo.appName
+    const compReg = createPatternProducerRegistry({
+        rootUrl: 'https://example.test/SymmHub/',
+        loader: async (url) => {
+            if (url.includes('attractors')) {
+                return {
+                    default: {
+                        typeId: 'symchaos',
+                        label: 'SymChaos Attractors',
+                        create: () => makeFakeProducer('symchaos', { className: 'IteratedAttractor' }),
+                        upgradeData: (doc) => { doc.params.pattern.patternParams.__attUpgraded = true; },
+                    },
+                };
+            }
+            if (url.includes('sample')) {
+                return {
+                    default: {
+                        typeId: 'sample',
+                        label: 'Sample Shader',
+                        create: () => makeFakeProducer('sample', { className: 'SampleApp' }),
+                    },
+                };
+            }
+            if (url.includes('sympix')) {
+                return {
+                    default: {
+                        typeId: 'sympix_images',
+                        label: 'Images (SymPix)',
+                        create: () => makeFakeProducer('sympix_images', { className: 'PatternImageArray' }),
+                    },
+                };
+            }
+            throw new Error(`unexpected ${url}`);
+        },
+    });
+    const compPm = createPatternManager({
+        registry: compReg,
+        defaultTypeId: 'composer_empty',
+        getSharedPose: () => sharedPose,
+    });
+    const legacyAttDoc = {
+        appInfo: { appName: 'SymRenderer.Group_WP.IteratedAttractor-class.InversiveNavigator_v1', fileFormatRelease: 1 },
+        params: { pattern: { patternParams: { attType: 'Clifford', attractor: {} } } },
+    };
+    await compPm.ensureProducersLoaded(legacyAttDoc);
+    assert.equal(legacyAttDoc.params.pattern.patternParams.__attUpgraded, true);
+    compPm.applyLegacyPatternParams(legacyAttDoc.params.pattern.patternParams, true);
+    assert.equal(compPm.getActiveSlot()?.typeId, 'symchaos');
+
+    // Legacy Sample preset without params.pattern.patternParams
+    const legacySampleDoc = {
+        appInfo: { appName: 'SymRenderer.Group_5splanes.SampleApp-class.InversiveNavigator_v1', fileFormatRelease: 1 },
+        params: {},
+    };
+    await compPm.ensureProducersLoaded(legacySampleDoc);
+    assert.deepEqual(legacySampleDoc.params.pattern, { patternParams: {} });
+    compPm.applyLegacyPatternParams(legacySampleDoc.params.pattern.patternParams, true);
+    assert.equal(compPm.getActiveSlot()?.typeId, 'sample');
+
+    // Orbifold preset with no appInfo and no pattern stays untouched
+    const orbDoc = { params: { symmetry: {} } };
+    await compPm.ensureProducersLoaded(orbDoc);
+    assert.equal(orbDoc.params.pattern, undefined);
+    compPm.dispose();
 
     // UnifiedLayerFactory + VisualizationManager renameProducer/renameComponent
     const vm = VisualizationManager({

@@ -4,35 +4,20 @@
         "appName": "SymRenderer.Group_WP.ComposerEmpty.InversiveNavigator_v1",
         "fileFormatRelease": 1
     },
-    "binary_data": {
-        "file": "gs_images.json.bin",
-        "chunks": {
-            "PipelineManager.simData": {
-                "type": "Float32",
-                "byteOffset": 0,
-                "byteLength": 401408,
-                "meta": {
-                    "width": 224,
-                    "height": 224,
-                    "components": 2
-                }
-            }
-        }
-    },
     "params": {
         "files": {},
         "display": {
             "backgroundColor": "#dddfe4ff"
         },
         "recording": {
-            "animTime": 2.199999999999996,
+            "animTime": 16.217999999999865,
             "animSpeed": 1,
             "startFrame": 0,
             "endFrame": 100,
             "currentFrame": 0
         },
         "pattern": {
-            "activeProducerId": "images",
+            "activeProducerId": "gs",
             "patternTransform": {
                 "centerX": 0.13787162444377574,
                 "centerY": 0.22318687264118586,
@@ -149,13 +134,7 @@
                                                     }
                                                 ]
                                             }
-                                        },
-                                        "buffer": {
-                                            "width": 224,
-                                            "height": 224,
-                                            "binaryData": "PipelineManager.simData"
-                                        },
-                                        "auxBuffers": null
+                                        }
                                     }
                                 }
                             }
@@ -169,10 +148,10 @@
                                 "running": false,
                                 "transformMode": "own",
                                 "patternTransform": {
-                                    "centerX": 0.11907915547940662,
-                                    "centerY": 0.3205145069795522,
-                                    "scale": 0.17489602811416463,
-                                    "angle": -3.171154549940599,
+                                    "centerX": 0.006968879950293813,
+                                    "centerY": 0.5614220982829092,
+                                    "scale": 0.2211660210792266,
+                                    "angle": -0.38914639671508006,
                                     "pivotX": 0,
                                     "pivotY": 0,
                                     "bendX": 0,
@@ -196,25 +175,25 @@
                                                         "className": "PatternImage",
                                                         "params": {
                                                             "id": "img1",
-                                                            "enabled": false,
+                                                            "enabled": true,
                                                             "resolution": "1024",
                                                             "transparency": 0,
-                                                            "useCrown": true,
+                                                            "useCrown": false,
                                                             "depth": 0,
                                                             "heightScale": 0,
                                                             "heightMap": null,
                                                             "transform": {
-                                                                "centerX": 0.3531771787832725,
-                                                                "centerY": 0.3255276017246191,
-                                                                "scale": 0.9034329449894554,
-                                                                "angle": 51.77488745615517,
+                                                                "centerX": -0.3696842396661257,
+                                                                "centerY": 0.040332978434417695,
+                                                                "scale": 0.4378122519489387,
+                                                                "angle": 91.05005208258353,
                                                                 "flipX": false,
                                                                 "flipY": false
                                                             },
                                                             "texture": {
                                                                 "className": "TextureFile",
                                                                 "params": {
-                                                                    "texName": "haeckel 06",
+                                                                    "texName": "arrow_yellow",
                                                                     "image": null,
                                                                     "showFrame": false,
                                                                     "interpolation": "linear",
@@ -243,17 +222,17 @@
                                                             "heightScale": 0,
                                                             "heightMap": null,
                                                             "transform": {
-                                                                "centerX": -0.33038419718445605,
-                                                                "centerY": -0.12016444668711379,
-                                                                "scale": 0.8306827181570974,
-                                                                "angle": 11.426644781025857,
+                                                                "centerX": 0.49156129814844307,
+                                                                "centerY": 0.0192745557729469,
+                                                                "scale": 0.46978059990954973,
+                                                                "angle": -89.75308826944092,
                                                                 "flipX": false,
                                                                 "flipY": false
                                                             },
                                                             "texture": {
                                                                 "className": "TextureFile",
                                                                 "params": {
-                                                                    "texName": "haeckel 07",
+                                                                    "texName": "arrow_red",
                                                                     "image": null,
                                                                     "showFrame": false,
                                                                     "interpolation": "linear",
@@ -362,9 +341,9 @@
                             {
                                 "className": "VisualizationImage",
                                 "params": {
-                                    "id": "images_haeckel",
+                                    "id": "yellow_arrow",
                                     "enabled": true,
-                                    "useSymmetry": true,
+                                    "useSymmetry": false,
                                     "opacity": 0.68,
                                     "sourceProducer": "images",
                                     "frame": "fit",
@@ -372,7 +351,7 @@
                                     "dataSource": "rgba",
                                     "useMipmap": false,
                                     "imageId": "images:img1",
-                                    "useCrown": true,
+                                    "useCrown": false,
                                     "useTilt": false,
                                     "patternTiltDirection": 0
                                 }
@@ -380,9 +359,9 @@
                             {
                                 "className": "VisualizationImage",
                                 "params": {
-                                    "id": "images_accent",
+                                    "id": "red_arrow",
                                     "enabled": true,
-                                    "useSymmetry": true,
+                                    "useSymmetry": false,
                                     "opacity": 0.5,
                                     "sourceProducer": "images",
                                     "frame": "fit",
@@ -607,11 +586,11 @@
                         }
                     },
                     "euclidean": {
-                        "centerX": 0,
-                        "centerY": 0,
-                        "zoom": 1,
+                        "centerX": 0.0023941890952822176,
+                        "centerY": 0.5646121051106066,
+                        "zoom": 2.4481995808135744,
                         "angle": 0,
-                        "aspect": 1
+                        "aspect": 0.9971458579434598
                     },
                     "options": {
                         "animation": true,

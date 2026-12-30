@@ -4,28 +4,13 @@
         "appName": "SymRenderer.Group_WP.ComposerEmpty.InversiveNavigator_v1",
         "fileFormatRelease": 1
     },
-    "binary_data": {
-        "file": "gl_img.json.bin",
-        "chunks": {
-            "PipelineManager.simData": {
-                "type": "Float32",
-                "byteOffset": 0,
-                "byteLength": 524288,
-                "meta": {
-                    "width": 256,
-                    "height": 256,
-                    "components": 2
-                }
-            }
-        }
-    },
     "params": {
         "files": {},
         "display": {
             "backgroundColor": "#090d16FF"
         },
         "recording": {
-            "animTime": 0,
+            "animTime": 12.550999999999954,
             "animSpeed": 1,
             "startFrame": 0,
             "endFrame": 100,
@@ -84,7 +69,7 @@
                                                         "params": {
                                                             "id": "GL initialization",
                                                             "enabled": true,
-                                                            "initType": "sym noise",
+                                                            "initType": "noise",
                                                             "colorInitType": "color patches",
                                                             "seed": 1,
                                                             "noiseForce": 0.5,
@@ -102,8 +87,8 @@
                                                             "id": "GL simulation",
                                                             "enabled": true,
                                                             "preset": "Preset 5 (Critical)",
-                                                            "alpha": 0.84,
-                                                            "beta": 0.84,
+                                                            "alpha": 1.4598854692,
+                                                            "beta": 0.1740003246,
                                                             "alphaGradient": 0,
                                                             "betaGradient": 0,
                                                             "stepsCount": 3,
@@ -141,13 +126,7 @@
                                                     }
                                                 ]
                                             }
-                                        },
-                                        "buffer": {
-                                            "width": 256,
-                                            "height": 256,
-                                            "binaryData": "PipelineManager.simData"
-                                        },
-                                        "auxBuffers": null
+                                        }
                                     }
                                 }
                             }
@@ -196,17 +175,17 @@
                                                             "heightScale": 0,
                                                             "heightMap": null,
                                                             "transform": {
-                                                                "centerX": 0,
-                                                                "centerY": 0,
-                                                                "scale": 1,
-                                                                "angle": 0,
+                                                                "centerX": -0.32609442193662636,
+                                                                "centerY": 0.192551271096773,
+                                                                "scale": 0.2507335559495023,
+                                                                "angle": 81.6370942413455,
                                                                 "flipX": false,
                                                                 "flipY": false
                                                             },
                                                             "texture": {
                                                                 "className": "TextureFile",
                                                                 "params": {
-                                                                    "texName": "haeckel 01",
+                                                                    "texName": "arrow_white",
                                                                     "image": null,
                                                                     "showFrame": false,
                                                                     "interpolation": "linear",
@@ -297,7 +276,7 @@
                                     },
                                     "dataSource": "u",
                                     "imageChannel": "rgba",
-                                    "colormap": "red blue 2",
+                                    "colormap": "violet-orange 1",
                                     "customColormap": null,
                                     "minValue": 0,
                                     "maxValue": 1,
@@ -454,10 +433,10 @@
             "group": {
                 "className": "Group_WP",
                 "params": {
-                    "type": "333",
-                    "domainShape": "3a-3c-3b-3c rhombus",
-                    "a": 0.6,
-                    "b": 0.6,
+                    "type": "22X",
+                    "domainShape": "default",
+                    "a": 0.35000000000000003,
+                    "b": 0.38,
                     "c": 0,
                     "angle_a": 0,
                     "angle_b": 60
@@ -542,11 +521,11 @@
                         }
                     },
                     "euclidean": {
-                        "centerX": 0,
-                        "centerY": 0,
-                        "zoom": 1,
+                        "centerX": 0.08541303826283879,
+                        "centerY": -0.20768128694160382,
+                        "zoom": 2.7019698294521564,
                         "angle": 0,
-                        "aspect": 1
+                        "aspect": 1.242570281124498
                     },
                     "options": {
                         "animation": true,
