@@ -1,21 +1,21 @@
 export const COMPOSER_EXAMPLES = [
     {
-        id: 'gl_and_haeckel',
-        label: 'GL Waves + Haeckel',
-        jsonUrl: 'presets/gl_and_haeckel.json',
-        thumbUrl: 'img/gl_and_haeckel.svg',
+        id: 'gl_img',
+        label: 'GL Waves + Image',
+        jsonUrl: 'presets/gl_img.json',
+        thumbUrl: 'presets/gl_img.json.png',
     },
     {
-        id: 'gs_and_images',
+        id: 'gs_images',
         label: 'Gray-Scott + 2 Images',
-        jsonUrl: 'presets/gs_and_images.json',
-        thumbUrl: 'img/gs_and_images.svg',
+        jsonUrl: 'presets/gs_images.json',
+        thumbUrl: 'presets/gs_images.json.png',
     },
     {
-        id: 'dual_pde_and_image',
-        label: 'Dual PDE + Image',
-        jsonUrl: 'presets/dual_pde_and_image.json',
-        thumbUrl: 'img/dual_pde_and_image.svg',
+        id: 'gl_gs_img',
+        label: 'Dual PDE: GL + GS + Image',
+        jsonUrl: 'presets/gl_gs_img.json',
+        thumbUrl: 'presets/gl_gs_img.json.png',
     },
 ];
 

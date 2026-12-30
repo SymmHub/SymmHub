@@ -89,7 +89,7 @@ function GrayScottInitializer(options = {}) {
         killCoeff:    options.killCoeff    ?? 0.0609,
         noiseParams: {
             noiseCell:           options.noiseCell           ?? 0.2,
-            noiseFactor:         options.noiseFactor         ?? 0.3,
+            noiseFactor:         options.noiseFactor         ?? -0.4,
             noiseX:              options.noiseX              ?? 0,
             noiseY:              options.noiseY              ?? 0,
             noiseCapSizeX:       options.noiseCapSizeX       ?? 0.2,
