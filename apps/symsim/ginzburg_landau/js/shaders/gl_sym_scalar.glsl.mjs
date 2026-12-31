@@ -21,6 +21,7 @@ uniform bool  uPhaseTwist;
 uniform int   uTwistOrder;
 uniform int   uIterations;
 uniform float uSymMix;
+uniform int   uSubstepHalo;  // 0 = full domain, >0 = fold only within uSubstepHalo px of F
 
 vec2 glApplyInverseTwist(vec2 z, uvec4 invPerm, int order) {
     if (order < 2) return z;
@@ -47,7 +48,12 @@ void main() {
             outColor = mix(origVal, vec4(0.0), uSymMix);
             return;
         }
-        vec4 symVal = glSample(uSource, fg.xy);
+        // Thin-halo optimization: skip pixels far outside F during intermediate substeps
+        if (uSubstepHalo > 0 && fg.w > 2.0 + float(uSubstepHalo) + 0.5) {
+            outColor = origVal;
+            return;
+        }
+        vec4 symVal = glSampleBicubic(uSource, fg.xy);
         if (uPhaseTwist) {
             uvec4 invPerm = texelFetch(uFoldPerm, I, 0);
             symVal.xy = glApplyInverseTwist(symVal.xy, invPerm, uTwistOrder);
@@ -91,7 +97,7 @@ void main() {
         outColor = mix(origVal, vec4(0.0), uSymMix);
         return;
     }
-    vec4 symVal = glSample(uSource, uv0);
+    vec4 symVal = glSampleBicubic(uSource, uv0);
     outColor = mix(origVal, symVal, uSymMix);
 }
 `;

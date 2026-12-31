@@ -299,7 +299,7 @@ function GLSymmetrizationWorker(options = {}) {
 
     // ── GPU Symmetrization Passes ─────────────────────────────────────────────
 
-    function symScalarBuffer(buffer, ctx, manualFilter) {
+    function symScalarBuffer(buffer, ctx, manualFilter, substepHalo = 0) {
         const gl = mGLCtx.gl;
         const prog = GL_programs.getProgram(gl, 'glSymScalar');
         if (!prog) return;
@@ -347,13 +347,14 @@ function GLSymmetrizationWorker(options = {}) {
             uTwistOrder:   twistState ? twistState.n : 0,
             uIterations:   mConfig.symIterations,
             uSymMix:       Number.isFinite(Number(mConfig.symMix)) ? Math.min(1, Math.max(0, Number(mConfig.symMix))) : 1.0,
+            uSubstepHalo:  substepHalo | 0,
             uManualFilter: manualFilter,
         });
         prog.blit(buffer.write);
         buffer.swap();
     }
 
-    function symColorLayers(ctx, manualFilter) {
+    function symColorLayers(ctx, manualFilter, substepHalo = 0) {
         const layers = ctx.getLayersBuffer ? ctx.getLayersBuffer() : null;
         const cs = ctx.getColorSymState ? ctx.getColorSymState() : null;
         if (!layers || !cs || !cs.active) return;
@@ -400,6 +401,7 @@ function GLSymmetrizationWorker(options = {}) {
                     uSliceIndex:   s,
                     uLayerCount:   layers.layerCount,
                     uSymMix:       Number.isFinite(Number(mConfig.symMix)) ? Math.min(1, Math.max(0, Number(mConfig.symMix))) : 1.0,
+                    uSubstepHalo:  substepHalo | 0,
                     uManualFilter: manualFilter,
                 });
                 prog.blit(layers.writeFBOs[s]);
@@ -436,21 +438,24 @@ function GLSymmetrizationWorker(options = {}) {
         }
     }
 
-    function process(buffer, time, simCtx, which = 'all') {
+    function process(buffer, time, simCtx, which = 'all', opt = {}) {
         if (!mConfig.enabled) return;
         if (!mGLCtx || !mGroup || !mGroupDataSampler) return;
         if (mGroupDirty) uploadGroupData();
 
         const ctx = simCtx || mSimCtx;
         const manualFilter = !!(ctx && ctx.usesManualFilter && ctx.usesManualFilter());
+        const substepHalo = (which === 'substep' && Number.isFinite(Number(opt?.haloRadius)) && Number(opt.haloRadius) > 0)
+            ? (Number(opt.haloRadius) | 0)
+            : 0;
 
         if (ctx && typeof ctx.isColorSymActive === 'function' && ctx.isColorSymActive()) {
-            symColorLayers(ctx, manualFilter);
+            symColorLayers(ctx, manualFilter, substepHalo);
             if (which !== 'substep') {
                 ctx.syncPreviewBuffer?.();
             }
         } else if (buffer) {
-            symScalarBuffer(buffer, ctx, manualFilter);
+            symScalarBuffer(buffer, ctx, manualFilter, substepHalo);
         }
     }
 

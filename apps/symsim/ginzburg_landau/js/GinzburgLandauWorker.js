@@ -282,7 +282,8 @@ function GinzburgLandauWorker(options = {}) {
             // Re-symmetrize ghost halo inside the substep loop (skip last step since
             // GLSymmetrizationWorker runs right after GinzburgLandauWorker in the pipeline)
             if (activeSym && symEvery > 0 && ((i + 1) % symEvery === 0) && (i + 1) < stepsCount) {
-                ctx.applySymmetry('substep', { silent: true });
+                const haloRadius = Math.min(16, Math.max(3, symEvery + 2));
+                ctx.applySymmetry('substep', { silent: true, haloRadius });
             }
         }
 
@@ -369,7 +370,8 @@ function GinzburgLandauWorker(options = {}) {
             buffer.swap();
 
             if (activeSym && symEvery > 0 && ((i + 1) % symEvery === 0) && (i + 1) < stepsCount) {
-                ctx.applySymmetry('substep', { silent: true });
+                const haloRadius = Math.min(16, Math.max(3, symEvery + 2));
+                ctx.applySymmetry('substep', { silent: true, haloRadius });
             }
         }
     }

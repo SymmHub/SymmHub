@@ -37,7 +37,7 @@ uvec4 glDirectInvertPerm(uvec4 perm, uint n) {
 
 vec2 sampleLayerDirect(vec2 uv, int idx) {
     int s = idx / 2;
-    vec4 v = glSampleArray(uGLLayers, uv, s);
+    vec4 v = glSampleBicubicArray(uGLLayers, uv, s);
     return ((idx - s * 2) == 0) ? v.xy : v.zw;
 }
 

@@ -135,5 +135,66 @@ vec4 glSampleArray(highp sampler2DArray sam, vec2 uv, int slice) {
     return texture(sam, vec3(uv, float(slice)));
 }
 
+float glCatmullWeight(float x) {
+    float ax = abs(x);
+    if (ax <= 1.0) return (1.5 * ax - 2.5) * ax * ax + 1.0;
+    if (ax < 2.0)  return ((-0.5 * ax + 2.5) * ax - 4.0) * ax + 2.0;
+    return 0.0;
+}
+
+// Unclamped texelFetch-based Catmull-Rom bicubic sampling: preserves complex
+// wave amplitude (~100x less damping than bilinear at k=0.23 rad/px), is exact
+// at texel centers, does not flatten local crests/troughs, and works without
+// OES_texture_float_linear.
+vec4 glSampleBicubic(sampler2D sam, vec2 uv) {
+    ivec2 sz = textureSize(sam, 0);
+    vec2 pos = clamp(uv, vec2(0.0), vec2(1.0)) * vec2(sz) - vec2(0.5);
+    ivec2 base = ivec2(floor(pos));
+    vec2 f = pos - floor(pos);
+    float wx[4];
+    float wy[4];
+    for (int i = 0; i < 4; i++) {
+        wx[i] = glCatmullWeight(float(i - 1) - f.x);
+        wy[i] = glCatmullWeight(float(i - 1) - f.y);
+    }
+    ivec2 maxPx = sz - ivec2(1);
+    vec4 sum = vec4(0.0);
+    for (int j = 0; j < 4; j++) {
+        int cy = clamp(base.y + j - 1, 0, maxPx.y);
+        vec4 row = vec4(0.0);
+        for (int i = 0; i < 4; i++) {
+            int cx = clamp(base.x + i - 1, 0, maxPx.x);
+            row += texelFetch(sam, ivec2(cx, cy), 0) * wx[i];
+        }
+        sum += row * wy[j];
+    }
+    return sum;
+}
+
+vec4 glSampleBicubicArray(highp sampler2DArray sam, vec2 uv, int slice) {
+    ivec2 sz = textureSize(sam, 0).xy;
+    vec2 pos = clamp(uv, vec2(0.0), vec2(1.0)) * vec2(sz) - vec2(0.5);
+    ivec2 base = ivec2(floor(pos));
+    vec2 f = pos - floor(pos);
+    float wx[4];
+    float wy[4];
+    for (int i = 0; i < 4; i++) {
+        wx[i] = glCatmullWeight(float(i - 1) - f.x);
+        wy[i] = glCatmullWeight(float(i - 1) - f.y);
+    }
+    ivec2 maxPx = sz - ivec2(1);
+    vec4 sum = vec4(0.0);
+    for (int j = 0; j < 4; j++) {
+        int cy = clamp(base.y + j - 1, 0, maxPx.y);
+        vec4 row = vec4(0.0);
+        for (int i = 0; i < 4; i++) {
+            int cx = clamp(base.x + i - 1, 0, maxPx.x);
+            row += texelFetch(sam, ivec3(cx, cy, slice), 0) * wx[i];
+        }
+        sum += row * wy[j];
+    }
+    return sum;
+}
+
 #endif
 `;

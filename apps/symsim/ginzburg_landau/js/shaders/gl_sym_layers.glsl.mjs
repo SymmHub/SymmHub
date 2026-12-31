@@ -7,7 +7,8 @@
  * Uses the precomputed simulation-grid Fold LUT (uFoldGeom + uFoldPerm):
  *   - domainFlag == 1 (inside F) : preserves exact original texel (zero interior blur)
  *   - domainFlag == 0 (unreachable): damps toward 0 by uSymMix
- *   - domainFlag == 2 (folded halo): samples A_{invPerm[k]}(uv0) with zero folding loops
+ *   - domainFlag >= 2 (outside F): samples A_{invPerm[k]}(uv0) with Catmull-Rom bicubic
+ *     and zero folding loops (skipping far pixels when uSubstepHalo > 0)
  *
  * Requires prior fragments: permutations24, GL_common.
  */
@@ -22,10 +23,11 @@ uniform highp usampler2D     uFoldPerm;
 uniform int   uSliceIndex;
 uniform int   uLayerCount;
 uniform float uSymMix;
+uniform int   uSubstepHalo;  // 0 = full domain, >0 = fold only within uSubstepHalo px of F
 
 vec2 sampleLayerAt(vec2 uv, int idx) {
     int s = idx / 2;
-    vec4 v = glSampleArray(uGLLayers, uv, s);
+    vec4 v = glSampleBicubicArray(uGLLayers, uv, s);
     return ((idx - s * 2) == 0) ? v.xy : v.zw;
 }
 
@@ -43,6 +45,12 @@ void main() {
     // Unreachable outside domain -> damp toward 0
     if (fg.w < 0.5) {
         outColor = mix(origVal, vec4(0.0), uSymMix);
+        return;
+    }
+
+    // Thin-halo optimization: skip pixels far outside F during intermediate substeps
+    if (uSubstepHalo > 0 && fg.w > 2.0 + float(uSubstepHalo) + 0.5) {
+        outColor = origVal;
         return;
     }
 

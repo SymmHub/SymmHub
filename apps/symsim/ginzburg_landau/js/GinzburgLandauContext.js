@@ -812,6 +812,7 @@ export function createGinzburgLandauContext(api = {}) {
             uFastPermEnabled: !!(permUni.uFastPermEnabled && permUni.uFastPermData),
             uFastPermData:    fastPermTex,
             uIterations:      iterations | 0,
+            uPixelWorld:      2.0 / Math.max(1, Math.min(w, h)),
             uNoFastFold:      false,
             uMetricKind:      mp.kind,
             uMetricCenter:    mp.center,

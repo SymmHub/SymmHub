@@ -160,6 +160,43 @@ function migrateColorStylingToField(data) {
     else children.unshift(fieldEntry);
 }
 
+function upgradePipelineSymWorker(pipe) {
+    if (!pipe || pipe.className !== 'PipelineManager') return;
+    const workers = pipe.params?.workers?.params?.children;
+    if (!Array.isArray(workers)) return;
+    for (const w of workers) {
+        if (w && w.className === 'SymmetrizationWorker') {
+            console.log(`${MYNAME}: upgrading legacy SymmetrizationWorker to GLSymmetrizationWorker`);
+            w.className = 'GLSymmetrizationWorker';
+            if (!w.params || typeof w.params !== 'object') w.params = {};
+        }
+    }
+}
+
+/**
+ * Upgrade legacy generic SymmetrizationWorker inside Ginzburg-Landau pipelines
+ * (both standalone patternParams and Composer ProducerSlots) to
+ * GLSymmetrizationWorker (Fold LUT >= 48 iters, zero interior blur, thin-halo substeps).
+ */
+function upgradeLegacySymWorker(data) {
+    const pattern = data?.params?.pattern;
+    if (!pattern) return;
+    upgradePipelineSymWorker(pattern.patternParams);
+
+    const slots = pattern.producers?.params?.children ?? pattern.producers?.children;
+    if (Array.isArray(slots)) {
+        for (const slot of slots) {
+            const sp = slot?.className === 'ProducerSlot' ? slot.params : slot;
+            const prod = sp?.producer;
+            if (!prod || prod.className !== 'PipelineManager') continue;
+            const workers = prod.params?.workers?.params?.children;
+            const isGL = (sp?.typeId === 'ginzburg_landau')
+                || (Array.isArray(workers) && workers.some(w => w?.className === 'GinzburgLandauWorker'));
+            if (isGL) upgradePipelineSymWorker(prod);
+        }
+    }
+}
+
 function upgrade(data) {
     const pattern = data?.params?.pattern;
     if (!pattern) return;
@@ -168,6 +205,7 @@ function upgrade(data) {
     if (isOldGLFormat(pp)) {
         upgradeOldGLFormat(pattern, pp);
     }
+    upgradeLegacySymWorker(data);
     migrateColorStylingToField(data);
 }
 

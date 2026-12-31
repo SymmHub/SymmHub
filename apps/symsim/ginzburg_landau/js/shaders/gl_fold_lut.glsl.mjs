@@ -6,7 +6,9 @@
  *   Attachment 0 (outGeom, RGBA32F):
  *     .xy = folded uv0 in [0, 1]^2 (or own uv when strictly inside F)
  *     .z  = conformal metric factor mu(p)^2
- *     .w  = domain flag: 0.0 = unreachable, 1.0 = strictly inside F, 2.0 = folded halo
+ *     .w  = domain flag: 0.0 = unreachable, 1.0 = strictly inside F,
+ *           >= 2.0 = folded outside F encoded as 2.0 + haloDistPx (1..64 conservative
+ *           Euclidean distance in texels to F, so substep passes can skip far pixels)
  *   Attachment 1 (outPerm, RGBA32UI):
  *     packed invPerm (uvec4, cosets) mapping destination layer k -> source layer invPerm[k]
  *
@@ -23,6 +25,7 @@ layout(location = 1) out uvec4 outPerm;
 uniform sampler2D uGroupData;
 uniform uint uPermSize;
 uniform int  uIterations;
+uniform float uPixelWorld;
 
 uvec4 glInvertPerm(uvec4 perm, uint n) {
     uvec4 inv = uvec4(0u);
@@ -55,11 +58,13 @@ void main() {
     int domainSplanesOffset = domainOffset + 1;
 
     bool alreadyInside = true;
+    float maxWallDist = 0.0;
     for (int g = 0; g < domainSize; g++) {
         iSPlane sp = fetchSplane(uGroupData, domainSplanesOffset + g * 2);
-        if (iDistance(sp, pnt) > INSIDE_EPS && inWallBounds(uGroupData, wallsOffset, g, pnt)) {
+        float d = iDistance(sp, pnt);
+        if (d > INSIDE_EPS && inWallBounds(uGroupData, wallsOffset, g, pnt)) {
             alreadyInside = false;
-            break;
+            maxWallDist = max(maxWallDist, d);
         }
     }
     if (alreadyInside) {
@@ -91,7 +96,9 @@ void main() {
         return;
     }
 
-    outGeom = vec4(uv0, mu2, 2.0);
+    float pxSize = max(uPixelWorld, 1e-6);
+    float distPx = clamp(ceil(maxWallDist / pxSize), 1.0, 64.0);
+    outGeom = vec4(uv0, mu2, 2.0 + distPx);
     outPerm = (uPermSize > 1u) ? glInvertPerm(currentPerm, uPermSize) : uvec4(0u);
 }
 `;

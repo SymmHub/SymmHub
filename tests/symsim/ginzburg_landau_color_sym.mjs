@@ -1528,4 +1528,148 @@ function approx(a, b, eps = 1e-9, msg = '') {
     console.log('  PASS  Phase 5 GinzburgLandauUpgradeData migration (idempotent) & external getColorStyle');
 }
 
+// ═════════════════════════════════════════════════════════════════════════════
+// 16. Catmull-Rom bicubic sampling, thin-halo substeps, SymmetrizationWorker
+//     upgrade, visualization bicubic & Group_Spherical centered:false metric
+// ═════════════════════════════════════════════════════════════════════════════
+{
+    const glCommonSrc  = readFileSync(join(ROOT, 'apps/symsim/ginzburg_landau/js/shaders/gl_common.glsl.mjs'), 'utf8');
+    const glFoldSrc    = readFileSync(join(ROOT, 'apps/symsim/ginzburg_landau/js/shaders/gl_fold_lut.glsl.mjs'), 'utf8');
+    const glSymScalSrc = readFileSync(join(ROOT, 'apps/symsim/ginzburg_landau/js/shaders/gl_sym_scalar.glsl.mjs'), 'utf8');
+    const glSymLaySrc  = readFileSync(join(ROOT, 'apps/symsim/ginzburg_landau/js/shaders/gl_sym_layers.glsl.mjs'), 'utf8');
+    const glSymDirSrc  = readFileSync(join(ROOT, 'apps/symsim/ginzburg_landau/js/shaders/gl_sym_layers_direct.glsl.mjs'), 'utf8');
+    const symSampSrc   = readFileSync(join(ROOT, 'lib/shaders/symSamplerShader.glsl.mjs'), 'utf8');
+    const texUtilsSrc  = readFileSync(join(ROOT, 'lib/shaders/texUtils.glsl.mjs'), 'utf8');
+    const fieldSampSrc = readFileSync(join(ROOT, 'lib/shaders/fieldSample.glsl.mjs'), 'utf8');
+    const densitySrc   = readFileSync(join(ROOT, 'lib/shaders/densityLayers.glsl.mjs'), 'utf8');
+
+    assert.ok(glCommonSrc.includes('glSampleBicubic(') && glCommonSrc.includes('glSampleBicubicArray('), 'gl_common must define Catmull-Rom bicubic helpers');
+    assert.ok(glSymScalSrc.includes('glSampleBicubic(uSource,') && glSymScalSrc.includes('uSubstepHalo'), 'gl_sym_scalar must use bicubic and support uSubstepHalo');
+    assert.ok(glSymLaySrc.includes('glSampleBicubicArray(uGLLayers,') && glSymLaySrc.includes('uSubstepHalo'), 'gl_sym_layers must use bicubic and support uSubstepHalo');
+    assert.ok(glSymDirSrc.includes('glSampleBicubicArray(uGLLayers,'), 'gl_sym_layers_direct must use bicubic');
+    assert.ok(glFoldSrc.includes('uPixelWorld') && glFoldSrc.includes('2.0 + distPx'), 'gl_fold_lut must encode halo distance in outGeom.w');
+    assert.ok(symSampSrc.includes('symSampleBicubicClamped('), 'symSamplerShader must use clamped Catmull-Rom bicubic');
+    assert.ok(texUtilsSrc.includes('#define INTERP_BICUBIC 3') && texUtilsSrc.includes('texture_bicubic('), 'texUtils must define INTERP_BICUBIC');
+    assert.ok(fieldSampSrc.includes('#define INTERP_BICUBIC 3') && fieldSampSrc.includes('fieldSampleBicubic2D(') && fieldSampSrc.includes('fieldSampleBicubicArray('), 'fieldSample must support INTERP_BICUBIC');
+    assert.ok(densitySrc.includes('layersBicubic(') && densitySrc.includes('sampleCellHitsBicubic('), 'densityLayers must support INTERP_BICUBIC');
+
+    const { InterpolationNames, getInterpolationId } = await import('../../lib/symhublib/interpolation.js');
+    assert.deepEqual(InterpolationNames, ['linear', 'biquadratic', 'box', 'bicubic']);
+    assert.equal(getInterpolationId('linear'), 0);
+    assert.equal(getInterpolationId('biquadratic'), 1);
+    assert.equal(getInterpolationId('box'), 2);
+    assert.equal(getInterpolationId('bicubic'), 3);
+
+    // Upgrade legacy SymmetrizationWorker -> GLSymmetrizationWorker (standalone)
+    const legacyStandalone = {
+        params: {
+            pattern: {
+                patternParams: {
+                    className: 'PipelineManager',
+                    params: {
+                        workers: {
+                            className: 'ObjArray',
+                            params: {
+                                id: 'workers',
+                                children: [
+                                    { className: 'GinzburgLandauWorker', params: { alpha: 1.5, beta: 0.2 } },
+                                    { className: 'SymmetrizationWorker', params: { enabled: true, symIterations: 2, symMix: 1 } },
+                                ],
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    };
+    GinzburgLandauUpgradeData.upgrade(legacyStandalone);
+    const upgW = legacyStandalone.params.pattern.patternParams.params.workers.params.children[1];
+    assert.equal(upgW.className, 'GLSymmetrizationWorker', 'standalone SymmetrizationWorker must upgrade to GLSymmetrizationWorker');
+    assert.equal(upgW.params.symIterations, 2);
+    assert.equal(upgW.params.enabled, true);
+
+    // Upgrade inside Composer ProducerSlot (leaves non-GL slots untouched)
+    const legacyComposer = {
+        params: {
+            pattern: {
+                producers: {
+                    className: 'ObjArray',
+                    params: {
+                        id: 'producers',
+                        children: [
+                            {
+                                className: 'ProducerSlot',
+                                params: {
+                                    id: 'gl',
+                                    typeId: 'ginzburg_landau',
+                                    producer: {
+                                        className: 'PipelineManager',
+                                        params: {
+                                            workers: {
+                                                className: 'ObjArray',
+                                                params: {
+                                                    id: 'workers',
+                                                    children: [
+                                                        { className: 'GinzburgLandauWorker', params: {} },
+                                                        { className: 'SymmetrizationWorker', params: { enabled: true, symIterations: 3, symMix: 1 } },
+                                                    ],
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                            {
+                                className: 'ProducerSlot',
+                                params: {
+                                    id: 'other',
+                                    typeId: 'gray_scott',
+                                    producer: {
+                                        className: 'PipelineManager',
+                                        params: {
+                                            workers: {
+                                                className: 'ObjArray',
+                                                params: {
+                                                    id: 'workers',
+                                                    children: [
+                                                        { className: 'GrayScottWorker', params: {} },
+                                                        { className: 'SymmetrizationWorker', params: { enabled: true, symIterations: 2 } },
+                                                    ],
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        ],
+                    },
+                },
+            },
+        },
+    };
+    GinzburgLandauUpgradeData.upgrade(legacyComposer);
+    const compSlots = legacyComposer.params.pattern.producers.params.children;
+    assert.equal(compSlots[0].params.producer.params.workers.params.children[1].className, 'GLSymmetrizationWorker', 'GL Composer slot must upgrade SymmetrizationWorker');
+    assert.equal(compSlots[1].params.producer.params.workers.params.children[1].className, 'SymmetrizationWorker', 'non-GL Composer slot must remain untouched');
+
+    // Group_Spherical nn / *nn with centered:false must resolve to spherical (not halfplane/kleinian)
+    const { Group_Spherical, Group_Rosette, groupGeometry } = await import('../../lib/grouplib/modules.js');
+    for (const type of ['nn', '*nn']) {
+        const gOff = new Group_Spherical({ type, n: 6, subtype: 0, centered: false }).getGroup();
+        const geomOff = groupGeometry(gOff);
+        assert.equal(geomOff.kind, 'spherical', `Group_Spherical ${type} centered:false must be spherical, got ${geomOff.kind}`);
+        assert.ok(Math.hypot(geomOff.c[0], geomOff.c[1]) < 1e-6, `Group_Spherical ${type} centered:false center must be (0,0)`);
+        assert.ok(Math.abs(geomOff.R - 1.0) < 1e-6, `Group_Spherical ${type} centered:false R must be 1`);
+        const mpOff = resolveMetricParams(gOff, 'auto', 1.0);
+        assert.equal(mpOff.kindName, 'spherical', `resolveMetricParams for ${type} centered:false must be spherical`);
+
+        const gOn = new Group_Spherical({ type, n: 6, subtype: 0, centered: true }).getGroup();
+        assert.equal(groupGeometry(gOn).kind, 'euclidean', `Group_Spherical ${type} centered:true stays euclidean`);
+    }
+    const gRos = new Group_Rosette({ type: '*n', n: 5 }).getGroup();
+    assert.equal(groupGeometry(gRos).kind, 'euclidean', 'Group_Rosette *5 stays euclidean');
+
+    console.log('  PASS  Bicubic symmetrization/display, thin-halo substeps, SymmetrizationWorker upgrade & spherical nn/*nn');
+}
+
 console.log('\ntests/symsim/ginzburg_landau_color_sym.mjs: ALL PASSED');
