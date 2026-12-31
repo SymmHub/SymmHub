@@ -1,11 +1,14 @@
 /*
-  The user's switch of the sphere view keeps the view (docs/navigation_modes_plan.md,
-  outside the repository, section 3.5 and phase 3; InversiveNavigator.switchSphereView):
-  on, the tiling point at the canvas centre and the scale there stay (the camera's pan and
-  zoom go into the Moebius transform, the camera shows the whole globe, its turn kept);
-  off, the same (the camera at the view plane point the centre showed, the scale the mean
-  of the globe map's two); on, off, on gives back the first on; far out the centre is
-  folded home by the group first; one undo step a switch; setSphereView stays as it was.
+  The user's switch of the sphere view works strictly in world coordinates
+  (InversiveNavigator.switchSphereView):
+  - inversive.itrans, the document view, and the back place are never modified.
+  - With identity itrans, world (±1, 0) map to (±1, 0, 0) on the unit sphere and
+    back to (±1, 0) in 2D.
+  - On: the 2D camera is remembered and the unit globe is fitted to the canvas
+    (centre 0, zoom = 0.9 * min(1, H / W)), keeping the camera angle.
+  - Off: the remembered 2D camera is restored (or left unchanged when the view
+    started in sphere view).
+  - One undo step per switch; setSphereView leaves the camera untouched.
 
   Run:
     node tests/symhublib/sphere_switch.mjs
@@ -16,8 +19,8 @@ globalThis.localStorage = globalThis.localStorage || storage;
 globalThis.window = globalThis.window || { addEventListener(){}, localStorage: storage };
 
 const { InversiveNavigator } = await import('../../lib/symhublib/InversiveNavigator.js');
-const { iSphere, iPoint, CrownCalculator } = await import('../../lib/symhublib/modules.js');
-const { Group_WP, Group_KLM } = await import('../../lib/grouplib/grouplib.js');
+const { iSphere } = await import('../../lib/symhublib/modules.js');
+const { Group_WP, Group_KLM, Group_Spherical } = await import('../../lib/grouplib/grouplib.js');
 
 let failed = 0, checks = 0;
 function check(ok, what) {
@@ -33,9 +36,10 @@ const fmt = (p) => p ? `(${p[0].toFixed(9)}, ${p[1].toFixed(9)})` : 'null';
 
 const WP = new Group_WP({ type: '632' }).getGroup();
 const HYP = new Group_KLM({ K: 2, L: 3, M: 7 }).getGroup();
+const SPH225 = new Group_Spherical({ type: '22n', n: 5, subtype: 0, centered: false }).getGroup();
 
 const W = 800, H = 500;
-const C = [W/2, H/2];
+const C = [W / 2, H / 2];
 function makeNav({ mode = 'screen', group = WP, sphere = false, itrans = [], cam = [0, 0, 1, 0] } = {}) {
     const canvas = { width: W, height: H, clientWidth: W, clientHeight: H };
     const nav = new InversiveNavigator({});
@@ -52,227 +56,129 @@ function makeNav({ mode = 'screen', group = WP, sphere = false, itrans = [], cam
     return nav;
 }
 const world = (nav, s) => { const r = nav.screenToWorld(s); return r ? r.pnt : null; };
-// the derivative of the pixel-to-world map at the pixel s, by central differences: [d/dx, d/dy]
-function jacobian(nav, s, h = 1) {
-    const d = (a, b) => [(b[0] - a[0])/(2*h), (b[1] - a[1])/(2*h)];
-    return [d(world(nav, [s[0] - h, s[1]]), world(nav, [s[0] + h, s[1]])),
-            d(world(nav, [s[0], s[1] - h]), world(nav, [s[0], s[1] + h]))];
-}
-const det = (J) => J[0][0]*J[1][1] - J[0][1]*J[1][0];
-function sameJacobian(A, B, rel) {
-    const n = Math.hypot(A[0][0], A[0][1], A[1][0], A[1][1]);
-    return [0, 1].every(i => [0, 1].every(j => Math.abs(A[i][j] - B[i][j]) <= rel*n));
-}
 const camera = (nav) => { const ct = nav.canvasTransform; return [...ct.getCenter(), ct.getZoom()[0], ct.getAngle()]; };
-const FIT = 0.9*Math.min(1, H/W);
+const FIT = 0.9 * Math.min(1, H / W);
 
-// 1. on: the centre's tiling point and the scale there, a wallpaper and a hyperbolic group with M
-for (const [name, group, itrans] of [['wallpaper', WP, []], ['wallpaper, M an inversion', WP, [iSphere([1.5, 0.5, 0, 1])]],
-                                     ['hyperbolic', HYP, [iSphere([0.2, -0.3, 0, 0.9])]]]) {
+// 1. on/off leaves itrans untouched and restores the 2D camera exactly
+for (const [name, group, itrans] of [
+    ['wallpaper', WP, []],
+    ['wallpaper, M an inversion', WP, [iSphere([1.5, 0.5, 0, 1])]],
+    ['hyperbolic', HYP, [iSphere([0.2, -0.3, 0, 0.9])]],
+    ['spherical 225', SPH225, []],
+]) {
     const nav = makeNav({ group, itrans, cam: [0.37, -0.21, 2.5, 20] });
-    const w0 = world(nav, C), J0 = jacobian(nav, C);
-    const angle = nav.canvasTransform.getAngle();
+    const cam0 = camera(nav);
+    const it0 = JSON.stringify(nav.config.inversive.itrans);
     check(nav.switchSphereView(true) === true, `${name}: switched on`);
-    const w1 = world(nav, C), J1 = jacobian(nav, C);
-    check(nav.getSphereView(), `${name}: the sphere view is on`);
-    check(nearPnt(w1, w0, 1e-9), `${name}: on keeps the centre's tiling point ${fmt(w0)}: ${fmt(w1)}`);
-    check(sameJacobian(J0, J1, 1e-4), `${name}: on keeps the scale and turn at the centre (${JSON.stringify(J0)} / ${JSON.stringify(J1)})`);
-    const cam = camera(nav);
-    check(nearPnt(cam, [0, 0], 0) && near(cam[2], FIT, 1e-12) && near(cam[3], angle, 1e-12),
-          `${name}: the camera shows the whole globe, its turn kept: ${cam}`);
+    check(nav.getSphereView(), `${name}: sphere view is on`);
+    check(JSON.stringify(nav.config.inversive.itrans) === it0, `${name}: on leaves itrans untouched`);
+    const camOn = camera(nav);
+    check(nearPnt(camOn, [0, 0], 0) && near(camOn[2], FIT, 1e-12) && near(camOn[3], cam0[3], 1e-12),
+          `${name}: camera fits the whole unit globe with angle kept: ${camOn}`);
     check(nav.switched.length === 1, `${name}: one undo step`);
+
+    check(nav.switchSphereView(false) === true, `${name}: switched off`);
+    check(!nav.getSphereView(), `${name}: sphere view is off`);
+    check(JSON.stringify(nav.config.inversive.itrans) === it0, `${name}: off leaves itrans untouched`);
+    check(camera(nav).every((x, i) => near(x, cam0[i], 1e-12)),
+          `${name}: off restores the exact 2D camera: ${camera(nav)} vs ${cam0}`);
 }
 
-// 2. off: the same at the centre of the globe and away from it
-for (const d of [[0, 0], [0.3, 0.2], [-0.55, 0.6]]) {
-    const nav = makeNav({ sphere: true, itrans: [iSphere([1.5, 0.5, 0, 1])], cam: [d[0], d[1], 1.7, -35] });
-    const w0 = world(nav, C), J0 = jacobian(nav, C, 0.25);
+// 2. world-coordinate mapping: (±1, 0) <-> (±1, 0, 0) on the unit sphere, and repeated ON/OFF stays exact
+{
+    const nav = makeNav({ mode: 'spherical', group: SPH225, cam: [0, 0, 1, 0] });
+    nav.switchSphereView(true);
+    check(nearPnt(nav.tilingToView([-1, 0]), [-1, 0], 1e-12), 'on: (-1, 0) stays at (-1, 0) in view plane');
+    check(nearPnt(nav.tilingToView([1, 0]), [1, 0], 1e-12), 'on: (1, 0) stays at (1, 0) in view plane');
+    const sRight = nav.worldToScreen([1, 0]);
+    const sLeft = nav.worldToScreen([-1, 0]);
+    check(nearPnt(nav.canvasTransform.screen2world(sRight), [1, 0], 1e-12), 'on: (1, 0) sits at disk rim (+1, 0) -> (1, 0, 0)');
+    check(nearPnt(nav.canvasTransform.screen2world(sLeft), [-1, 0], 1e-12), 'on: (-1, 0) sits at disk rim (-1, 0) -> (-1, 0, 0)');
+    const wCenter = world(nav, C);
+    check(nearPnt(wCenter, [0, 0], 1e-12), `on: canvas centre shows (0, 0) -> (0, 0, 1): ${fmt(wCenter)}`);
+
+    nav.switchSphereView(false);
+    check(nav.config.inversive.itrans.length === 0, 'off: itrans remains empty');
+    check(nearPnt(nav.tilingToView([-1, 0]), [-1, 0], 1e-12) && nearPnt(nav.tilingToView([1, 0]), [1, 0], 1e-12),
+          'off: poles remain at exact (±1, 0)');
+    check(near(camera(nav)[2], 1, 1e-12), 'off: zoom restored to 1');
+
+    // second toggle round-trip also leaves poles at exact (±1, 0)
+    nav.switchSphereView(true);
+    nav.switchSphereView(false);
+    check(nav.config.inversive.itrans.length === 0 && nearPnt(nav.tilingToView([1, 0]), [1, 0], 1e-12),
+          'repeated ON/OFF leaves world coordinates unchanged');
+}
+
+// 3. starting in sphere view: switching off leaves camera and itrans as-is
+{
+    const nav = makeNav({ sphere: true, itrans: [iSphere([1.5, 0.5, 0, 1])], cam: [0.3, 0.2, 1.7, -35] });
+    const cam0 = camera(nav);
     const it0 = JSON.stringify(nav.config.inversive.itrans);
     nav.switchSphereView(false);
-    const w1 = world(nav, C), J1 = jacobian(nav, C, 0.25);
-    check(!nav.getSphereView(), 'off');
-    check(JSON.stringify(nav.config.inversive.itrans) === it0, `off at ${d}: M stays`);
-    check(nearPnt(w1, w0, 1e-9), `off at ${d}: the centre's tiling point ${fmt(w0)}: ${fmt(w1)}`);
-    if (d[0] === 0 && d[1] === 0) {
-        check(sameJacobian(J0, J1, 1e-4), 'off at the globe\'s centre: the scale and turn kept');
-    } else {
-        check(near(det(J1)/det(J0), 1, 1e-4), `off at ${d}: the area scale kept (${(det(J1)/det(J0)).toFixed(7)})`);
-    }
-    check(near(camera(nav)[3], -35*Math.PI/180, 1e-12), `off at ${d}: the turn kept`);
+    check(!nav.getSphereView(), 'started on sphere: switched off');
+    check(JSON.stringify(nav.config.inversive.itrans) === it0, 'started on sphere: itrans unchanged');
+    check(camera(nav).every((x, i) => near(x, cam0[i], 1e-12)), 'started on sphere: camera unchanged when no saved 2D camera');
 }
 
-// 3. on, off, on gives back the first on; off, on, off the same picture
+// 4. undo and redo restore sphere flag, inversive.enabled, camera, and savedPlaneCam
 {
-    const nav = makeNav({ group: HYP, itrans: [iSphere([0.2, -0.3, 0, 0.9])], cam: [0.1, 0.05, 1.8, 10] });
-    nav.switchSphereView(true);
-    const cam1 = camera(nav), it1 = JSON.stringify(nav.config.inversive.itrans);
-    const pts = [[300, 200], [420, 260], [500, 300], C].map(s => world(nav, s));
-    nav.switchSphereView(false);
-    nav.switchSphereView(true);
-    check(camera(nav).every((x, i) => near(x, cam1[i], 1e-12)), `on, off, on: the camera of the first on: ${camera(nav)} / ${cam1}`);
-    const again = [[300, 200], [420, 260], [500, 300], C].map(s => world(nav, s));
-    check(again.every((p, i) => nearPnt(p, pts[i], 1e-9)), 'on, off, on: the same picture as the first on');
-    check(JSON.stringify(nav.config.inversive.itrans) === it1, 'on, off, on: M of the first on (the second on adds nothing)');
-    const plane = makeNav({ group: HYP, itrans: [iSphere([0.2, -0.3, 0, 0.9])], cam: [0.1, 0.05, 1.8, 10] });
-    const w0 = world(plane, C), J0 = jacobian(plane, C);
-    plane.switchSphereView(true);
-    plane.switchSphereView(false);
-    check(nearPnt(world(plane, C), w0, 1e-9) && sameJacobian(J0, jacobian(plane, C), 1e-9),
-          'off, on, off: the same picture at the centre (the pan and zoom now in M)');
-}
-
-// 4. the undo step: before and after set back exactly
-{
-    const nav = makeNav({ itrans: [iSphere([1.5, 0.5, 0, 1])], cam: [0.37, -0.21, 2.5, 20] });
+    const nav = makeNav({ mode: 'screen', itrans: [], cam: [0.37, -0.21, 2.5, 20] });
+    const cam0 = camera(nav);
+    check(!nav.config.inversive.enabled, 'screen mode starts with inversive disabled');
     nav.switchSphereView(true);
     const [before, after] = nav.switched[0];
-    const pts = (n) => [[300, 200], [420, 260], C].map(s => world(n, s));
-    const on = pts(nav);
     nav.applySwitchState(before);
-    check(!nav.getSphereView() && camera(nav).every((x, i) => near(x, [0.37, -0.21, 2.5, 20*Math.PI/180][i], 1e-12)),
-          `undo: the plane and its camera back: ${camera(nav)}`);
-    check(JSON.stringify(nav.config.inversive.itrans) === JSON.stringify(before.itrans), 'undo: M back');
+    check(!nav.getSphereView() && !nav.config.inversive.enabled && camera(nav).every((x, i) => near(x, cam0[i], 1e-12)),
+          `undo: restores plane view, inversive.enabled, and camera: ${camera(nav)}`);
     nav.applySwitchState(after);
-    check(nav.getSphereView() && pts(nav).every((p, i) => nearPnt(p, on[i], 1e-12)), 'redo: the globe as after the switch');
-    check(nav.switched.length === 1, 'undo and redo make no steps of their own');
-    check(nav.switchSphereView(true) === false && nav.switched.length === 1, 'switching to the display there is does nothing');
+    check(nav.getSphereView() && nav.config.inversive.enabled && near(camera(nav)[2], FIT, 1e-12),
+          'redo: restores sphere view, inversive.enabled, and fitted camera');
+    nav.switchSphereView(false);
+    check(camera(nav).every((x, i) => near(x, cam0[i], 1e-12)),
+          'after redo, switching off still restores saved 2D camera');
+    check(nav.switchSphereView(false) === false, 'switching to current state is a no-op');
 }
 
-// 5. far out: the centre folded home by the group first, M without huge numbers
+// 5. document view (home) and back place are never modified by switching sphere view
 {
-    const nav = makeNav({ cam: [5000.3, -3000.2, 3, 0] });
-    const w0 = world(nav, C);
+    const nav = makeNav({ mode: 'spherical', group: SPH225, cam: [0.1, -0.2, 1.4, 15] });
+    nav.setDocumentView({ view: { euclidean: { centerX: 0.45, centerY: -0.1, zoom: 6, angle: 30 } }, aspect: 0.75 });
+    const dv0 = JSON.stringify(nav.getDocumentView());
+    nav.mPrevView = { euclidean: { centerX: -0.2, centerY: 0.3, zoom: 2, angle: 5 }, inversive: { itrans: [], anchored: null } };
+    const prev0 = JSON.stringify(nav.mPrevView);
     nav.switchSphereView(true);
-    const T = nav.config.inversive.itrans;
-    const biggest = Math.max(...T.map(s => Math.max(...s.v.map(Math.abs))));
-    check(biggest < 100, `far out: M's mirrors stay small (largest number ${biggest.toFixed(3)})`);
-    const w1 = world(nav, C);
-    check(Math.hypot(w1[0], w1[1]) < 10, `far out: the centre's tiling point is near home: ${fmt(w1)}`);
-    const home = (p) => { const f = CrownCalculator.foldHome(WP, iPoint([p[0], p[1]])); return [f.pnt.v[0], f.pnt.v[1]]; };
-    check(nearPnt(home(w0), home(w1), 1e-6), `far out: the same point of the tiling: ${fmt(home(w0))} ${fmt(home(w1))}`);
-    // near home no fold: the tiling point itself
-    const nearHome = makeNav({ cam: [3.3, 1.2, 3, 0] });
-    const n0 = world(nearHome, C);
-    nearHome.switchSphereView(true);
-    check(nearPnt(world(nearHome, C), n0, 1e-9), 'near home: no fold, the same tiling point');
+    check(JSON.stringify(nav.getDocumentView()) === dv0, 'on: document view untouched');
+    check(JSON.stringify(nav.mPrevView) === prev0, 'on: back place untouched');
+    nav.switchSphereView(false);
+    check(JSON.stringify(nav.getDocumentView()) === dv0, 'off: document view untouched');
+    check(JSON.stringify(nav.mPrevView) === prev0, 'off: back place untouched');
 }
 
-// 6. setSphereView (scripts, documents) leaves the camera and M as they are
+// 6. documentLoaded clears any previously saved 2D camera
+{
+    const nav = makeNav({ mode: 'spherical', group: SPH225, cam: [0.2, 0.3, 2.2, 10] });
+    nav.switchSphereView(true);
+    nav.setParamsMap({
+        mode: 'spherical', modesVersion: 2,
+        euclidean: { centerX: 0, centerY: 0, zoom: 0.8, angle: 0, aspect: H / W },
+        inversive: { enabled: true, itrans: [], pole: 'infinity', poleX: 0, poleY: 0, anchored: null },
+        spherical: { enabled: true },
+    }, true);
+    nav.documentLoaded([W, H]);
+    nav.switchSphereView(false);
+    check(nearPnt(camera(nav), [0, 0], 1e-12) && near(camera(nav)[2], 0.8, 1e-12),
+          `documentLoaded clears savedPlaneCam so off keeps the new doc's camera: ${camera(nav)}`);
+}
+
+// 7. setSphereView (scripts, documents) leaves the camera and M untouched
 {
     const nav = makeNav({ itrans: [iSphere([1.5, 0.5, 0, 1])], cam: [0.37, -0.21, 2.5, 20] });
     const cam = camera(nav), it = JSON.stringify(nav.config.inversive.itrans);
     nav.setSphereView(true);
     check(camera(nav).every((x, i) => near(x, cam[i], 0)) && JSON.stringify(nav.config.inversive.itrans) === it,
-          'setSphereView: the camera and M as they were');
+          'setSphereView: camera and M untouched');
     check(nav.switched.length === 0, 'setSphereView: no undo step');
-}
-
-// 7. the screen mode without the Moebius transform: the switch turns it on
-{
-    const nav = makeNav({ cam: [0.2, 0.1, 1.5, 0] });
-    check(!nav.config.inversive.enabled, 'the screen mode, the Moebius transform off');
-    const w0 = world(nav, C);
-    nav.switchSphereView(true);
-    check(nav.config.inversive.enabled && nearPnt(world(nav, C), w0, 1e-9), 'on: the Moebius transform on, the centre kept');
-    check(nav.getMode() === 'screen', 'the mode stays');
-}
-
-// 8. the document view (home) and the place back returns go along with the switch: the
-//    frame's centre point and its scale there kept, its turn and aspect too; on the
-//    globe's back or larger than the globe, the whole globe; in the same undo step
-const docView = (nav) => nav.getDocumentView().view.euclidean;
-const inFrame = (nav, f) => nav.withView(nav.getDocumentView(), 'contain', f);
-const setFrame = (nav, [cx, cy, zoom, angle], aspect) =>
-    nav.setDocumentView({ view: { euclidean: { centerX: cx, centerY: cy, zoom, angle } }, aspect });
-{
-    // home where the canvas is: the whole globe, as the camera
-    const nav = makeNav({ itrans: [iSphere([1.5, 0.5, 0, 1])], cam: [0.37, -0.21, 2.5, 20] });
-    setFrame(nav, [0.37, -0.21, 2.5, 20], H/W);
-    nav.switchSphereView(true);
-    const e = docView(nav);
-    check(near(e.centerX, 0, 1e-12) && near(e.centerY, 0, 1e-12) && near(e.zoom, FIT, 1e-12) && e.angle === 20,
-          `home at the canvas: on, the whole globe, its turn kept: ${JSON.stringify(e)}`);
-}
-for (const [name, group, itrans, frame, aspect] of [
-        ['wallpaper', WP, [], [0.45, -0.1, 6, 30], 0.75],
-        ['wallpaper, M an inversion', WP, [iSphere([1.5, 0.5, 0, 1])], [0.2, -0.35, 4, -10], 1],
-        ['hyperbolic', HYP, [iSphere([0.2, -0.3, 0, 0.9])], [0.5, -0.3, 9, 0], 1.4]]) {
-    const nav = makeNav({ group, itrans, cam: [0.37, -0.21, 2.5, 20] });
-    setFrame(nav, frame, aspect);
-    const w0 = inFrame(nav, () => world(nav, C)), J0 = inFrame(nav, () => jacobian(nav, C, 0.25));
-    nav.switchSphereView(true);
-    const e1 = docView(nav);
-    const w1 = inFrame(nav, () => world(nav, C)), J1 = inFrame(nav, () => jacobian(nav, C, 0.25));
-    check(Math.hypot(e1.centerX, e1.centerY) < 1 && e1.zoom > 0.9*Math.min(1, aspect), `${name}: on, a frame on the globe: ${JSON.stringify(e1)}`);
-    check(nearPnt(w1, w0, 1e-9), `${name}: on keeps the frame's centre point ${fmt(w0)}: ${fmt(w1)}`);
-    check(near(det(J1)/det(J0), 1, 1e-4), `${name}: on keeps the frame's area scale (${(det(J1)/det(J0)).toFixed(7)})`);
-    check(e1.angle === frame[3] && nav.getDocumentView().aspect === aspect, `${name}: on keeps the frame's turn and aspect`);
-    nav.switchSphereView(false);
-    const w2 = inFrame(nav, () => world(nav, C)), J2 = inFrame(nav, () => jacobian(nav, C, 0.25));
-    check(nearPnt(w2, w0, 1e-9) && sameJacobian(J0, J2, 1e-6), `${name}: on, off: the frame shows what it showed`);
-}
-{
-    // on the globe's back, larger than the globe: the whole globe
-    const back = makeNav({ cam: [0.37, -0.21, 2.5, 20] });
-    setFrame(back, [3, 2, 5, 15], 0.8);
-    back.switchSphereView(true);
-    const e = docView(back);
-    check(e.centerX === 0 && e.centerY === 0 && near(e.zoom, 0.9*0.8, 1e-12) && e.angle === 15,
-          `a frame on the globe's back: the whole globe: ${JSON.stringify(e)}`);
-    const big = makeNav({ cam: [0.37, -0.21, 2.5, 20] });
-    setFrame(big, [0.37, -0.21, 0.2, 0], 1);
-    big.switchSphereView(true);
-    const b = docView(big);
-    check(b.centerX === 0 && b.centerY === 0 && near(b.zoom, 0.9, 1e-12), `a frame larger than the globe: the whole globe: ${JSON.stringify(b)}`);
-    // off: a frame off the globe's disk goes to its centre, the scale at it
-    back.switchSphereView(false);
-    setFrame(back, [0, 0, FIT, 0], H/W);
-    back.switchSphereView(true);
-    setFrame(back, [1.2, 0.3, 2, 0], H/W);
-    back.switchSphereView(false);
-    const o = docView(back);
-    check(o.centerX === 0 && o.centerY === 0 && near(o.zoom, 4, 1e-12), `off, a frame off the globe: its centre: ${JSON.stringify(o)}`);
-}
-{
-    // the undo step sets the document view back and forth
-    const nav = makeNav({ itrans: [iSphere([1.5, 0.5, 0, 1])], cam: [0.37, -0.21, 2.5, 20] });
-    setFrame(nav, [0.45, -0.1, 6, 30], 0.75);
-    const dv0 = JSON.stringify(nav.getDocumentView());
-    nav.switchSphereView(true);
-    const dv1 = JSON.stringify(nav.getDocumentView());
-    const [before, after] = nav.switched[0];
-    check(dv1 !== dv0, 'on moves the document view');
-    nav.applySwitchState(before);
-    check(JSON.stringify(nav.getDocumentView()) === dv0, 'undo: the document view back');
-    nav.applySwitchState(after);
-    check(JSON.stringify(nav.getDocumentView()) === dv1, 'redo: the document view moved again');
-}
-{
-    // back: the detail left by home, on the globe after the switch and back on the plane after off
-    const nav = makeNav({ itrans: [iSphere([1.5, 0.5, 0, 1])], cam: [0.37, -0.21, 2.5, 20] });
-    setFrame(nav, [0, 0, 0.5, 0], 1);
-    const wd = world(nav, C), Jd = jacobian(nav, C);
-    nav.goHome();
-    const wh = world(nav, C), Jh = jacobian(nav, C);
-    const prev = JSON.stringify(nav.mPrevView);
-    check(nav.hasPreviousView(), 'home keeps the detail for back');
-    nav.switchSphereView(true);
-    check(nav.hasPreviousView(), 'on: back kept');
-    const [before] = nav.switched[0];
-    nav.goToPreviousView();
-    check(nav.getSphereView() && nearPnt(world(nav, C), wd, 1e-9) && near(det(jacobian(nav, C))/det(Jd), 1, 1e-4),
-          'on, back: the detail on the globe');
-    nav.switchSphereView(false);
-    nav.goToPreviousView();
-    check(!nav.getSphereView() && nearPnt(world(nav, C), wh, 1e-9) && sameJacobian(Jh, jacobian(nav, C), 1e-6),
-          'off, back: home on the plane as it was');
-    nav.applySwitchState(before);
-    check(JSON.stringify(nav.mPrevView) === prev, 'undo: the place back returns set back');
-    // a place with another M is dropped on (S maps the view plane of the M switched)
-    const other = makeNav({ itrans: [iSphere([1.5, 0.5, 0, 1])], cam: [0.37, -0.21, 2.5, 20] });
-    other.mPrevView = { euclidean: { centerX: 0, centerY: 0, zoom: 1, angle: 0 }, inversive: { itrans: [], anchored: null } };
-    other.switchSphereView(true);
-    check(!other.hasPreviousView(), 'on: a place with another M dropped');
 }
 
 console.log(`sphere_switch: ${checks} checks, ${failed} failed`);

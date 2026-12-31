@@ -16,7 +16,8 @@ globalThis.window = globalThis.window || { addEventListener(){}, localStorage: s
 
 const { InversiveNavigator, NAVIGATION_MODES } = await import('../../lib/symhublib/InversiveNavigator.js');
 const { frameImageOfInfinity, iSphere, iPlane, iTransformU4 } = await import('../../lib/symhublib/modules.js');
-const { Group_WP, Group_KLM } = await import('../../lib/grouplib/grouplib.js');
+const { Group_WP, Group_KLM, Group_Spherical } = await import('../../lib/grouplib/grouplib.js');
+const { transformGroup } = await import('../../lib/symhublib/modules.js');
 
 let failed = 0, checks = 0;
 function check(ok, what) {
@@ -281,6 +282,56 @@ for (const sphere of [false, true]) {
     check(/Euclidean moves of the tiling/.test(makeNav({ mode: 'euclidean' }).gestureHint(true)), 'the euclidean mode\'s hint');
     check(/Alt\+drag/.test(makeNav({ mode: 'hyperbolic', group: HYP, sphere: true }).gestureHint(false)),
           'an editing tool\'s hint on the sphere: Alt makes the mode\'s moves');
+}
+
+// 12. spherical group in sphere view turns the rendered unit globe rigidly (no inversive warp)
+{
+    const SPH = transformGroup(
+        new Group_Spherical({ type: 'n*', n: 6, subtype: 0, centered: true }).getGroup(),
+        { translation: [0, 0], rotation: 0, scale: 0.56 },
+    );
+    const plane = makeNav({ mode: 'spherical', group: SPH, sphere: false });
+    check(!!plane.modelFrame('spherical'), 'scaled spherical group in 2D view keeps group modelFrame');
+
+    const nav = makeNav({ mode: 'screen', group: SPH, sphere: false });
+    nav.canvasTransform.setCenter([-0.006288854165528083, -0.008588264495129732]);
+    nav.canvasTransform.setZoom(1.5158566734927192);
+    nav.config.inversive.enabled = false;
+    nav.modeFromGroup();
+    nav.switchSphereView(true);
+    check(nav.getMode() === 'spherical' && nav.getSphereView(), 'scaled spherical sample switches into spherical mode on sphere view');
+    check(nav.modelFrame('spherical') === null, 'sphere view returns null modelFrame for spherical moves');
+
+    // Measure globe-space rigidity: map a set of pre-drag view-plane points (including
+    // equator points and finite antipodal pairs) to world coordinates, drag twice, then
+    // verify every pairwise dot product on the unit sphere S^2 is preserved.
+    const toS2 = (v) => {
+        if (!v) return [0, 0, -1];
+        const rr = v[0] * v[0] + v[1] * v[1];
+        const d = 1 + rr;
+        return [2 * v[0] / d, 2 * v[1] / d, (1 - rr) / d];
+    };
+    const sampleV = [
+        [0, 0],
+        [1, 0], [-1, 0],
+        [0, 1], [0, -1],
+        [0.3, 0.4], [-1.2, -1.6],
+    ];
+    const sampleW = sampleV.map(v => nav.viewToTiling(v));
+    const sBefore = sampleV.map(toS2);
+
+    drag(nav, [400, 250], [650, 250]);
+    drag(nav, [400, 120], [580, 180]);
+    const sAfter = sampleW.map(w => toS2(nav.tilingToView(w)));
+    let maxDotErr = 0;
+    for (let i = 0; i < sBefore.length; i++) {
+        for (let j = i + 1; j < sBefore.length; j++) {
+            const d0 = sBefore[i][0] * sBefore[j][0] + sBefore[i][1] * sBefore[j][1] + sBefore[i][2] * sBefore[j][2];
+            const d1 = sAfter[i][0] * sAfter[j][0] + sAfter[i][1] * sAfter[j][1] + sAfter[i][2] * sAfter[j][2];
+            maxDotErr = Math.max(maxDotErr, Math.abs(d1 - d0));
+        }
+    }
+    check(maxDotErr < 1e-8, `sphere view drag is a rigid SO(3) rotation of the unit globe (max dot err ${maxDotErr})`);
 }
 
 console.log(`navigation_modes: ${checks} checks, ${failed} failed`);
